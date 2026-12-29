@@ -439,6 +439,7 @@ impl ExtHost {
                 declared_specs: Mutex::new(std::collections::HashMap::new()),
                 manifest_text: manifest_text.to_string(),
                 granted_env,
+                gate: effective_limits.exclusive.then(exclusive::Gate::new),
                 limits: effective_limits,
                 memory_refused: Arc::new(AtomicBool::new(false)),
                 crashes: Mutex::new(Vec::new()),

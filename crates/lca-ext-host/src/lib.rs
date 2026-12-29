@@ -66,6 +66,7 @@ mod cli;
 mod crash;
 mod dispatch_hooks;
 mod driver;
+mod exclusive;
 mod failure;
 mod host_imports;
 mod instance_cache;
@@ -598,6 +599,9 @@ struct Inner {
     trusted: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Gh #634: the extension's `notify-once` ledger, shared across stores.
     notices: Arc<Mutex<NoticeLedger>>,
+    /// The exclusive-call gate when the manifest sets `exclusive` (gh #769
+    /// part 5): `None` leaves concurrent calls as they were.
+    gate: Option<exclusive::Gate>,
     /// Calls currently inside the guest: incremented the moment the
     /// component is instantiated and the run begins, decremented when
     /// it returns. Cancellation semantics are about interrupting a

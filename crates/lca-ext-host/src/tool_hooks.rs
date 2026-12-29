@@ -102,6 +102,21 @@ fn to_hooks_tool_result_status(
 }
 
 pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
+    // Gh #769 part 5: discovery never waits behind a running call when the
+    // specs were already declared; otherwise it takes the exclusive gate.
+    let _pass = if inner.gate.is_some() {
+        match crate::exclusive::try_enter(inner) {
+            Some(pass) => Some(pass),
+            None => {
+                if let Some(spec) = lock(&inner.declared_specs).values().next().cloned() {
+                    return Ok(spec);
+                }
+                crate::exclusive::enter(inner)?
+            }
+        }
+    } else {
+        None
+    };
     let (mut store, instance) = inner.checkout_tool(CallKind::OutOfTurn)?;
     let schema = instance
         .lca_ext_tool_schema()
@@ -230,6 +245,7 @@ pub(super) fn execute_work(
     call: ToolCall,
     view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
+    let _pass = crate::exclusive::enter(inner)?;
     let (mut store, instance) = inner.checkout_tool(CallKind::Turn)?;
     // Gh #622: this call's `tools` surface, if the turn handed one in.
     store.data_mut().call_tools_view = view;

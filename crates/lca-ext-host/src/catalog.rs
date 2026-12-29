@@ -61,6 +61,25 @@ fn parse_catalog_spec(
 }
 
 pub(super) fn catalog_specs_work(inner: &Inner) -> Result<Vec<ToolSpec>, CallError> {
+    // Gh #769 part 5: answer from the declared specs while a call owns the
+    // exclusive gate; wait only when nothing has been declared yet.
+    let _pass = if inner.gate.is_some() {
+        match crate::exclusive::try_enter(inner) {
+            Some(pass) => Some(pass),
+            None => {
+                let declared = lock(&inner.declared_specs);
+                if !declared.is_empty() {
+                    let mut specs: Vec<ToolSpec> = declared.values().cloned().collect();
+                    specs.sort_by(|a, b| a.name.cmp(&b.name));
+                    return Ok(specs);
+                }
+                drop(declared);
+                crate::exclusive::enter(inner)?
+            }
+        }
+    } else {
+        None
+    };
     let (mut store, instance) = inner.checkout_tool_catalog(CallKind::OutOfTurn)?;
     let specs = instance
         .lca_ext_catalog()
@@ -76,6 +95,7 @@ pub(super) fn execute_catalog_work(
     call: ToolCall,
     view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
+    let _pass = crate::exclusive::enter(inner)?;
     let (mut store, instance) = inner.checkout_tool_catalog(CallKind::Turn)?;
     store.data_mut().call_tools_view = view;
     store.data_mut().executing_call = Some(call.call_id.clone());

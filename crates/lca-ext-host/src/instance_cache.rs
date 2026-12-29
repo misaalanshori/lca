@@ -30,7 +30,7 @@
 //!   trap or eviction in one never touches another's.
 //! * Concurrency: checkout takes the slot, so two calls racing on one
 //!   handle each get a live guest (the loser builds fresh); checkin
-//!   keeps the first parked guest and drops the spare. Forgetting a
+//!   keeps the last parked guest and drops the spare. Forgetting a
 //!   checkin only loses caching, never soundness.
 //!
 //! Host-internal only: no WIT, manifest-schema, or `ABI_VERSION` change
