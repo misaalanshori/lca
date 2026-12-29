@@ -61,6 +61,7 @@ use wasmtime::component::{HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
+mod catalog;
 mod cli;
 mod dispatch_hooks;
 mod driver;
@@ -93,8 +94,8 @@ use provider::{
 };
 use scope::{CallKind, CallScope, LiveScopes};
 use tool_hooks::{
-    DispatchCommandSpec, InFlightGuard, catalog_specs_work, command_specs_work,
-    execute_catalog_work, execute_work, invoke_argv_work, invoke_work, schema_work,
+    DispatchCommandSpec, InFlightGuard, command_specs_work, execute_work, invoke_argv_work,
+    invoke_work, schema_work,
 };
 use transform::{compact_work, transform_work};
 use ui::{event_work, render_editor_work, render_tool_card_work, render_work};

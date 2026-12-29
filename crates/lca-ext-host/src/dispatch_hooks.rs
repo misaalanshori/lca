@@ -3,6 +3,7 @@
 //! `lib.rs` for the workspace file ceiling (gate 11).
 
 use super::*;
+use crate::catalog::{catalog_specs_work, execute_catalog_work};
 use crate::tool_hooks::{
     before_compact_work, before_settle_work, cache_decision_work, compact_failed_work,
     message_end_work, observe_work, pre_tool_work, pre_turn_work, session_close_work,
