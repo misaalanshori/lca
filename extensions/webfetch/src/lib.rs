@@ -4,7 +4,7 @@
 //! not a crawler: one URL in, bounded text out.
 //!
 //! Conversion is two passes: [`strip_boilerplate`] drops script,
-//! style, and chrome blocks with a small scanner, then `html2md`
+//! style, and chrome blocks with a small scanner, then `htmd`
 //! shapes the rest into Markdown (it does not strip scripts itself,
 //! which the tests pin). The `text` format skips the second pass
 //! and strips all tags instead.
@@ -49,6 +49,8 @@
 //! module holds the allowance.
 
 #![deny(unsafe_code)]
+
+mod markdown;
 
 /// The manifest this form ships with (single source for
 /// [`manifest_grants`]; a test keeps them in step).
@@ -174,6 +176,7 @@ pub fn strip_boilerplate(html: &str) -> String {
     let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut index = 0;
+    let mut in_code = false;
     while index < bytes.len() {
         if bytes[index] == b'<'
             && let Some((name, closing, after)) = read_tag(bytes, index)
@@ -181,6 +184,17 @@ pub fn strip_boilerplate(html: &str) -> String {
             let lower = name.to_ascii_lowercase();
             if !closing && DROP_BLOCKS.contains(&lower.as_str()) {
                 index = skip_block(bytes, after, &lower);
+                continue;
+            }
+            // Markup inside a code block is colouring and links. As Markdown it
+            // would become part of the code.
+            if lower == "pre" {
+                in_code = !closing;
+            } else if in_code && lower != "code" && !DROP_BLOCKS.contains(&lower.as_str()) {
+                if lower == "br" {
+                    out.push('\n');
+                }
+                index = after;
                 continue;
             }
             out.push_str(&html[index..after]);
@@ -400,7 +414,7 @@ pub fn html_to_text(html: &str) -> String {
 }
 
 /// Convert HTML to the requested shape: Markdown through the
-/// boilerplate strip plus `html2md`, text through the tag strip,
+/// boilerplate strip plus `htmd`, text through the tag strip,
 /// both entity-decoded by construction of the passes.
 pub fn convert(html: &str, format: Format) -> String {
     match format {
@@ -408,7 +422,7 @@ pub fn convert(html: &str, format: Format) -> String {
         Format::Text => html_to_text(&strip_boilerplate(html)),
         Format::Markdown => {
             let stripped = strip_boilerplate(html);
-            html2md::parse_html(&stripped)
+            markdown::to_markdown(&stripped).unwrap_or_else(|| html_to_text(&stripped))
         }
     }
 }

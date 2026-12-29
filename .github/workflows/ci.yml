@@ -318,7 +318,7 @@ jobs:
         with:
           tool: cargo-deny
       - name: cargo-deny
-        run: cargo deny --log-level warn --manifest-path ./Cargo.toml --all-features check
+        run: cargo deny --log-level warn --manifest-path ./Cargo.toml --workspace --all-features check
       # Verifies: NFR-30 (zero untagged requirements; required from
       # Phase 8, so the advisory flag is gone).
       - name: requirements traceability (NFR-30)

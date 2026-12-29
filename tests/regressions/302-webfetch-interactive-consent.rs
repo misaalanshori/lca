@@ -30,9 +30,7 @@
 //! This file pins the **engine** half — the grants shape and the four
 //! answers through the real permission seam. The rows that drive
 //! `webfetch::fetch` itself live in `extensions/webfetch/tests/consent.rs`,
-//! with that crate's own dependencies: `webfetch` pulls `html2md`, whose
-//! GPL-3.0+ license is outside `deny.toml`'s allow list, so it must not
-//! enter this crate's dependency graph.
+//! with that crate's own dependencies.
 //!
 //! Verifies: FR-PERM-16/18/19 (ad hoc attach, mid-session honour,
 //! per-project persistence), FR-PERM-8 (always writes to the user store),

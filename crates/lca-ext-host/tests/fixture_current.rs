@@ -533,6 +533,19 @@ const PROBES: &[Probe] = &[
         digest: "891c3efa2a17a426e95196e4747cddcba7c197eb6e10e578e6d84a6a5ee0ff26",
         fuel: 2256,
     },
+    Probe {
+        // Gh #776: the webfetch tool's committed component. The canonical call
+        // omits `url`, so the argument parser refuses deterministically before
+        // any network capability is touched.
+        extension: "webfetch",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "execute {text: \"probe\"} (missing url refusal)",
+        settings: &[],
+        // Measured 2026-12-29 on this 4-core x86_64 box, first pin.
+        digest: "3f1c15d96e437f8f0c2a33632e7dec96aa598d26a90726a5eb268640719c1b89",
+        fuel: 4487,
+    },
 ];
 
 /// The digest of a rendered result.
@@ -1118,7 +1131,6 @@ fn the_probe_table_covers_every_committed_component() {
         "stream-guard",
         "ui-example",
         "ultrathink",
-        "webfetch",
     ];
     no_fixture_with_worlds.sort();
     assert_eq!(

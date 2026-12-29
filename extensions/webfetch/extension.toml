@@ -3,6 +3,10 @@ version = "0.1.0"
 abi = "0.7"
 worlds = ["tool"]
 description = "Fetches HTTP/HTTPS URLs and converts content to clean, bounded Markdown."
+license = "Apache-2.0"
 
 [capabilities.net]
 hosts = []
+
+[limits]
+fuel_per_call = 1000000000

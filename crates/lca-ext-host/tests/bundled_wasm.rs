@@ -994,3 +994,159 @@ mod compaction {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// gh #776 / gh #779: webfetch runs in the host with its manifest's fuel
+// ---------------------------------------------------------------------------
+
+/// The `webfetch` extension's own manifest says it needs 1,000,000,000 fuel;
+/// this row proves the shipped limit covers the largest page the tool reads
+/// (455 KB), that a page nested 20,000 deep fails cleanly with the fuel
+/// message, and that the next call still works (gh #776). The shipped manifest
+/// and a fresh build also carry `license` (gh #779).
+struct WebfetchHost {
+    root: PathBuf,
+    prompt: Arc<Mutex<Always>>,
+    store: Arc<Mutex<lca_permissions::GrantStore>>,
+    roots: lca_permissions::ScopeRoots,
+}
+
+impl WebfetchHost {
+    fn new(tag: &str) -> WebfetchHost {
+        let root = lca_testkit::scratch_path(&format!("lca-webfetch-wasm-{tag}"));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["project", "private", "config", "data", "tmp"] {
+            std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+        }
+        let roots = lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        };
+        let mut store =
+            lca_permissions::GrantStore::open(&root.join("grants.json")).expect("store");
+        store
+            .attach_session_net_pattern(&roots.workspace, "127.0.0.1")
+            .expect("loopback grant");
+        WebfetchHost {
+            store: Arc::new(Mutex::new(store)),
+            prompt: Arc::new(Mutex::new(Always)),
+            roots,
+            root,
+        }
+    }
+
+    fn env(&self) -> Arc<HostEnvironment> {
+        Arc::new(HostEnvironment {
+            roots: self.roots.clone(),
+            prompt: self.prompt.clone(),
+            grant_store: self.store.clone(),
+            project: self.root.join("project"),
+            proposals: None,
+            dialogs: lca_permissions::SharedDialogs::default(),
+        })
+    }
+}
+
+fn webfetch_host(tag: &str) -> WebfetchHost {
+    WebfetchHost::new(tag)
+}
+
+fn webfetch_call(url: &str) -> lca_protocol::ToolCall {
+    lca_protocol::ToolCall {
+        call_id: "probe".to_string(),
+        name: "webfetch".to_string(),
+        arguments: serde_json::json!({"url": url}).to_string(),
+        parent_call_id: None,
+    }
+}
+
+// Verifies: gh #776 - the shipped fuel limit covers a 455 KB page, a 20,000
+// deep page fails with the fuel message instead of trapping, and the next
+// call answers again.
+#[test]
+fn webfetch_reads_a_large_page_within_its_limit() {
+    let Some(artifact) =
+        artifact_or_skip_of("webfetch_reads_a_large_page_within_its_limit", "webfetch")
+    else {
+        return;
+    };
+    let bytes = std::fs::read(&artifact)
+        .unwrap_or_else(|err| panic!("read the fresh build {}: {err}", artifact.display()));
+    let shipped = include_str!("../../../extensions/webfetch/extension.toml");
+    let manifest = lca_ext_host::Manifest::parse(shipped).expect("shipped manifest parses");
+    assert_eq!(
+        manifest
+            .limits
+            .expect("webfetch declares [limits]")
+            .fuel_per_call,
+        1_000_000_000,
+        "the shipped limit is the one #776 measured for a 1 MiB page"
+    );
+    assert!(
+        shipped.contains("license = \"Apache-2.0\""),
+        "the manifest declares its licence"
+    );
+
+    let host = webfetch_host("large");
+    let env = host.env();
+    let mut ext_host = ExtHost::new(
+        ExtensionLimits {
+            memory_bytes: 64 * 1024 * 1024,
+            fuel_per_call: 1_000_000_000,
+            log_limit_bytes: 4096,
+        },
+        env,
+    );
+    let handle = ext_host.load(&bytes, shipped).expect("webfetch links");
+
+    let small = "<html><body><h1>Small</h1><p>words</p></body></html>";
+    let large = format!(
+        "<html><body><h1>Big page</h1>{}</body></html>",
+        "<p>a sentence of ordinary prose on the page</p>".repeat(10_000)
+    );
+    assert!(
+        large.len() > 400_000,
+        "the page is about 455 KB: {}",
+        large.len()
+    );
+    let deep = format!(
+        "<html><body>{}needle{}</body></html>",
+        "<div>".repeat(20_000),
+        "</div>".repeat(20_000)
+    );
+    let server = lca_testkit::LoopbackServer::start(move |request| match request.path() {
+        "/small" => lca_testkit::LoopbackResponse::new(200, "text/html", small),
+        "/large" => lca_testkit::LoopbackResponse::new(200, "text/html", large.clone()),
+        "/deep" => lca_testkit::LoopbackResponse::new(200, "text/html", deep.clone()),
+        _ => lca_testkit::LoopbackResponse::new(404, "text/plain", "missing"),
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let answer = runtime
+        .block_on(handle.execute_tool(&webfetch_call(&format!("{}/large", server.url()))))
+        .expect("the large page answers");
+    assert_eq!(
+        answer.status,
+        lca_protocol::ToolResultStatus::Ok,
+        "{answer:?}"
+    );
+    assert!(answer.content.contains("Big page"), "{answer:?}");
+    let answer =
+        runtime.block_on(handle.execute_tool(&webfetch_call(&format!("{}/deep", server.url()))));
+    let text = format!("{:?}", answer);
+    assert!(text.contains("fuel budget exhausted"), "{text}");
+    let answer = runtime
+        .block_on(handle.execute_tool(&webfetch_call(&format!("{}/small", server.url()))))
+        .expect("the page after the deep one answers");
+    assert_eq!(
+        answer.status,
+        lca_protocol::ToolResultStatus::Ok,
+        "{answer:?}"
+    );
+    assert!(answer.content.contains("Small"), "{answer:?}");
+}

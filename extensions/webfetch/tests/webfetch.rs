@@ -782,3 +782,80 @@ fn a_non_2xx_status_is_refused_with_the_code() {
     let err = fetch(&request("https://docs.example/gone"), &Failing).expect_err("404 refuses");
     assert!(err.contains("404"), "names the status: {err}");
 }
+
+// ---------------------------------------------------------------------------
+// gh #776: content-preserving conversion and a bounded depth
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #776 - a row with `th` cells in the first row and `td` cells
+// below keeps both columns; the library's own table handler dropped one.
+#[test]
+fn row_labels_and_values_stay_in_the_table() {
+    let html = r#"<table><tr><th colspan=2>WebAssembly</th></tr><tr><th scope=row>Designed by</th><td>W3C</td></tr></table>"#;
+    let out = convert(html, webfetch::Format::Markdown);
+    assert!(out.contains("| WebAssembly |  |"), "{out}");
+    assert!(out.contains("| - | - |"), "{out}");
+    assert!(out.contains("| Designed by | W3C |"), "{out}");
+}
+
+// Verifies: gh #776 - a table used for layout (one column, or a table inside
+// a cell) is written as text, so the words survive and no line is a table row.
+#[test]
+fn a_layout_table_becomes_text() {
+    let html = "<table><tr><td>outer<table><tr><td>inner value</td></tr></table></td></tr></table>";
+    let out = convert(html, webfetch::Format::Markdown);
+    assert!(out.contains("outer"), "{out}");
+    assert!(out.contains("inner value"), "{out}");
+    assert!(
+        !out.lines().any(|line| line.trim_start().starts_with('|')),
+        "a layout table is text, not a Markdown table: {out}"
+    );
+}
+
+// Verifies: gh #776 - code in `<pre>` becomes a code block whether or not it
+// wraps `<code>`, with `<br>` as a newline and markup inside it stripped
+// rather than turned into Markdown links.
+#[test]
+fn code_blocks_hold_only_code() {
+    let html = r#"<pre>a <a href="/x">b</a><br><b>c</b> &lt;i&gt;</pre>"#;
+    let out = convert(html, webfetch::Format::Markdown);
+    assert!(out.contains("```"), "a code block: {out}");
+    assert!(out.contains("a b\nc <i>"), "{out}");
+    assert!(
+        !out.contains("](/x)"),
+        "no Markdown link inside code: {out}"
+    );
+}
+
+// Verifies: gh #776 - nested lists, a table cell holding `x|y`, and a Rust
+// code block convert to the exact Markdown shapes the model reads.
+#[test]
+fn tables_lists_and_code_become_markdown() {
+    let html = r#"<ul><li>outer<ul><li>inner</li></ul></li></ul><table><tr><th>a</th><th>b</th></tr><tr><td>x|y</td><td>z</td></tr></table><pre><code>fn main() {
+    println!("hi");
+}</code></pre>"#;
+    let out = convert(html, webfetch::Format::Markdown);
+    assert!(out.contains("* outer"), "{out}");
+    assert!(out.contains("  * inner"), "{out}");
+    assert!(out.contains(r"| x\|y | z |"), "{out}");
+    assert!(out.contains("```\nfn main() {"), "{out}");
+}
+
+// Verifies: gh #776 - 3,000 nested elements neither crash nor lose their
+// words: the depth cap leaves the converter's answer empty and the plain-text
+// fallback still carries the word (before and after a heading).
+#[test]
+fn a_deeply_nested_page_still_gives_its_text() {
+    let depth = 3_000;
+    let html = format!("{}needle{}", "<div>".repeat(depth), "</div>".repeat(depth));
+    let out = convert(&html, webfetch::Format::Markdown);
+    assert!(out.contains("needle"), "{out}");
+    let html = format!(
+        "<h1>Title</h1>{}needle{}",
+        "<div>".repeat(depth),
+        "</div>".repeat(depth)
+    );
+    let out = convert(&html, webfetch::Format::Markdown);
+    assert!(out.contains("needle"), "{out}");
+    assert!(out.contains("Title"), "{out}");
+}

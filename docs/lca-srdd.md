@@ -717,7 +717,7 @@ NFR-14. The agent SHALL store credentials and session data with file permissions
 
 NFR-15. The agent SHALL NOT enable executable memory in builds that target environments which forbid it.
 
-NFR-16. The project SHALL run dependency audit and license checks on a schedule and on every merge.
+NFR-16. The project SHALL run dependency audit and license checks on a schedule and on every merge. The licence check covers every crate of the workspace.
 
 NFR-17. Release artifacts SHALL be reproducible from a tagged commit, and the pipeline SHALL publish checksums for each artifact.
 
@@ -793,7 +793,7 @@ The dependency list stays short on purpose. Each entry below states what it does
 | criterion | Benchmark harness for the NFR-1 through NFR-7 and NFR-29 performance gates, and the cache-hit-ratio benchmark | Custom timing harness over `std::time` |
 | cargo-deny | License and advisory checks | `cargo audit` |
 | wasi-sdk 24.0 | Pinned C toolchain/sysroot for `rquickjs-sys`'s QuickJS-NG build inside `extensions/js-host` (gh #192); resolved by `scripts/wasi-sdk.sh` with recorded SHA-256, Apache-2.0, cached under `.cache/wasi-sdk-24` | Per-host layout shims (Debian `wasi-libc`/clang differs across hosts and CI OSes) |
-| html2md | HTML-to-Markdown conversion for the webfetch tool (gh #222) | A correct converter needs a real HTML parser (tag soup, entities, nested lists/tables); hand-rolling is a correctness trap. Footprint: html5ever, markup5ever_rcdom, percent-encoding (regex already in tree). Proven wasm32-wasip2-clean; script/style/chrome stripping stays a hand-rolled pre-pass (html2md does not strip). |
+| htmd | HTML to Markdown for `webfetch` | A correct converter needs a real HTML parser (tag soup, entities, nested lists/tables); hand-rolling is a correctness trap. Apache-2.0. Uses `html5ever`, limits nesting depth, builds for `wasm32-wasip2`; a small custom table handler and one depth cap keep table cells and code blocks. Script/style/chrome stripping stays a hand-rolled pre-pass. |
 | similar | Unified diffs for mid-session instruction updates (gh #217) | A correct line diff needs Myers/LCS over line interning; hand-rolling is a correctness trap. Footprint: none (dependency-free). |
 | flate2 (rust backend) | Inflates the embedded `models.dev` model catalog at first lookup (gh #260) | Hand-writing a DEFLATE decoder is not worth writing. Already in the graph through `zip`; pinned to `rust_backend` (miniz_oxide + crc32fast) so the build needs no C toolchain and no second crypto provider. Footprint: none new |
 

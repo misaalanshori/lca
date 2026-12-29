@@ -12,7 +12,7 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-html2md = "0.2"
+htmd = "0.8"
 lca-protocol = { path = "../../crates/lca-protocol" }
 serde_json.workspace = true
 

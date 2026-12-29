@@ -22,13 +22,10 @@
 //!
 //! The behaviour lives beside the code (`both_cuts_are_reported_and_with_their_own_marker`,
 //! `a_page_cut_before_its_content_says_so_instead_of_returning_nothing`,
-//! `a_page_that_ends_on_the_cap_is_not_reported_as_cut`), because `webfetch` pulls
-//! `html2md` (GPL-3.0+, outside `deny.toml`'s allow list) and therefore **cannot** be a
-//! dependency of this crate — the same licensing wall `302-webfetch-interactive-consent.rs`
-//! documents. So this file asserts the shape instead: two distinct markers exist, the
-//! input one is appended **after** the output bound (a page long in both senses carries
-//! both facts), and the "did the page continue" answer comes from a **read**, not from
-//! the loop's budget being exhausted.
+//! `a_page_that_ends_on_the_cap_is_not_reported_as_cut`), and this file asserts the
+//! shape instead: two distinct markers exist, the input one is appended **after** the
+//! output bound (a page long in both senses carries both facts), and the "did the page
+//! continue" answer comes from a **read**, not from the loop's budget being exhausted.
 //!
 //! That last property is the one a future simplification would quietly break. An exact
 //! fit on the cap loses nothing, so `body.len() >= INPUT_MAX` alone is not evidence of a

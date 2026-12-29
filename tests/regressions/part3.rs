@@ -558,8 +558,7 @@ mod deleted_duplicates;
 // never run. Closing the gap exposed a defect instead of just a gap: the 1 MiB input cut
 // was **silent** whenever the converted text stayed under 50 KiB, so a boilerplate-heavy
 // page came back as an empty string with no marker. The behavioural rows live in
-// `extensions/webfetch/tests/webfetch.rs` (that crate's `html2md` is GPL-3.0+, so it
-// cannot be a dependency here); this file pins the two distinct markers, that the input
+// `extensions/webfetch/tests/webfetch.rs`; this file pins the two distinct markers, that the input
 // one survives the output bound, and that "the page continued" is asked of the transport
 // rather than inferred from the loop's budget.
 #[path = "351-webfetch-input-cut-is-reported.rs"]
@@ -1130,3 +1129,8 @@ mod mcp_protocol;
 // Gh #736: a reload stops the old MCP servers before starting the new ones.
 #[path = "736-reload-replaces-mcp-servers.rs"]
 mod reload_replaces_mcp_servers;
+
+// Gh #776: webfetch uses an Apache-2.0 converter, reads ordinary pages within
+// its shipped limit, and the licence check covers the extension crates.
+#[path = "776-webfetch-reads-ordinary-pages.rs"]
+mod webfetch_reads_ordinary_pages;

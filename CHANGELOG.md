@@ -237,6 +237,15 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **`webfetch` reads pages up to 1 MiB again, and no longer uses a GPL library**
+  (gh #776). It converts with Apache-2.0 `htmd` (custom table handler keeps
+  every `th`/`td` cell, code blocks stay code, nesting capped before the
+  converter recurses), ships the manifest's 1,000,000,000 fuel limit, and the
+  licence check now covers every crate of the workspace (`--workspace` in both
+  workflow steps). Pinned by `the_shipped_limit_covers_the_largest_page`,
+  `the_licence_check_covers_the_extensions`, `row_labels_and_values_stay_in_the_table`,
+  `a_layout_table_becomes_text`, `code_blocks_hold_only_code`,
+  `tables_lists_and_code_become_markdown`, `a_deeply_nested_page_still_gives_its_text`.
 - **`/reload` now stops the old MCP servers and waits for their processes to
   exit before starting the new ones** (gh #736), so repeated reloads keep one
   process per configured server and a fixed-port server is available again. A

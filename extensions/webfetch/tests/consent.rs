@@ -1,12 +1,7 @@
 //! Gh #302: the interactive per-host consent fallback, driven through the
 //! tool the model actually calls.
 //!
-//! These rows live in `webfetch`'s own suite rather than the workspace
-//! regression crate for a licensing reason, not a structural one: the
-//! regression crate is a dependency of the shipped binary's graph check, and
-//! `webfetch` pulls `html2md`, whose license is GPL-3.0+ — outside
-//! `deny.toml`'s allow list. Keeping the dependency inside `webfetch`'s
-//! dev-dependencies means the deny gate sees it only where it already was.
+//! These rows live in `webfetch`'s own suite, beside the tool they drive.
 //! The engine-level rows (which need no `webfetch` types) stay in
 //! `tests/regressions/302-webfetch-interactive-consent.rs`.
 //!
