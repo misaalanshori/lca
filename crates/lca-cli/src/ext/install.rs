@@ -383,6 +383,25 @@ pub async fn run(cmd: ExtCmd, offline: bool) -> i32 {
     }
 }
 
+/// Compile an installed extension now so its first start loads the saved copy
+/// (gh #770). A failure is a warning, never a failed install: the next start
+/// compiles as before.
+pub(crate) fn prepare_installed(tree: &InstallTree, name: &str) {
+    let Ok(Some(entry)) = tree.entry(name) else {
+        return;
+    };
+    let Ok(bytes) = tree.component(name, &entry.digest) else {
+        return;
+    };
+    if bytes.len() > 5 * 1024 * 1024 {
+        println!("Preparing `{name}` for this computer. This happens once per version.");
+    }
+    let copy = lca_ext_host::CompiledCopy::new(tree.compiled_dir(name), entry.digest.clone());
+    if let Err(err) = lca_ext_host::prepare(&bytes, &copy) {
+        eprintln!("warning: could not prepare `{name}` for this computer: {err}");
+    }
+}
+
 /// Validate, show consent, then write (FR-DIST-4's delete never needs
 /// to fire: resolution verified before we got here).
 fn install(resolved: Resolved, tree: InstallTree, yes: bool) -> i32 {
@@ -427,6 +446,7 @@ fn install(resolved: Resolved, tree: InstallTree, yes: bool) -> i32 {
                 entry.version,
                 short_digest(&entry.digest)
             );
+            prepare_installed(&tree, &name);
             crate::exit::OK
         }
         Err(err) => {

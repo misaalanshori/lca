@@ -10,7 +10,7 @@
 
 use lca_registry::{InstallTree, LockEntry, Resolved};
 
-use super::install::{confirm, error_code, parse_manifest_strict, short_digest};
+use super::install::{confirm, error_code, parse_manifest_strict, prepare_installed, short_digest};
 
 /// Delete one extension's `state` bag (ADR-0030).
 pub(super) fn clear_state(name: &str) -> i32 {
@@ -455,9 +455,12 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                     "{name}: applying {} (grants unchanged)",
                     short_digest(&resolved.digest)
                 );
-                if let Err(err) = tree.install(resolved) {
-                    eprintln!("error: {err}");
-                    code = error_code(&err);
+                match tree.install(resolved) {
+                    Ok(_) => prepare_installed(tree, &name),
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        code = error_code(&err);
+                    }
                 }
             }
             Ok(consent) => {
@@ -483,6 +486,7 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                         code = error_code(&err);
                     } else {
                         println!("updated {name}");
+                        prepare_installed(tree, &name);
                     }
                 } else {
                     println!("{name}: kept the installed version");

@@ -277,3 +277,80 @@ fn a_damaged_tree_with_the_same_component_asks_again() {
         "declining keeps the tree: {out}"
     );
 }
+
+/// The conformance fixture is a real component `prepare` can compile.
+const REAL_COMPONENT: &[u8] =
+    include_bytes!("../../../extensions/conformance/fixtures/tool-world.wasm");
+
+// Verifies: gh #770 - installing an extension prepares its compiled copy
+// before the first start, and an update prepares it again in the replaced
+// folder.
+#[test]
+fn an_install_prepares_the_extension_before_the_first_start() {
+    let sandbox = sandbox("ext-install-prepares");
+    let component = package(&sandbox, V1, REAL_COMPONENT);
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let compiled = sandbox.extensions_root().join("word-count/compiled");
+    let bins = || -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&compiled)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        bins().len(),
+        1,
+        "the install prepared one compiled copy before first start"
+    );
+
+    package(&sandbox, V2_WIDENED, REAL_COMPONENT);
+    let update = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "y\n");
+    assert!(update.status.success(), "{}", stderr(&update));
+    assert_eq!(
+        bins().len(),
+        1,
+        "the update replaced the folder and prepared a new copy"
+    );
+}
+
+// Verifies: gh #770 - `ext info` names a component changed after install.
+#[test]
+fn ext_info_names_a_component_changed_after_install() {
+    let sandbox = sandbox("ext-info-changed");
+    let component = package(&sandbox, V1, REAL_COMPONENT);
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let installed = std::fs::read_dir(sandbox.extensions_root().join("word-count"))
+        .expect("read install dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("sha256-") && name.ends_with(".wasm"))
+        })
+        .expect("installed component");
+    let mut bytes = std::fs::read(&installed).expect("read component");
+    bytes[0] ^= 0xff;
+    std::fs::write(&installed, bytes).expect("tamper");
+    let info = sandbox.run(None, &["ext", "info", "word-count"]);
+    let out = stdout(&info);
+    assert!(
+        out.contains("file: changed after install"),
+        "info names the changed file: {out}"
+    );
+}

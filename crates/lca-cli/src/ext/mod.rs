@@ -137,6 +137,7 @@ pub enum StateCmd {
 // are the names other modules already wrote as `crate::ext::<name>`. The split
 // moved definitions; the paths are the same ones `ext.rs` offered.
 pub(crate) use install::installed_environment;
+pub(crate) use install::prepare_installed;
 pub use install::{confirm_with, install_tree, load_extra, load_installed, run};
 pub(crate) use manage::{builtin_names, not_installed};
 pub use manage::{set_extension_enabled, update_all};

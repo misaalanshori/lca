@@ -283,11 +283,14 @@ fn install_row(
         lca_registry::Channel::current(),
     )?;
     match registry.install(resolved) {
-        Ok(entry) => Ok(format!(
-            "installed {row_name} {} ({})",
-            manifest.version,
-            entry.digest.chars().take(12).collect::<String>()
-        )),
+        Ok(entry) => {
+            crate::ext::prepare_installed(&registry, row_name);
+            Ok(format!(
+                "installed {row_name} {} ({})",
+                manifest.version,
+                entry.digest.chars().take(12).collect::<String>()
+            ))
+        }
         Err(err) => Err(format!("could not install {row_name}: {err}")),
     }
 }
