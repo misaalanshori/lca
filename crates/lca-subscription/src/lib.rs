@@ -21,6 +21,7 @@ mod credentials;
 mod crypto;
 mod device;
 mod login;
+mod native_provider;
 mod retry;
 mod spec;
 mod token;

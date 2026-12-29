@@ -1,165 +1,18 @@
-//! Native delivery mode: the dispatch handle the registry holds.
+//! Native delivery mode: a declaration of the one adapter.
 
 use super::*;
-use std::sync::Arc;
 
-use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
-use lca_protocol::{DispatchError, IdentityOutcome, ModelInfo};
-
-/// The native handle over the shared capability engine.
-pub struct GitHubCopilot {
-    cap: Arc<lca_tools::Capabilities>,
-}
-
-impl GitHubCopilot {
-    /// Build from the engine the manifest's grants live in.
-    pub fn new(cap: Arc<lca_tools::Capabilities>) -> GitHubCopilot {
-        GitHubCopilot { cap }
-    }
-}
-
-impl ExtensionDispatch for GitHubCopilot {
-    fn name(&self) -> &str {
-        "github-copilot"
-    }
-
-    fn manifest_text(&self) -> Option<String> {
-        Some(super::MANIFEST.to_string())
-    }
-
-    fn delivery(&self) -> DeliveryMode {
-        DeliveryMode::Native
-    }
-
-    fn worlds(&self) -> Vec<World> {
-        vec![World::Provider]
-    }
-
-    fn interrupt(&self) {
-        self.cap.cancel();
-    }
-
-    fn turn_started(&self) {
-        self.cap.reset_cancellation();
-    }
-
-    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
-        Err(DispatchError::MissingWorld {
-            extension: "github-copilot".to_string(),
-            world: "tool",
-        })
-    }
-
-    fn execute_tool<'a>(
-        &'a self,
-        _call: &'a lca_protocol::ToolCall,
-    ) -> DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
-        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
-            extension: "github-copilot".to_string(),
-            world: "tool",
-        })))
-    }
-
-    fn provider_models(
-        &self,
-        _settings: &[(String, String)],
-    ) -> Result<Vec<ModelInfo>, DispatchError> {
-        let cap = self.cap.clone();
-        Ok(list_models(cap.as_ref()))
-    }
-
-    fn stream_completion<'a>(
-        &'a self,
-        request: lca_protocol::CompletionRequest,
-        sink: &'a dyn lca_protocol::EventSink,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            let result = lca_tools::bridge_stream(
-                move |bridge| {
-                    run_provider_stream(cap.as_ref(), &request, &mut |event| bridge.push(event))
-                },
-                sink,
-            )
-            .await;
-            match result {
-                Ok(()) => Ok(()),
-                Err(lca_tools::BridgeError::Work(failure)) => Err(
-                    // Gh #356: keep the wire kit's class and retryability.
-                    DispatchError::provider_failed(
-                        "github-copilot",
-                        failure.message,
-                        failure.class,
-                        failure.retryable,
-                    ),
-                ),
-                Err(lca_tools::BridgeError::Panicked) => Err(DispatchError::Failed(
-                    "github-copilot: the provider call panicked".to_string(),
-                )),
-            }
-        })
-    }
-
-    fn identity_login(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking({
-                let cap = cap.clone();
-                move || {
-                    run_login(cap.as_ref(), cap.as_ref())
-                        .map_err(|err| DispatchError::Failed(format!("github-copilot: {}", err.0)))
-                }
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("github-copilot: login panicked".into()))
-            .and_then(std::convert::identity)
-        })
-    }
-
-    fn identity_logout(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || run_logout(cap.as_ref()))
-                .await
-                .map_err(|_| DispatchError::Failed("github-copilot: logout panicked".into()))
-        })
-    }
-
-    fn identity_usage(
-        &self,
-    ) -> DispatchFuture<'static, Result<Result<lca_protocol::Usage, IdentityOutcome>, DispatchError>>
-    {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                run_usage(cap.as_ref()).map_err(|err| IdentityOutcome::Failed(err.0))
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("github-copilot: usage panicked".into()))
-        })
-    }
-
-    fn login_options(
-        &self,
-    ) -> DispatchFuture<'static, Result<Vec<lca_protocol::LoginOption>, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || login_options_for(cap.as_ref()))
-                .await
-                .map_err(|_| DispatchError::Failed("github-copilot: login options panicked".into()))
-        })
-    }
-
-    fn login_submit(
-        &self,
-        answer: lca_protocol::LoginAnswer,
-    ) -> DispatchFuture<'static, Result<Vec<(String, String)>, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || login_submit(cap.as_ref(), cap.as_ref(), &answer))
-                .await
-                .map_err(|_| DispatchError::Failed("github-copilot: login submit panicked".into()))?
-                .map_err(DispatchError::Failed)
-        })
-    }
+lca_subscription::native_provider! {
+    struct GitHubCopilot,
+    name: "github-copilot",
+    models: |cap: &lca_tools::Capabilities| list_models(cap),
+    stream: |cap: &lca_tools::Capabilities, request: &lca_protocol::CompletionRequest,
+             emit: &mut dyn FnMut(lca_protocol::StreamEvent) -> bool| {
+        run_provider_stream(cap, request, emit)
+    },
+    login: |cap: &lca_tools::Capabilities| run_login(cap, cap),
+    logout: |cap: &lca_tools::Capabilities| run_logout(cap),
+    usage: |cap: &lca_tools::Capabilities| run_usage(cap),
+    options: |cap: &lca_tools::Capabilities| login_options_for(cap),
+    submit: |cap: &lca_tools::Capabilities, answer: &lca_protocol::LoginAnswer| login_submit(cap, cap, answer),
 }

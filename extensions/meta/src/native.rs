@@ -1,149 +1,17 @@
-//! Native delivery mode: the dispatch handle the registry holds.
+//! Native delivery mode: a declaration of the one adapter.
 
 use super::*;
-use std::sync::Arc;
 
-use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
-use lca_protocol::{DispatchError, IdentityOutcome, ModelInfo};
-
-/// The native handle over the shared capability engine.
-pub struct Meta {
-    cap: Arc<lca_tools::Capabilities>,
-}
-
-impl Meta {
-    /// Build from the engine the manifest's grants live in.
-    pub fn new(cap: Arc<lca_tools::Capabilities>) -> Meta {
-        Meta { cap }
-    }
-}
-
-impl ExtensionDispatch for Meta {
-    fn name(&self) -> &str {
-        "meta"
-    }
-
-    fn manifest_text(&self) -> Option<String> {
-        Some(super::MANIFEST.to_string())
-    }
-
-    fn delivery(&self) -> DeliveryMode {
-        DeliveryMode::Native
-    }
-
-    fn worlds(&self) -> Vec<World> {
-        vec![World::Provider]
-    }
-
-    fn interrupt(&self) {
-        self.cap.cancel();
-    }
-
-    fn turn_started(&self) {
-        self.cap.reset_cancellation();
-    }
-
-    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
-        Err(DispatchError::MissingWorld {
-            extension: "meta".to_string(),
-            world: "tool",
-        })
-    }
-
-    fn execute_tool<'a>(
-        &'a self,
-        _call: &'a lca_protocol::ToolCall,
-    ) -> DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
-        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
-            extension: "meta".to_string(),
-            world: "tool",
-        })))
-    }
-
-    fn provider_models(
-        &self,
-        _settings: &[(String, String)],
-    ) -> Result<Vec<ModelInfo>, DispatchError> {
-        let cap = self.cap.clone();
-        Ok(list_models(cap.as_ref()))
-    }
-
-    fn stream_completion<'a>(
-        &'a self,
-        request: lca_protocol::CompletionRequest,
-        sink: &'a dyn lca_protocol::EventSink,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            let result = lca_tools::bridge_stream(
-                move |bridge| {
-                    run_provider_stream(cap.as_ref(), &request, &mut |event| bridge.push(event))
-                },
-                sink,
-            )
-            .await;
-            match result {
-                Ok(()) => Ok(()),
-                Err(lca_tools::BridgeError::Work(failure)) => {
-                    // Gh #356: keep the wire kit's class and retryability;
-                    // flattening to a string made the turn loop re-guess them
-                    // from the message text.
-                    Err(DispatchError::provider_failed(
-                        "meta",
-                        failure.message,
-                        failure.class,
-                        failure.retryable,
-                    ))
-                }
-                Err(lca_tools::BridgeError::Panicked) => Err(DispatchError::Failed(
-                    "meta: the provider call panicked".to_string(),
-                )),
-            }
-        })
-    }
-
-    fn identity_login(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking({
-                let cap = cap.clone();
-                move || {
-                    run_login(cap.as_ref(), cap.as_ref())
-                        .map_err(|err| DispatchError::Failed(format!("meta: {}", err.0)))
-                }
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("meta: login panicked".into()))
-            .and_then(std::convert::identity)
-        })
-    }
-
-    fn identity_logout(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || run_logout(cap.as_ref()))
-                .await
-                .map_err(|_| DispatchError::Failed("meta: logout panicked".into()))
-        })
-    }
-
-    fn identity_usage(
-        &self,
-    ) -> DispatchFuture<'static, Result<Result<lca_protocol::Usage, IdentityOutcome>, DispatchError>>
-    {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                run_usage(cap.as_ref()).map_err(|err| IdentityOutcome::Failed(err.0))
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("meta: usage panicked".into()))
-        })
-    }
-
-    fn login_options(
-        &self,
-    ) -> DispatchFuture<'static, Result<Vec<lca_protocol::LoginOption>, DispatchError>> {
-        Box::pin(std::future::ready(Ok(login_options())))
-    }
+lca_subscription::native_provider! {
+    struct Meta,
+    name: "meta",
+    models: |cap: &lca_tools::Capabilities| list_models(cap),
+    stream: |cap: &lca_tools::Capabilities, request: &lca_protocol::CompletionRequest,
+             emit: &mut dyn FnMut(lca_protocol::StreamEvent) -> bool| {
+        run_provider_stream(cap, request, emit)
+    },
+    login: |cap: &lca_tools::Capabilities| run_login(cap, cap),
+    logout: |cap: &lca_tools::Capabilities| run_logout(cap),
+    usage: |cap: &lca_tools::Capabilities| run_usage(cap),
+    options: |_cap: &lca_tools::Capabilities| login_options(),
 }

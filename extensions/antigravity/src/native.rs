@@ -1,151 +1,17 @@
+//! Native delivery mode: a declaration of the one adapter.
+
 use super::*;
-use std::sync::Arc;
 
-use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
-use lca_protocol::{DispatchError, IdentityOutcome, ModelInfo};
-
-/// The native handle over the shared capability engine.
-pub struct Antigravity {
-    cap: Arc<lca_tools::Capabilities>,
-}
-
-impl Antigravity {
-    /// Build from the engine the manifest's grants live in.
-    pub fn new(cap: Arc<lca_tools::Capabilities>) -> Antigravity {
-        Antigravity { cap }
-    }
-
-    /// The engine, for tests that inspect recorded denials or the
-    /// authorization URLs a login opened.
-    pub fn capabilities(&self) -> &Arc<lca_tools::Capabilities> {
-        &self.cap
-    }
-}
-
-impl ExtensionDispatch for Antigravity {
-    fn name(&self) -> &str {
-        "antigravity"
-    }
-
-    fn manifest_text(&self) -> Option<String> {
-        Some(super::MANIFEST.to_string())
-    }
-
-    fn delivery(&self) -> DeliveryMode {
-        DeliveryMode::Native
-    }
-
-    fn worlds(&self) -> Vec<World> {
-        vec![World::Provider]
-    }
-
-    fn interrupt(&self) {
-        // A native call shares the caller's thread, so there is no epoch
-        // to bump: flag the capability engine directly, and a blocked
-        // `net` request polls its way out (FR-CONC-1, NFR-29).
-        self.cap.cancel();
-    }
-
-    fn turn_started(&self) {
-        // The other half of `interrupt`: the flag must not outlive the
-        // turn that set it, or every later turn starts pre-cancelled
-        // (FR-CONC-1's turn boundary).
-        self.cap.reset_cancellation();
-    }
-
-    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
-        Err(DispatchError::MissingWorld {
-            extension: "antigravity".to_string(),
-            world: "tool",
-        })
-    }
-
-    fn execute_tool<'a>(
-        &'a self,
-        _call: &'a lca_protocol::ToolCall,
-    ) -> DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
-        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
-            extension: "antigravity".to_string(),
-            world: "tool",
-        })))
-    }
-
-    fn provider_models(
-        &self,
-        _settings: &[(String, String)],
-    ) -> Result<Vec<ModelInfo>, DispatchError> {
-        let cap = self.cap.clone();
-        Ok(list_models(cap.as_ref()))
-    }
-
-    fn stream_completion<'a>(
-        &'a self,
-        request: lca_protocol::CompletionRequest,
-        sink: &'a dyn lca_protocol::EventSink,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            let result = lca_tools::bridge_stream(
-                move |bridge| {
-                    run_provider_stream(cap.as_ref(), &request, &mut |event| bridge.push(event))
-                },
-                sink,
-            )
-            .await;
-            match result {
-                Ok(()) => Ok(()),
-                Err(lca_tools::BridgeError::Work(failure)) => Err(
-                    // Gh #356: keep the wire kit's class and retryability.
-                    DispatchError::provider_failed(
-                        "antigravity",
-                        failure.message,
-                        failure.class,
-                        failure.retryable,
-                    ),
-                ),
-                Err(lca_tools::BridgeError::Panicked) => Err(DispatchError::Failed(
-                    "antigravity: the provider call panicked".to_string(),
-                )),
-            }
-        })
-    }
-
-    fn identity_login(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking({
-                let cap = cap.clone();
-                move || {
-                    run_login(cap.as_ref(), cap.as_ref())
-                        .map_err(|err| DispatchError::Failed(format!("antigravity: {}", err.0)))
-                }
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("antigravity: login panicked".into()))
-            .and_then(std::convert::identity)
-        })
-    }
-
-    fn identity_logout(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || run_logout(cap.as_ref(), cap.as_ref()))
-                .await
-                .map_err(|_| DispatchError::Failed("antigravity: logout panicked".into()))
-        })
-    }
-
-    fn identity_usage(
-        &self,
-    ) -> DispatchFuture<'static, Result<Result<lca_protocol::Usage, IdentityOutcome>, DispatchError>>
-    {
-        let cap = self.cap.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                run_usage(cap.as_ref()).map_err(|err| IdentityOutcome::Failed(err.0))
-            })
-            .await
-            .map_err(|_| DispatchError::Failed("antigravity: usage panicked".into()))
-        })
-    }
+lca_subscription::native_provider! {
+    struct Antigravity,
+    name: "antigravity",
+    models: |cap: &lca_tools::Capabilities| list_models(cap),
+    stream: |cap: &lca_tools::Capabilities, request: &lca_protocol::CompletionRequest,
+             emit: &mut dyn FnMut(lca_protocol::StreamEvent) -> bool| {
+        run_provider_stream(cap, request, emit)
+    },
+    login: |cap: &lca_tools::Capabilities| run_login(cap, cap),
+    logout: |cap: &lca_tools::Capabilities| run_logout(cap, cap),
+    usage: |cap: &lca_tools::Capabilities| run_usage(cap),
+    options: |_cap: &lca_tools::Capabilities| Vec::new(),
 }

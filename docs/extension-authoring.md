@@ -1608,6 +1608,8 @@ lca_subscription::wasm_provider_guest! {
 }
 ```
 
+The native handle is the same kind of declaration: `lca_subscription::native_provider!` with the same functions.
+
 `open` must be **the function the native delivery calls** (`open_stream`, which
 takes the capability and returns your driver). That is the point of the seam: a
 guest path that differs from the native one is how the two modes drifted apart
