@@ -103,8 +103,17 @@ pub fn load_installed(
                 continue;
             }
         };
-        let Ok(bytes) = tree.component(&name, &entry.digest) else {
-            continue;
+        let bytes = match tree.component(&name, &entry.digest) {
+            Ok(bytes) => bytes,
+            Err(lca_registry::Error::DigestMismatch { .. }) => {
+                eprintln!(
+                    "warning: skipping `{name}`: its file changed after you installed it. Install it again: lca ext install {name}"
+                );
+                continue;
+            }
+            // A data-only package (or a missing component file) has nothing to
+            // register, as before.
+            Err(_) => continue,
         };
         match host.load(&bytes, &manifest) {
             Ok(handle) => registry.register(std::sync::Arc::new(handle)),

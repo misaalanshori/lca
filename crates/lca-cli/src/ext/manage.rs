@@ -526,6 +526,12 @@ pub(super) fn info(tree: &InstallTree, query: &str) -> i32 {
             if !entry.package_digest.is_empty() {
                 println!("package:  {}", entry.package_digest);
             }
+            if matches!(
+                tree.component(&name, &entry.digest),
+                Err(lca_registry::Error::DigestMismatch { .. })
+            ) {
+                println!("file: changed after install");
+            }
             println!("grants:   {}", entry.grant_hash);
             match lca_registry::consent_lines(&manifest) {
                 Ok(lines) if lines.is_empty() => println!("consent:  (no capabilities)"),

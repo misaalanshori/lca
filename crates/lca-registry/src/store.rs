@@ -249,14 +249,15 @@ impl InstallTree {
     }
 
     /// Read an installed component by its recorded digest
-    /// (FR-DIST-8: the lockfile decides, no network is consulted).
+    /// (FR-DIST-8: the lockfile decides, no network is consulted), and verify
+    /// its bytes against that digest (FR-DIST-10, gh #770): a changed file is
+    /// `Error::DigestMismatch`, never silently loaded.
     pub fn component(&self, name: &str, digest: &str) -> Result<Vec<u8>, Error> {
-        std::fs::read(self.component_path(name, digest)).map_err(|err| {
-            Error::Io(format!(
-                "{}: {err}",
-                self.component_path(name, digest).display()
-            ))
-        })
+        let path = self.component_path(name, digest);
+        let bytes =
+            std::fs::read(&path).map_err(|err| Error::Io(format!("{}: {err}", path.display())))?;
+        super::verify_digest(digest, &bytes)?;
+        Ok(bytes)
     }
 
     /// Read an installed manifest.

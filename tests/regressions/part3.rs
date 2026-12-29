@@ -1157,3 +1157,7 @@ mod one_copy_each;
 // Gh #769: product hosts honour manifest limits up to the host ceiling.
 #[path = "769-manifest-limits-reach-the-guest.rs"]
 mod manifest_limits_reach_the_guest;
+
+// Gh #770: an installed component changed after install is refused by digest.
+#[path = "770-installed-components-are-checked.rs"]
+mod installed_components_are_checked;
