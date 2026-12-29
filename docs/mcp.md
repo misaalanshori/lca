@@ -193,8 +193,8 @@ refused by name rather than silently mis-parsed.
 
 Retries are deliberately narrow. A transient failure — `408`, `429`, or a `5xx`
 other than `501` — is retried at 250 ms and then 1 s, giving three attempts in
-total, on **idempotent reads only**: `initialize`, `tools/list`, `resources/list`,
-`resources/templates/list`, and `resources/read`. A `tools/call` gets exactly one
+total, on **idempotent reads only**: `initialize`, `server/discover`, `tools/list`,
+`resources/list`, `resources/templates/list`, and `resources/read`. A `tools/call` gets exactly one
 attempt, because the server may already have performed the side effect and a retry
 would perform it twice.
 
@@ -388,9 +388,10 @@ responsive. A retry backoff is slept in short slices, so a cancel is observed
 within the cancellation budget instead of after the delay.
 
 **Esc stops a running call** (gh #730). A cancel tells LCA's bridge to release
-the waiting call at once; on both stdio and HTTP the transport also sends the
-server a `notifications/cancelled` notice naming the request id (except for
-`initialize`), carrying the same session id and token headers. The server
+the waiting call at once; on stdio and on a legacy HTTP server the transport also
+sends the server a `notifications/cancelled` notice naming the request id (except
+for `initialize`), carrying the same session id and token headers. On HTTP in the
+2026-07-28 era there is no notice: closing the connection **is** the cancel. The server
 process keeps running, other calls stay usable, a late answer is dropped, and
 the tool result the model sees is `cancelled by the user` rather than an
 extension error. A server that ignores the notice may still finish its work;
@@ -429,6 +430,42 @@ MCP App UI resources (`ui://` URIs and anything with `profile=mcp-app`) and icon
 are filtered out: they are for a host that renders MCP apps, which this one is not.
 
 ---
+
+## Protocol versions
+
+LCA speaks two MCP revision eras (gh #767): **legacy** is 2025-11-25 and older
+(the `initialize` handshake) and **modern** is 2026-07-28 (no session, no
+handshake). The bridge checks the handshake first on both transports and only
+probes with `server/discover` when the server refuses it:
+
+| Answer to `initialize` | Next |
+|---|---|
+| a result | legacy, as today |
+| a JSON-RPC error, or HTTP 400, 404 or 405 | send `server/discover` |
+| 401 | needs sign-in, as today (the connection restarts from the top after sign-in) |
+| 408, 429, 5xx, another status, no answer, a closed pipe, a permission refusal | today's error; no `server/discover` |
+
+A modern server gets the three `_meta` keys on every request
+(`io.modelcontextprotocol/protocolVersion`, `clientInfo` and
+`clientCapabilities`), matching `MCP-Protocol-Version` and `Mcp-Method` HTTP
+headers, `Mcp-Name` on `tools/call` and `resources/read`, and no
+`Mcp-Session-Id`. A tool argument the server marks with `x-mcp-header` is
+repeated in an `Mcp-Param-*` header (encoded as the specification says), which
+proxies can read. A modern `resultType` of `input_required` with an empty
+`inputRequests` repeats the call with the server's `requestState`; a question
+with methods LCA cannot answer ends the call with an error naming them; an
+unknown result type is an error too. A header/body mismatch (`-32020`) reads the
+tool schemas once more and retries the call once.
+
+**What is remembered.** The era lives in the session object: for the life of the
+process on stdio, until reconnect on HTTP. Nothing is written to disk or to
+`mcp.json`, and there is no setting. `/mcp reconnect` and a restart detect again.
+A hosted server that changes era while LCA runs is opened again on the next
+request, which is replayed once in the new era. A modern stdio server can be
+started twice while connecting (once more when it refuses `initialize` and
+exits). The `/mcp` detail screen and `lca mcp list` name the connected version.
+Sign-in checks the callback's `iss` against the metadata issuer before using the
+code, and registers as a native application.
 
 ## The `/mcp` manager
 
@@ -760,22 +797,20 @@ you debug the rest:
   `elicitation/create`) is refused with JSON-RPC `-32601` method not found.
   `roots` and `sampling` are not advertised, so a conforming server will not ask;
   a server that requires them will not work.
-- **`notifications/tools/list_changed` does not re-list automatically.** The
-  notification is tolerated (it does not desync the stream) but the tool list is
-  read at connect time, so a server that changes its tools mid-session needs a
-  `Reconnect`.
+- **`notifications/tools/list_changed` does not re-list automatically.**
+  The notification is tolerated (it does not desync the stream) but the tool list
+  is read at connect time, so a server that changes its tools mid-session needs a
+  `Reconnect`. LCA opens no `subscriptions/listen` stream either; a modern server
+  only sends list changes there.
 - **`notifications/message` is tolerated, not surfaced.** A server's log
   notifications are read past so they cannot desync the stream, but they are
   neither displayed nor written to a file. A server that reports its problems only
   through `notifications/message` will look silent; its stderr tail is the better
   diagnostic.
-- **Version negotiation is the `initialize` exchange.** LCA offers
-  `2025-11-25` and sends whatever version the server answers with as
-  `MCP-Protocol-Version` on every later HTTP message. `2025-11-25`, `2025-06-18`,
-  `2025-03-26` and `2024-11-05` are the known revisions; another version still
-  works and `/mcp` notes that this LCA does not know it. A server that knows only
-  an older revision replies with the version it wants; a server that implements
-  only the 2026-07-28 era (no `initialize`) is refused with its own error.
+- **Version negotiation is described under [Protocol versions](#protocol-versions).**
+  A modern server's question (`input_required` with `inputRequests`) ends the
+  call with an error naming the methods, because LCA announces no elicitation,
+  sampling or roots capability.
 - **The legacy `sse` transport** is refused by name.
 - **`!command` values** are refused by design (see above).
 

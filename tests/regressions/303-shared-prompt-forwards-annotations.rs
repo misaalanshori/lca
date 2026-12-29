@@ -497,7 +497,7 @@ fn only_the_builtin_turn_gate_supplies_hints() {
     // And the bridge itself never asks per call (it asks per spawn).
     let bridge = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-mcp/src/native.rs"
+        "/crates/lca-mcp/src/native/mod.rs"
     ))
     .expect("mcp bridge source is readable");
     assert!(

@@ -60,7 +60,7 @@ fn read(rel: &str) -> String {
 }
 
 const CLI: &str = "crates/lca-mcp/src/cli.rs";
-const NATIVE: &str = "crates/lca-mcp/src/native.rs";
+const NATIVE: &str = "crates/lca-mcp/src/native/mod.rs";
 /// Where the row state lives (gh #632 split it out of `native.rs` at gate 11's
 /// ceiling). `ManagedServer::status` is the one place a live fact becomes a
 /// reported one, and this row reads **that** file - a row that named the old

@@ -112,6 +112,7 @@ fn spawn_reader<T: Stdio + 'static>(
     io: Arc<T>,
     waiting: Arc<std::sync::Mutex<Waiting>>,
     send: Arc<std::sync::Mutex<()>>,
+    modern: Arc<std::sync::atomic::AtomicBool>,
 ) {
     // The reader thread never writes to the pipe: a server blocked on its
     // output would then block both sides (gh #734). A second thread takes ready
@@ -156,6 +157,11 @@ fn spawn_reader<T: Stdio + 'static>(
                 match crate::wire::dispatch(&message) {
                     crate::wire::Dispatch::Notification | crate::wire::Dispatch::Foreign => {}
                     crate::wire::Dispatch::Request { id, method } => {
+                        // Modern servers must not send requests; a client reply
+                        // is forbidden, so it is dropped (gh #767).
+                        if modern.load(std::sync::atomic::Ordering::SeqCst) {
+                            continue;
+                        }
                         if let Ok(reply) =
                             serde_json::to_string(&crate::wire::server_reply(&id, &method))
                         {
@@ -224,8 +230,11 @@ pub struct Session<T: Stdio> {
     /// The turn's cancel flag for this call's wait (gh #730). `None` for the
     /// connection handshake and for callers outside a turn.
     cancel: Option<lca_tools::CancelFlag>,
-    /// The protocol version negotiated by `initialize` (gh #734).
+    /// The protocol version negotiated by `initialize` (gh #734) or named by
+    /// `server/discover` (gh #767).
     protocol: Arc<std::sync::Mutex<Option<String>>>,
+    /// Whether this session speaks the 2026-07-28 era (gh #767).
+    modern: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A second handle on the same session: same pipe, same pending table, same id
@@ -241,8 +250,16 @@ impl<T: Stdio> Clone for Session<T> {
             timeout: self.timeout,
             cancel: self.cancel.clone(),
             protocol: Arc::clone(&self.protocol),
+            modern: Arc::clone(&self.modern),
         }
     }
+}
+
+/// Why opening a server failed (gh #767).
+pub(crate) enum OpenFailure {
+    Final(String),
+    /// It refused `initialize` and its process ended. Holds the refusal.
+    Ended(String),
 }
 
 impl<T: Stdio + 'static> Session<T> {
@@ -257,7 +274,13 @@ impl<T: Stdio + 'static> Session<T> {
         let io = Arc::new(io);
         let waiting = Arc::new(std::sync::Mutex::new(Waiting::default()));
         let send = Arc::new(std::sync::Mutex::new(()));
-        spawn_reader(Arc::clone(&io), Arc::clone(&waiting), Arc::clone(&send));
+        let modern = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        spawn_reader(
+            Arc::clone(&io),
+            Arc::clone(&waiting),
+            Arc::clone(&send),
+            Arc::clone(&modern),
+        );
         Session {
             io,
             waiting,
@@ -266,6 +289,7 @@ impl<T: Stdio + 'static> Session<T> {
             timeout,
             cancel: None,
             protocol: Arc::new(std::sync::Mutex::new(None)),
+            modern,
         }
     }
 
@@ -323,6 +347,11 @@ impl<T: Stdio + 'static> Session<T> {
         let id = self
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let params = if self.modern.load(std::sync::atomic::Ordering::SeqCst) {
+            crate::era::with_meta(params)
+        } else {
+            params
+        };
         let request = serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -406,11 +435,46 @@ impl<T: Stdio + 'static> Session<T> {
         lock_waiting(&self.waiting).terminal()
     }
 
-    /// One request whose answer is the `result` member.
-    fn rpc(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-        match self.request(method, params)? {
-            crate::wire::Reply::Result(result) => Ok(result),
-            crate::wire::Reply::Error(error) => Err(error),
+    /// One request whose answer is the `result` member, with the modern
+    /// repeat loop and error explanation (gh #767).
+    fn rpc(
+        &self,
+        method: &str,
+        mut params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let modern = self.modern.load(std::sync::atomic::Ordering::SeqCst);
+        if !modern {
+            return match self.request(method, params)? {
+                crate::wire::Reply::Result(result) => Ok(result),
+                crate::wire::Reply::Error(error) => Err(error),
+            };
+        }
+        let mut repeats = 0usize;
+        loop {
+            let result = match self.request(method, params.clone())? {
+                crate::wire::Reply::Result(result) => result,
+                crate::wire::Reply::Error(error) => return Err(crate::era::explain(error)),
+            };
+            match crate::era::next_step(result)? {
+                crate::era::Step::Done(result) => return Ok(result),
+                crate::era::Step::Repeat(state) => {
+                    if repeats >= crate::era::MAX_REPEATS {
+                        return Err(format!(
+                            "MCP server asked for the same call {} times without finishing it",
+                            crate::era::MAX_REPEATS
+                        ));
+                    }
+                    repeats += 1;
+                    match state {
+                        Some(state) => params["requestState"] = state,
+                        None => {
+                            if let Some(object) = params.as_object_mut() {
+                                object.remove("requestState");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -425,33 +489,85 @@ impl<T: Stdio + 'static> Session<T> {
 
     /// The MCP opening handshake: `initialize`, then the client must
     /// send `notifications/initialized` before any other call.
-    /// Returns whether the server offers resources.
-    pub fn initialize(&self) -> Result<bool, String> {
+    pub fn initialize(&self) -> Result<crate::era::Opened, String> {
         *self
             .protocol
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.modern
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let result = self.rpc("initialize", crate::wire::initialize_params())?;
         let version = crate::wire::negotiated_version(&result)
             .ok_or_else(|| "MCP server omitted its protocol version".to_string())?;
         *self
             .protocol
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(version);
-        let offers = result
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(version.clone());
+        let resources = result
             .get("capabilities")
             .and_then(|capabilities| capabilities.get("resources"))
             .is_some();
         self.notify("notifications/initialized")?;
-        Ok(offers)
+        Ok(crate::era::Opened { version, resources })
     }
 
-    /// The protocol version the server negotiated in `initialize` (gh #734).
-    pub(crate) fn protocol_version(&self) -> Option<String> {
-        self.protocol
+    /// Open the server in the era it speaks (gh #767). `refusal`: what an
+    /// earlier process of this server said to `initialize`; skips the handshake.
+    pub(crate) fn open(&self, refusal: Option<String>) -> Result<crate::era::Opened, OpenFailure> {
+        {
+            *self
+                .protocol
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            self.modern
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        let earlier = refusal.is_some();
+        let refusal = match refusal {
+            Some(refusal) => refusal,
+            None => match self.initialize() {
+                Ok(opened) => return Ok(opened),
+                Err(err) if crate::era::refused(&err) => err,
+                Err(err) => return Err(OpenFailure::Final(err)),
+            },
+        };
+        self.modern.store(true, std::sync::atomic::Ordering::SeqCst);
+        *self
+            .protocol
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(crate::era::MODERN_VERSION.to_string());
+        let mut discover = self.clone();
+        if !earlier {
+            discover.timeout = discover.timeout.min(crate::era::DISCOVER_TIMEOUT);
+        }
+        let outcome = match discover.rpc("server/discover", serde_json::json!({})) {
+            Ok(result) => crate::era::opened(&result),
+            Err(second) => {
+                self.modern
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                *self
+                    .protocol
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                if self.terminal_error().is_some() {
+                    return Err(OpenFailure::Ended(refusal));
+                }
+                return Err(OpenFailure::Final(crate::era::pick_error(refusal, second)));
+            }
+        };
+        match outcome {
+            Ok(opened) => Ok(opened),
+            Err(err) => {
+                self.modern
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                *self
+                    .protocol
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                Err(OpenFailure::Final(err))
+            }
+        }
     }
 
     /// List one page of resources plus the next cursor.
@@ -471,24 +587,29 @@ impl<T: Stdio + 'static> Session<T> {
     /// reads as no templates, never an error; gh #291, gh #734).
     pub fn resource_templates(&self) -> Result<(Vec<McpResourceTemplate>, Option<String>), String> {
         let mut first = true;
-        let pages = crate::wire::read_pages(true, |cursor| {
+        let modern = self.modern.load(std::sync::atomic::Ordering::SeqCst);
+        let pages = crate::wire::read_pages(!modern, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
             }
-            let result = match self.request("resources/templates/list", params) {
-                Ok(crate::wire::Reply::Result(result)) => result,
+            match self.rpc("resources/templates/list", params) {
+                Ok(result) => {
+                    first = false;
+                    Ok(result)
+                }
                 // gh #291: a JSON-RPC error on the first page means the method
                 // is unimplemented; a transport error propagates. A later-page
                 // error is a cut (through `read_pages`).
-                Ok(crate::wire::Reply::Error(_)) if first => {
-                    return Ok(serde_json::json!({"resourceTemplates": []}));
+                Err(err) if first && err.starts_with("MCP server errored:") => {
+                    first = false;
+                    Ok(serde_json::json!({"resourceTemplates": []}))
                 }
-                Ok(crate::wire::Reply::Error(err)) => return Err(err),
-                Err(err) => return Err(err),
-            };
-            first = false;
-            Ok(result)
+                Err(err) => {
+                    first = false;
+                    Err(err)
+                }
+            }
         })?;
         let mut templates = Vec::new();
         for page in &pages.pages {
@@ -503,9 +624,11 @@ impl<T: Stdio + 'static> Session<T> {
         contents_from_read(&result)
     }
 
-    /// List the server's tools, reading every page (gh #734).
-    pub fn tools(&self, server: &str) -> Result<(Vec<ServerTool>, Option<String>), String> {
-        let pages = crate::wire::read_pages(true, |cursor| {
+    /// List the server's tools, reading every page (gh #734), with finished
+    /// notes (gh #767).
+    pub fn tools(&self, server: &str) -> Result<(Vec<ServerTool>, Vec<String>), String> {
+        let modern = self.modern.load(std::sync::atomic::Ordering::SeqCst);
+        let pages = crate::wire::read_pages(!modern, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
@@ -516,7 +639,11 @@ impl<T: Stdio + 'static> Session<T> {
         for page in &pages.pages {
             tools.extend(tools_from_list(server, page)?);
         }
-        Ok((tools, pages.cut))
+        let mut notes = Vec::new();
+        if let Some(cut) = pages.cut {
+            notes.push(format!("list cut short: {cut}"));
+        }
+        Ok((tools, notes))
     }
 }
 

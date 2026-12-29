@@ -196,3 +196,14 @@ anything else with `-32601` method not found, over stdio and HTTP), and tool and
 resource-template lists follow `nextCursor` to the end, at most 50 pages, with a
 visibly named cut when a cursor repeats or a later page fails. No world or
 export changed; the guest's manifest version moves to 0.2.1.
+
+
+## Addendum 2026-12-29: the 2026-07-28 MCP revision is the bridge's only (gh #767)
+
+The `lca-mcp` bridge now also speaks MCP revision 2026-07-28: it probes with
+`server/discover` only after `initialize` is refused, sends the three `_meta`
+keys and per-request HTTP headers on every modern request, repeats an
+`input_required` call with `requestState`, and treats closing the HTTP
+connection as cancel. The `mcp-server` guest client keeps the `initialize`
+handshake (the revision is out of scope for it); a modern-only server shows that
+client its own refusal. No WIT or export changed.

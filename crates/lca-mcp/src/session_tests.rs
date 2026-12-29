@@ -220,7 +220,7 @@ fn the_initialize_request_does_not_advertise_prompts() {
         .join()
         .expect("caller")
         .expect("initialize completes");
-    assert!(!offers, "the mock offers no resources");
+    assert!(!offers.resources, "the mock offers no resources");
 }
 
 // Verifies: gh #596 - a server may send

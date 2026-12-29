@@ -17,6 +17,14 @@ fn drive_sign_in(
     caps: &Arc<lca_tools::Capabilities>,
     server: &lca_mcp::HttpServerConfig,
 ) -> Result<(), String> {
+    drive_sign_in_with_extra(caps, server, Vec::new())
+}
+
+fn drive_sign_in_with_extra(
+    caps: &Arc<lca_tools::Capabilities>,
+    server: &lca_mcp::HttpServerConfig,
+    extra: Vec<(String, String)>,
+) -> Result<(), String> {
     let for_thread = caps.clone();
     let server = server.clone();
     let result: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
@@ -53,14 +61,13 @@ fn drive_sign_in(
         .ok_or_else(|| "the authorization URL carries no state".to_string())?
         .to_string();
 
-    caps.oauth_deliver_manual(
-        vec![
-            ("code".to_string(), "mock-code".to_string()),
-            ("state".to_string(), state),
-        ],
-        None,
-    )
-    .map_err(|err| err.to_string())?;
+    let mut params = vec![
+        ("code".to_string(), "mock-code".to_string()),
+        ("state".to_string(), state),
+    ];
+    params.extend(extra);
+    caps.oauth_deliver_manual(params, None)
+        .map_err(|err| err.to_string())?;
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -615,4 +622,75 @@ fn a_refused_renewal_keeps_a_login_another_process_renewed() {
     let stored = store.load().expect("load").expect("stored");
     assert_eq!(stored.access_token, "new-access");
     assert_eq!(stored.refresh_token.as_deref(), Some("new-refresh"));
+}
+
+// Verifies: gh #767 - dynamic registration names a native application, which
+// servers that know the 2026-07-28 revision expect and older servers ignore.
+#[test]
+fn a_registration_names_a_native_application() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-native-app", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    drive_sign_in(&caps, &server).expect("sign-in runs");
+    let registers = mock.requests_of("/register");
+    assert_eq!(registers.len(), 1, "one registration: {registers:?}");
+    assert!(
+        registers[0].contains("\"application_type\":\"native\"")
+            || registers[0].contains("\"application_type\": \"native\""),
+        "the registration names a native application: {}",
+        registers[0]
+    );
+}
+
+// Verifies: gh #767 - a callback carrying an `iss` that differs from the
+// metadata's issuer is refused before the code reaches the token endpoint.
+#[test]
+fn a_callback_from_another_issuer_is_not_used() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-wrong-iss", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let err = drive_sign_in_with_extra(
+        &caps,
+        &server,
+        vec![("iss".to_string(), "https://evil.example/idp".to_string())],
+    )
+    .expect_err("a wrong issuer is refused");
+    assert!(err.contains("came from https://evil.example/idp"), "{err}");
+    assert!(err.contains("it was not used"), "{err}");
+    assert!(
+        mock.requests_of("/token").is_empty(),
+        "the code never reached the token endpoint: {:?}",
+        mock.requests_of("/token")
+    );
+}
+
+// Verifies: gh #767 - when the metadata says it supports `iss`, a callback
+// without one is refused too.
+#[test]
+fn a_callback_without_iss_is_refused_when_the_server_promised_it() {
+    let mock = mock_server();
+    let metadata = serde_json::json!({
+        "issuer": format!("{}/idp", mock.base),
+        "authorization_endpoint": format!("{}/authorize", mock.base),
+        "token_endpoint": format!("{}/token", mock.base),
+        "registration_endpoint": format!("{}/register", mock.base),
+        "authorization_response_iss_parameter_supported": true,
+    });
+    mock.fail_once(
+        "/oauth-authorization-server",
+        200,
+        Some(&metadata.to_string()),
+        Vec::new(),
+    );
+    let caps = sandbox("oauth-missing-iss", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let err = drive_sign_in(&caps, &server).expect_err("missing iss is refused");
+    assert!(
+        err.contains("did not say who it is") && err.contains("the sign-in answer was not used"),
+        "{err}"
+    );
+    assert!(
+        mock.requests_of("/token").is_empty(),
+        "the code never reached the token endpoint"
+    );
 }

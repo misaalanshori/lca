@@ -25,7 +25,7 @@ pub(crate) enum Era {
 
 /// What opening a server found out.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Opened {
+pub struct Opened {
     pub version: String,
     pub resources: bool,
 }
@@ -93,14 +93,6 @@ pub(crate) struct ParamHeader {
 
 fn token_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(ch)
-}
-
-fn path_label(path: &[String]) -> String {
-    if path.is_empty() {
-        "root".to_string()
-    } else {
-        path.join(".")
-    }
 }
 
 /// Walk a tool's argument schema and find the `x-mcp-header` rules.
@@ -462,7 +454,7 @@ pub(crate) fn era_lost(era: Era, status: u16, body: &[u8]) -> bool {
                 .and_then(|error| error.get("code"))
                 .and_then(Value::as_i64)
         });
-    let modern_new = matches!(code, Some(-32020 | -32021 | -32022));
+    let modern_new = matches!(code, Some(-32022..=-32020));
     match era {
         Era::Legacy => modern_new,
         Era::Modern => match code {

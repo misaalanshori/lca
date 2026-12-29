@@ -168,7 +168,7 @@ fn the_oauth_exchange_names_its_six_strings() {
 // vocabulary now has infallible constructors for the names it uses.
 #[test]
 fn the_manifest_grants_have_no_panicking_path() {
-    let native = read("crates/lca-mcp/src/native.rs");
+    let native = read("crates/lca-mcp/src/native/mod.rs");
     let grants = native
         .split("pub fn manifest_grants()")
         .nth(1)

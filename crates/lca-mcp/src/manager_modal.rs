@@ -132,9 +132,20 @@ fn list_state_summary(state: &crate::ServerStateKind, tools: usize, notes: &[Str
 }
 
 /// The state as a sentence, with the failure's own message.
-fn state_detail(state: &crate::ServerStateKind, tools: usize, notes: &[String]) -> String {
+fn state_detail(
+    state: &crate::ServerStateKind,
+    tools: usize,
+    notes: &[String],
+    protocol: Option<&str>,
+) -> String {
     match state {
-        crate::ServerStateKind::Connected => crate::native::connected_label(tools, notes),
+        crate::ServerStateKind::Connected => {
+            let label = crate::native::connected_label(tools, notes);
+            match protocol {
+                Some(version) => format!("{label}, MCP {version}"),
+                None => label,
+            }
+        }
         crate::ServerStateKind::Disabled => "disabled".to_string(),
         crate::ServerStateKind::Connecting => "connecting".to_string(),
         crate::ServerStateKind::Failed(err) => format!("failed: {err}"),
@@ -250,7 +261,12 @@ impl McpManager {
         let (state_word, state_detail, tools_count) = match status.as_ref().map(|s| &s.state) {
             Some(state) => (
                 state_word(state),
-                state_detail(state, status.as_ref().map(|s| s.tools).unwrap_or(0), &notes),
+                state_detail(
+                    state,
+                    status.as_ref().map(|s| s.tools).unwrap_or(0),
+                    &notes,
+                    status.as_ref().and_then(|s| s.protocol.as_deref()),
+                ),
                 status.as_ref().map(|s| s.tools).unwrap_or(0),
             ),
             // A configured entry the bridge has no row for is not connected:

@@ -7,6 +7,28 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **MCP servers that speak only revision 2026-07-28 connect** (gh #767): the
+  bridge probes with `server/discover` only after `initialize` is refused, sends
+  the three `_meta` keys plus matching `MCP-Protocol-Version`/`Mcp-Method`/
+  `Mcp-Name`/`Mcp-Param-*` headers (with argument values base64-encoded when
+  needed), repeats an `input_required` call with `requestState`, reopens a
+  server whose era changes mid-session, closes the HTTP connection as cancel,
+  and names the connected version in `/mcp` and `lca mcp list`. Legacy servers
+  see the same bytes as before. Pinned by
+  `a_server_without_a_handshake_connects_and_answers_a_call`,
+  `a_server_with_a_handshake_never_sees_the_new_revision`,
+  `a_server_that_changed_its_era_is_opened_again`,
+  `a_header_mismatch_reads_the_tools_again_once`,
+  `a_question_from_the_server_ends_the_call_by_name`,
+  `a_repeat_carries_the_state_and_a_new_id`,
+  `a_tool_with_an_unusable_header_rule_is_left_out_and_named`,
+  `cancelling_a_modern_call_closes_its_connection`,
+  `a_stdio_server_without_a_handshake_works_in_one_process`,
+  `a_stdio_server_that_exits_after_refusing_is_started_once_more`,
+  `a_modern_server_gets_no_reply_to_its_own_request`,
+  `a_stopped_request_closes_the_connection_before_the_head`,
+  `a_stopped_read_closes_the_connection_of_a_silent_body`,
+  `the_list_names_the_protocol_version`; docs `docs/mcp.md`, ADR-0058 addendum.
 - **`webfetch` is an installable extension** (gh #779): it has a
   `catalog-next.toml` row (`min_host = "0.8.0"`), rides both publish lists, asks
   over HTTPS at once for a public `http://` address (including after a
@@ -195,6 +217,14 @@ Dates are UTC.
   `/logout`.
 
 ### Security
+- **MCP sign-in checks the callback's issuer** (gh #767): when the authorization
+  server advertises `authorization_response_iss_parameter_supported` or supplies
+  `iss`, a callback whose `iss` differs from the metadata issuer (or lacks one
+  where promised) is refused before the code reaches the token endpoint; dynamic
+  registration now names `application_type: "native"`. Pinned by
+  `a_callback_from_another_issuer_is_not_used`,
+  `a_callback_without_iss_is_refused_when_the_server_promised_it`, and
+  `a_registration_names_a_native_application`.
 - **Private files are owner-only from creation and tokens stay out of guest
   hands** (gh #761). Credentials, extension state, spilled output, `mcp.json`,
   the grant store, session logs/metadata/indexes, and the staged installer now

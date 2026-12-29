@@ -274,6 +274,7 @@ fn a_disabled_http_session_refuses_a_queued_call() {
         calls: Default::default(),
         listing: Vec::new(),
         exposure: lca_protocol::ToolExposure::Direct,
+        protocol: "2025-11-25".to_string(),
         resources: false,
         notes: Vec::new(),
     };

@@ -1139,3 +1139,8 @@ mod webfetch_reads_ordinary_pages;
 // asks for the HTTPS address it will reach, and describes its script limit.
 #[path = "779-webfetch-is-published-and-keeps-its-promise.rs"]
 mod webfetch_is_published_and_keeps_its_promise;
+
+// Gh #767: the MCP client speaks 2026-07-28 to modern-only servers and a
+// legacy server never sees the new revision.
+#[path = "767-mcp-2026-07-28.rs"]
+mod mcp_2026_07_28;

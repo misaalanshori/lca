@@ -7,8 +7,8 @@
 //! (`extensions/mcp-server/src/http.rs`, gh #645 phase 2) for a server an
 //! extension ships; the two share the wire kit (`lca_protocol::mcp`) and the
 //! session rules but not the OAuth flow, which stays here (ADR-0058's addendum
-//! says why). A change to a session rule belongs in both, and the guest's rows
-//! name theirs.
+//! says why). The 2026-07-28 era (gh #767) is the bridge's only: the guest
+//! keeps the `initialize` handshake.
 //!
 //! Every function takes the engine behind `Arc`: exchanges run on
 //! timeout threads, which need `'static`.
@@ -17,10 +17,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::era::{self, Era, MODERN_VERSION, ParamHeader};
 use crate::{
     HttpServerConfig, StoredToken, is_transient_status, merge_scopes, outcome_from_result,
     parse_www_authenticate, tools_from_list,
 };
+
+mod http_session;
 
 /// The needs-sign-in marker: every sign-in report contains it, and
 /// the managed connect matches on it to sort a 401 into state
@@ -401,9 +404,18 @@ pub(crate) enum AttemptOutcome {
 /// that the failure is named instead of being a timeout.
 const MAX_EVENT_STREAM_BYTES: usize = 4 * 1024 * 1024;
 
+/// The response this exchange is waiting for (gh #767): its id, and whether a
+/// server request arriving on the same stream may be answered (legacy only;
+/// modern forbids client replies).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Expected {
+    pub(crate) id: u64,
+    pub(crate) answer_requests: bool,
+}
+
 /// POST one envelope and read the answer (gh #632).
 ///
-/// `expected_id` is the id of the request in `body` when the caller is going to
+/// `expected` is the id of the request in `body` when the caller is going to
 /// select a reply from the envelope. With it, an SSE answer is decoded
 /// **incrementally** and reading stops as soon as this id's frame arrives - a
 /// compliant streamable-HTTP server may hold `text/event-stream` open after
@@ -420,7 +432,7 @@ pub(crate) fn post_attempt(
     url: &str,
     headers: &[(String, String)],
     body: &[u8],
-    expected_id: Option<u64>,
+    expected: Option<Expected>,
     cancel: Option<lca_tools::CancelFlag>,
 ) -> AttemptOutcome {
     if cancel
@@ -435,7 +447,10 @@ pub(crate) fn post_attempt(
         .collect();
     let attempted = match flow {
         Some(flow) => caps.oauth_flow_net_request(flow, "POST", url, &refs, Some(body)),
-        None => caps.net_request("POST", url, &refs, Some(body)),
+        None => match cancel.as_ref() {
+            Some(stop) => caps.net_request_until("POST", url, &refs, Some(body), stop),
+            None => caps.net_request("POST", url, &refs, Some(body)),
+        },
     };
     let handle = match attempted {
         Ok(handle) => handle,
@@ -474,7 +489,11 @@ pub(crate) fn post_attempt(
             let _ = caps.net_close_response(handle);
             return AttemptOutcome::Retryable(crate::cancel::CANCELLED.to_string());
         }
-        match caps.net_read_body(handle, 64 * 1024) {
+        let read = match cancel.as_ref() {
+            Some(stop) => caps.net_read_body_until(handle, 64 * 1024, stop),
+            None => caps.net_read_body(handle, 64 * 1024),
+        };
+        match read {
             Ok(Some(chunk)) => {
                 body.extend_from_slice(&chunk);
                 if streamed {
@@ -491,7 +510,9 @@ pub(crate) fn post_attempt(
                             // Our id's reply is the only thing worth stopping for:
                             // a null-id error is a *fallback* answer, and a result
                             // in the same envelope still outranks it (gh #336).
-                            crate::wire::Dispatch::Answer(got, _) if expected_id == Some(got) => {
+                            crate::wire::Dispatch::Answer(got, _)
+                                if expected.is_some_and(|expected| expected.id == got) =>
+                            {
                                 answered = true;
                             }
                             _ => {}
@@ -500,8 +521,9 @@ pub(crate) fn post_attempt(
                     // Answer server requests off the reader: each reply is a
                     // detached fire-and-forget POST with its own 5 s limit, at
                     // most 64 per exchange (gh #734).
+                    let answer_requests = expected.is_some_and(|expected| expected.answer_requests);
                     for (id, method) in requests {
-                        if replies_sent >= 64 {
+                        if !answer_requests || replies_sent >= 64 {
                             break;
                         }
                         let Ok(reply_body) =
@@ -555,7 +577,7 @@ pub(crate) fn post_attempt(
     if over_budget {
         return AttemptOutcome::Retryable(format!(
             "MCP server streamed over {MAX_EVENT_STREAM_BYTES} bytes without answering id {}",
-            expected_id.unwrap_or_default()
+            expected.map(|expected| expected.id).unwrap_or_default()
         ));
     }
     AttemptOutcome::Exchanged(Attempt {
@@ -652,8 +674,13 @@ pub struct HttpSession {
     caps: Arc<lca_tools::Capabilities>,
     server: HttpServerConfig,
     session_id: Option<String>,
-    /// The protocol version negotiated by `initialize` (gh #734).
+    /// The protocol version negotiated by `initialize` (gh #734) or named by
+    /// `server/discover` (gh #767).
     protocol: Option<String>,
+    /// The protocol era this connection speaks (gh #767).
+    era: Era,
+    /// Modern `x-mcp-header` rules per server tool name (gh #767).
+    param_headers: BTreeMap<String, Vec<ParamHeader>>,
     next_id: u64,
     /// The per-call cancel flag the current exchange observes (gh #730).
     pub(crate) cancel: Option<lca_tools::CancelFlag>,
@@ -671,6 +698,8 @@ impl HttpSession {
             server,
             session_id: None,
             protocol: None,
+            era: Era::Legacy,
+            param_headers: BTreeMap::new(),
             next_id: 1,
             cancel: None,
             renewal_failed_for: None,
@@ -774,7 +803,7 @@ impl HttpSession {
     /// own 2 s window; its result is ignored, and `initialize` is never
     /// cancelled by a notice.
     fn announce_cancel(&self, method: &str, id: u64, headers: &[(String, String)]) {
-        if method == "initialize" {
+        if method == "initialize" || self.era == Era::Modern {
             return;
         }
         let Ok(body) = serde_json::to_vec(&crate::cancel::cancel_notice(id)) else {
@@ -822,21 +851,32 @@ impl HttpSession {
             }
             let id = self.next_id;
             self.next_id += 1;
+            let body_params = match self.era {
+                Era::Modern => era::with_meta(params.clone()),
+                Era::Legacy => params.clone(),
+            };
             let body = serde_json::to_vec(&serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": method,
-                "params": params,
+                "params": body_params,
             }))
             .map_err(|err| format!("cannot encode the MCP request: {err}"))?;
             // The headers read the store fresh every attempt, so a
             // refreshed grant rides the retry at once.
-            let headers = self.headers()?;
+            let headers = self.headers(method, &params)?;
             let url = self.server.url.clone();
-            let timeout = self.server.timeout();
+            let mut timeout = self.server.timeout();
+            if self.era == Era::Modern && method == "server/discover" {
+                timeout = timeout.min(era::DISCOVER_TIMEOUT);
+            }
             let caps = self.caps.clone();
             let attempt_headers = headers.clone();
-            let cancel = self.cancel.clone();
+            // Each attempt owns a stop flag that closes its connection when
+            // this call gives up or times out (gh #767).
+            let stop = lca_tools::CancelFlag::new();
+            let stop_for_attempt = stop.clone();
+            let answer_requests = self.era == Era::Legacy;
             let waited = wait_for(
                 timeout,
                 &format!("MCP {method}"),
@@ -848,8 +888,11 @@ impl HttpSession {
                         &url,
                         &attempt_headers,
                         &body,
-                        Some(id),
-                        cancel,
+                        Some(Expected {
+                            id,
+                            answer_requests,
+                        }),
+                        Some(stop_for_attempt),
                     ))
                 },
             );
@@ -859,12 +902,18 @@ impl HttpSession {
                     .as_ref()
                     .is_some_and(lca_tools::CancelFlag::is_cancelled)
             {
+                stop.cancel();
                 self.announce_cancel(method, id, &headers);
                 return Err(crate::cancel::CANCELLED.to_string());
             }
             let outcome = match waited {
+                Waited::Done(Err(err)) => {
+                    stop.cancel();
+                    return Err(err);
+                }
                 Waited::Done(outcome) => outcome,
                 Waited::Cancelled => {
+                    stop.cancel();
                     return Err(crate::cancel::CANCELLED.to_string());
                 }
             };
@@ -937,12 +986,23 @@ impl HttpSession {
                         && method != "initialize"
                     {
                         // The session is gone (the server forgot it, or it
-                        // expired). Drop the dead id before anything else, mint
-                        // a new session, and replay this request once.
+                        // expired). Drop the dead id before anything else, open
+                        // again, and replay this request once.
                         reinitialized = true;
                         self.session_id = None;
-                        self.initialize()?;
+                        self.open()?;
                         continue;
+                    }
+                    if !reinitialized
+                        && !matches!(method, "initialize" | "server/discover")
+                        && era::era_lost(self.era, exchange.status, &exchange.body)
+                    {
+                        reinitialized = true;
+                        let before = self.era;
+                        self.open()?;
+                        if self.era != before {
+                            continue; // the other era refused this request, so it never ran
+                        }
                     }
                     if exchange.status != 200 {
                         return Err(format!(
@@ -951,7 +1011,9 @@ impl HttpSession {
                             String::from_utf8_lossy(&exchange.body)
                         ));
                     }
-                    if let Some(session) = header(&exchange.headers, "mcp-session-id") {
+                    if self.era == Era::Legacy
+                        && let Some(session) = header(&exchange.headers, "mcp-session-id")
+                    {
                         self.session_id = Some(session.to_string());
                     }
                     return self.decode(&exchange, id);
@@ -980,35 +1042,6 @@ impl HttpSession {
     /// The request headers: declared headers, the bearer token when
     /// one is in play (notifications authenticate exactly like
     /// requests), and the session id once minted.
-    fn headers(&mut self) -> Result<Vec<(String, String)>, String> {
-        let mut headers = vec![
-            ("Content-Type".to_string(), "application/json".to_string()),
-            (
-                "Accept".to_string(),
-                "application/json, text/event-stream".to_string(),
-            ),
-        ];
-        headers.extend(self.server.headers.clone());
-        if let Some(token) = self.token()?
-            && !self.server.has_static_auth()
-        {
-            headers.push(("Authorization".to_string(), format!("Bearer {token}")));
-        }
-        if let Some(session) = &self.session_id {
-            headers.push(("Mcp-Session-Id".to_string(), session.clone()));
-        }
-        if let Some(protocol) = &self.protocol
-            && !self
-                .server
-                .headers
-                .keys()
-                .any(|name| name.eq_ignore_ascii_case("mcp-protocol-version"))
-        {
-            headers.push(("MCP-Protocol-Version".to_string(), protocol.clone()));
-        }
-        Ok(headers)
-    }
-
     /// POST a notification (no id): 202 is the answer.
     ///
     /// Two rules the request path already has and this path was missing
@@ -1026,7 +1059,7 @@ impl HttpSession {
         .map_err(|err| format!("cannot encode the MCP request: {err}"))?;
         let mut refreshed = false;
         loop {
-            let headers = self.headers()?;
+            let headers = self.headers(method, &serde_json::json!({}))?;
             let url = self.server.url.clone();
             let timeout = self.server.timeout();
             let caps = self.caps.clone();
@@ -1077,38 +1110,20 @@ impl HttpSession {
         }
     }
 
-    /// The MCP opening handshake over POST. Returns whether the
-    /// server offers resources.
-    pub fn initialize(&mut self) -> Result<bool, String> {
+    /// The MCP opening handshake over POST.
+    pub fn initialize(&mut self) -> Result<era::Opened, String> {
         self.protocol = None;
         let result = self.post("initialize", crate::wire::initialize_params(), true)?;
         let version = crate::wire::negotiated_version(&result)
             .ok_or_else(|| "MCP server omitted its protocol version".to_string())?;
-        self.protocol = Some(version);
-        let offers = result
+        self.era = Era::Legacy;
+        self.protocol = Some(version.clone());
+        let resources = result
             .get("capabilities")
             .and_then(|capabilities| capabilities.get("resources"))
             .is_some();
         self.notify("notifications/initialized")?;
-        Ok(offers)
-    }
-
-    /// The protocol version the server negotiated in `initialize` (gh #734).
-    pub(crate) fn protocol_version(&self) -> Option<String> {
-        self.protocol.clone()
-    }
-
-    /// List one page of resources plus the next cursor.
-    pub fn resource_list(
-        &mut self,
-        cursor: Option<&str>,
-    ) -> Result<(Vec<crate::McpResource>, Option<String>), String> {
-        let mut params = serde_json::json!({});
-        if let Some(cursor) = cursor {
-            params["cursor"] = cursor.into();
-        }
-        let result = self.post("resources/list", params, true)?;
-        Ok(crate::resources_from_list(&result))
+        Ok(era::Opened { version, resources })
     }
 
     /// List the URI templates (method-not-found reads as no
@@ -1117,12 +1132,12 @@ impl HttpSession {
         &mut self,
     ) -> Result<(Vec<crate::McpResourceTemplate>, Option<String>), String> {
         let mut first = true;
-        let pages = crate::wire::read_pages(true, |cursor| {
+        let pages = crate::wire::read_pages(self.era == Era::Legacy, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
             }
-            match self.post("resources/templates/list", params, true) {
+            match self.ask("resources/templates/list", params, true) {
                 Ok(result) => {
                     first = false;
                     Ok(result)
@@ -1144,45 +1159,6 @@ impl HttpSession {
             templates.extend(crate::templates_from_list(page));
         }
         Ok((templates, pages.cut))
-    }
-
-    /// Read one resource by URI.
-    pub fn resource_read(&mut self, uri: &str) -> Result<Vec<crate::ResourceContent>, String> {
-        let result = self.post("resources/read", serde_json::json!({"uri": uri}), true)?;
-        crate::contents_from_read(&result)
-    }
-
-    /// List the server's tools, qualified for `server`.
-    pub fn tools(
-        &mut self,
-        server: &str,
-    ) -> Result<(Vec<crate::ServerTool>, Option<String>), String> {
-        let pages = crate::wire::read_pages(true, |cursor| {
-            let mut params = serde_json::json!({});
-            if let Some(cursor) = cursor {
-                params["cursor"] = cursor.into();
-            }
-            self.post("tools/list", params, true)
-        })?;
-        let mut tools = Vec::new();
-        for page in &pages.pages {
-            tools.extend(tools_from_list(server, page)?);
-        }
-        Ok((tools, pages.cut))
-    }
-
-    /// Call one server tool by its server-side name (never retried).
-    pub fn call(
-        &mut self,
-        name: &str,
-        arguments: &serde_json::Value,
-    ) -> Result<crate::ToolOutcome, String> {
-        let result = self.post(
-            "tools/call",
-            serde_json::json!({"name": name, "arguments": arguments}),
-            false,
-        )?;
-        Ok(outcome_from_result(&result))
     }
 }
 

@@ -42,6 +42,9 @@ pub struct ServerStatus {
     /// Connection notes: a list that was cut short, a protocol version this
     /// LCA does not know (gh #734). Empty when there is nothing to say.
     pub notes: Vec<String>,
+    /// The protocol version the live connection speaks (gh #767); `None`
+    /// unless connected.
+    pub protocol: Option<String>,
 }
 
 /// The one connected-state label every surface shows (gh #734):
@@ -157,6 +160,7 @@ impl ManagedServer {
                 .live()
                 .map(|live| live.notes().to_vec())
                 .unwrap_or_default(),
+            protocol: self.state.live().map(|live| live.protocol().to_string()),
         }
     }
 

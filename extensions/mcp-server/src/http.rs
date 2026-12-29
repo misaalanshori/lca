@@ -1,7 +1,7 @@
 //! The streamable-HTTP transport (gh #645 phase 2): one POST per message, the
 //! session id, and the SSE body decoded **incrementally**.
 //!
-//! The rules are the host bridge's own (`crates/lca-mcp/src/remote.rs`), restated
+//! The rules are the host bridge's own (`crates/lca-mcp/src/remote/mod.rs`), restated
 //! where the guest needs them and shared where it can be: the JSON-RPC id rule
 //! and the SSE framing come from `lca_protocol::mcp` and `lca_protocol::sse`,
 //! the same code the bridge reads. So a guest and the bridge cannot disagree

@@ -413,6 +413,9 @@ fn print_list(report: &ListReport) {
             server.name, state, server.exposure, server.scope
         );
         println!("  {}", server.transport);
+        if let Some(protocol) = &server.protocol {
+            println!("  protocol: {protocol}");
+        }
         if server.state == "needs-sign-in" {
             println!("  sign in with: lca mcp login {}", server.name);
         }

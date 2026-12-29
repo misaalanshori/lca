@@ -56,7 +56,7 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).unwrap_or_else(|err| panic!("read {rel}: {err}"))
 }
 
-const NATIVE: &str = "crates/lca-mcp/src/native.rs";
+const NATIVE: &str = "crates/lca-mcp/src/native/mod.rs";
 /// Gh #548 split `crates/lca-core/src/registry.rs` into the module directory
 /// `crates/lca-core/src/registry/` (`mod.rs` + `tools` + `hooks` + `plan` +
 /// `manage`). Registration and the re-plan stayed in `mod.rs`, but a row that

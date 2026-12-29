@@ -243,7 +243,7 @@ fn a_disabled_mcp_cannot_reach_the_spawner() {
 
     // And the spawner honours the flag, which is the half that makes the order
     // matter: a `Disabled` row is pushed instead of a worker thread.
-    let native = read("crates/lca-mcp/src/native.rs");
+    let native = read("crates/lca-mcp/src/native/mod.rs");
     let spawn = native
         .split("pub(crate) fn spawn_connections(")
         .nth(1)

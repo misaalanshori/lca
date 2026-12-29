@@ -26,6 +26,10 @@ struct IdpMeta {
     authorization_endpoint: String,
     token_endpoint: String,
     registration_endpoint: Option<String>,
+    /// The metadata's issuer and whether it promises the `iss` callback
+    /// parameter (gh #767).
+    issuer: Option<String>,
+    iss_supported: bool,
 }
 
 /// The hosts this discovery must reach, and where they came from.
@@ -86,6 +90,11 @@ impl IdpMeta {
         let token_endpoint = string("token_endpoint")
             .ok_or_else(|| "the metadata names no token endpoint".to_string())?;
         let registration_endpoint = string("registration_endpoint");
+        let issuer = string("issuer");
+        let iss_supported = document
+            .get("authorization_response_iss_parameter_supported")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         // gh #418 Phase D: validate every endpoint the flow will use, before
         // it uses any of them.
         checked_endpoint(&authorization_endpoint, "the authorization endpoint")?;
@@ -97,6 +106,8 @@ impl IdpMeta {
             authorization_endpoint,
             token_endpoint,
             registration_endpoint,
+            issuer,
+            iss_supported,
         })
     }
 }
@@ -350,6 +361,7 @@ fn register_client(
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
+        "application_type": "native",
     });
     if let Some(scope) = scope {
         registration["scope"] = scope.into();
@@ -659,6 +671,28 @@ fn sign_in_flow(
     };
     if get("state") != state {
         return Err("OAuth state mismatch; the callback did not come from this flow".to_string());
+    }
+    // gh #767: check the authorization server's identity before using the code.
+    let iss = get("iss");
+    if !iss.is_empty() {
+        match meta.issuer.as_deref() {
+            Some(expected) if iss == expected => {}
+            Some(expected) => {
+                return Err(format!(
+                    "the sign-in answer came from {iss}, not from {expected}; it was not used"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "the sign-in answer came from {iss}, not from a named server; it was not used"
+                ));
+            }
+        }
+    } else if meta.iss_supported {
+        return Err(
+            "the authorization server did not say who it is; the sign-in answer was not used"
+                .to_string(),
+        );
     }
     let code = get("code");
     if code.is_empty() {
@@ -987,6 +1021,8 @@ pub fn via_copy(server: &HttpServerConfig, hosts: &[String]) -> String {
         authorization_endpoint: hosts.first().cloned().unwrap_or_default(),
         token_endpoint: String::new(),
         registration_endpoint: None,
+        issuer: None,
+        iss_supported: false,
     }
     .via_report(server, hosts)
 }

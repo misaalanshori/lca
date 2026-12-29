@@ -41,6 +41,9 @@ pub struct ServerReport {
     /// left out of JSON when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The connected protocol version (gh #767), left out when not connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
     /// Each listed tool's **effective** exposure, keyed by the name `tools`
     /// carries, so the text form can annotate the tool it prints (gh #586).
     ///
@@ -449,6 +452,7 @@ impl CliMcp {
                     transport,
                     tools,
                     notes: status.notes.clone(),
+                    protocol: status.protocol.clone(),
                     tool_exposures,
                     tool_exposure,
                     // Gh #585: the fact comes from the connection that was made,
