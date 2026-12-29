@@ -82,23 +82,6 @@ impl ExtensionDispatch for OpenAiCompat {
         })))
     }
 
-    fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
-        // This provider ships no slash commands of its own; the
-        // identity trio (`/login`, `/logout`, `/usage`) is namespaced
-        // by the host through the provider world (FR-PROV-10). The
-        // manifest lists only the `provider` world for the same reason:
-        // the schema requires every declared world to be exported.
-        Ok(Vec::new())
-    }
-
-    fn invoke_command(
-        &self,
-        _name: &str,
-        _argument: &str,
-    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
-        Ok(vec![lca_protocol::CommandEffect::None])
-    }
-
     fn provider_models(
         &self,
         settings: &[(String, String)],

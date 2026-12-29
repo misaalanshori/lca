@@ -466,18 +466,6 @@ mod native {
             })))
         }
 
-        fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
-            Ok(Vec::new())
-        }
-
-        fn invoke_command(
-            &self,
-            _name: &str,
-            _argument: &str,
-        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
-            Ok(vec![lca_protocol::CommandEffect::None])
-        }
-
         fn ui_regions(&self) -> Vec<String> {
             REGIONS.iter().map(|region| region.to_string()).collect()
         }

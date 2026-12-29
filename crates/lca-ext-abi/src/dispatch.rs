@@ -51,16 +51,21 @@ pub trait ExtensionDispatch: Send + Sync {
     ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>>;
 
     /// Registered commands (`command` world), registration-time.
-    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError>;
+    /// Default: none, for a handle without that world.
+    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+        Ok(Vec::new())
+    }
 
     /// Invoke one command (`command` world): an ordered **list** of effects
     /// (gh #123), stopping at the first that cannot proceed; runs on the input
-    /// editor's thread, outside any async context.
+    /// editor's thread, outside any async context. Default: nothing to do.
     fn invoke_command(
         &self,
-        name: &str,
-        argument: &str,
-    ) -> Result<Vec<CommandEffect>, DispatchError>;
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
+    }
 
     /// Invoke one command with the raw argv words a shell or slash line
     /// supplied (gh #171 slice 6). `argument` is the raw/joined fallback;

@@ -177,18 +177,6 @@ impl ExtensionDispatch for Batch {
         run_call(self.cap.clone(), Some(view), call)
     }
 
-    fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
-        Ok(Vec::new())
-    }
-
-    fn invoke_command(
-        &self,
-        _name: &str,
-        _argument: &str,
-    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
-        Ok(vec![lca_protocol::CommandEffect::None])
-    }
-
     fn transform_messages(
         &self,
         _messages: Vec<lca_protocol::ChatMessage>,
