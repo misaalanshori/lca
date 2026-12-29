@@ -1372,6 +1372,7 @@ dependencies = [
  "lca-provider",
  "lca-tools",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "toml",
