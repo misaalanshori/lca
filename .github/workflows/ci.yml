@@ -446,6 +446,11 @@ jobs:
         env:
           LCA_REQUIRE_WASM: "1"
         run: cargo nextest run -p lca-ext-host --test mcp_server_645 --failure-output immediate
+      - name: webfetch reads pages in the real program
+        shell: bash
+        env:
+          LCA_REQUIRE_WASM: "1"
+        run: cargo nextest run -p lca-cli --test e2e_webfetch --failure-output immediate
 
   # Verifies: docs/release-policy.md (the artifact matrix), NFR-8, NFR-9,
   # NFR-10; docs/testing-plan.md section 13. The six release targets were

@@ -7,6 +7,18 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`webfetch` is an installable extension** (gh #779): it has a
+  `catalog-next.toml` row (`min_host = "0.8.0"`), rides both publish lists, asks
+  over HTTPS at once for a public `http://` address (including after a
+  redirect), and tells the model it does not run JavaScript. Installed
+  extensions now receive the limits their manifest asks for, up to the host
+  ceilings (gh #769 part 1, needed for `webfetch`'s 1,000,000,000 fuel).
+  Pinned by `webfetch_is_in_the_catalog_and_in_every_list`,
+  `public_http_addresses_become_https`, `a_redirect_to_http_is_followed_over_https`,
+  `the_tool_description_names_the_script_limit`, and `e2e_webfetch`'s
+  `a_page_reaches_the_model_as_markdown`, `a_large_page_reaches_the_model`,
+  `without_approval_the_answer_names_the_site`; docs `docs/usage.md`,
+  `README.md`, `docs/extension-authoring.md`.
 - **Allow all public sites with one answer, for this project or everywhere**
   (gh #777, ADR-0063). A permission question about an extension's request to a
   public website adds `p` (all public sites, in this project) and `e` (all

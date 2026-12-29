@@ -337,6 +337,9 @@ fn build_engine() -> Result<Engine, LoadError> {
 /// Epoch scopes are per extension (see `build_engine`), never shared.
 pub struct ExtHost {
     limits: ExtensionLimits,
+    /// The ceiling a manifest's own `[limits]` may ask up to (gh #769 part 1).
+    /// `None` keeps [`Self::new`]'s meaning: the host limits are also the ceiling.
+    ceiling: Option<ExtensionLimits>,
     env: Arc<HostEnvironment>,
     /// The interface's `lca:host/ui` callbacks (gh #407 §4.4). Empty until
     /// the interface installs them, so a host with no frame (headless,
@@ -358,6 +361,34 @@ impl ExtHost {
     pub fn new(limits: ExtensionLimits, env: Arc<HostEnvironment>) -> ExtHost {
         ExtHost {
             limits,
+            ceiling: None,
+            env,
+            ui_host: lca_protocol::ui::SharedUiHost::default(),
+            env_vars: None,
+            freshness: None,
+        }
+    }
+
+    /// Build the product host (gh #769 part 1): the default limits apply when
+    /// a manifest declares none, and a manifest's own `[limits]` may ask up
+    /// to the host ceilings (`MAX_MEMORY_BYTES`, `MAX_FUEL_PER_CALL`).
+    ///
+    /// [`Self::new`] keeps the old meaning for tests: the limits passed are
+    /// both the default and the ceiling.
+    pub fn for_product(log_limit_bytes: usize, env: Arc<HostEnvironment>) -> ExtHost {
+        let defaults = ExtensionLimits {
+            memory_bytes: 64 * 1024 * 1024,
+            fuel_per_call: DEFAULT_FUEL_PER_CALL,
+            log_limit_bytes,
+        };
+        let ceiling = ExtensionLimits {
+            memory_bytes: crate::manifest::MAX_MEMORY_BYTES,
+            fuel_per_call: crate::manifest::MAX_FUEL_PER_CALL,
+            log_limit_bytes,
+        };
+        ExtHost {
+            limits: defaults,
+            ceiling: Some(ceiling),
             env,
             ui_host: lca_protocol::ui::SharedUiHost::default(),
             env_vars: None,

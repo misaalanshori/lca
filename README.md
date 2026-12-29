@@ -381,6 +381,7 @@ Implemented, gated, and released — currently **0.7.0**, extension ABI **0.7**
 | Sessions: resume, fork, export, attach, compaction | shipped |
 | Permissions: pattern store, folder trust, read-only tools, `--yolo` | shipped |
 | Extensions: WIT ABI `0.7`, installed from OCI/HTTPS/local or linked in natively | shipped |
+| Web pages: `webfetch` extension, Markdown/text through `net` ([usage](docs/usage.md#read-a-web-page)) | shipped |
 | Providers: 21 presets (19 keyed endpoints plus Ollama and LM Studio) + any OpenAI-compatible endpoint, login/usage, Codex + Grok subscription extensions | shipped |
 | Built-in tools: `read` `write` `edit` `list` `glob` `grep` `shell` | shipped |
 | Windows: first-class, real CI runners and dedicated tests | shipped |

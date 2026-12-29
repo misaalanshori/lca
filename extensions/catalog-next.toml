@@ -209,3 +209,13 @@ description = "Lists, reads, and searches prior session logs through a user-atta
 oci_ref = "ghcr.io/misaalanshori/lca/session-query:abi-0.7"
 capabilities = ["fs"]
 min_host = "0.8.0"
+
+[[extension]]
+name = "webfetch"
+version = "0.1.1"
+abi = "0.7"
+category = "tool"
+description = "Reads a web page as Markdown or plain text. Asks before it contacts a new site."
+oci_ref = "ghcr.io/misaalanshori/lca/webfetch:abi-0.7"
+capabilities = ["net"]
+min_host = "0.8.0"

@@ -1134,3 +1134,8 @@ mod reload_replaces_mcp_servers;
 // its shipped limit, and the licence check covers the extension crates.
 #[path = "776-webfetch-reads-ordinary-pages.rs"]
 mod webfetch_reads_ordinary_pages;
+
+// Gh #779: webfetch is published in the next catalog and every workflow list,
+// asks for the HTTPS address it will reach, and describes its script limit.
+#[path = "779-webfetch-is-published-and-keeps-its-promise.rs"]
+mod webfetch_is_published_and_keeps_its_promise;

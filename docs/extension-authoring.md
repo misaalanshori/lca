@@ -1739,6 +1739,8 @@ Test the denied path. A user can revoke a grant, and an extension that panics wh
 
 `fs` writes and deletes may answer `permission` because the user has a rule or declined, or because a workspace write touches a credential file or a project control file. Report the text; do not try another way.
 
+Declare `license = "Apache-2.0"` in `extension.toml`. The licence check (`cargo deny --workspace --all-features check`) covers every crate of the workspace, extensions included, so a GPL dependency fails the gate before a component is published.
+
 A `[limits]` table is optional and independent of `[capabilities]` — a limits-only package still gets it applied. `memory_mb` is **mebibytes** (1..512, default 64) and caps the instance's linear memory; `fuel_per_call` is the execution budget for a single call (1,000..1,000,000,000; the host's default when the key is absent is 25,000,000, `DEFAULT_FUEL_PER_CALL`, measured for a 32-model provider catalog). The host clamps each request to its own maximum, so asking for more is a hint, not an error. The whole table is a resource hint: it never grants anything and never widens what the manifest asked for.
 
 ## Testing

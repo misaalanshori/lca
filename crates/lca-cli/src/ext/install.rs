@@ -88,15 +88,7 @@ pub fn load_installed(
         return;
     }
     let env = installed_environment(cwd, prompt, dialogs, grants);
-    let mut host = lca_ext_host::ExtHost::new(
-        lca_ext_host::ExtensionLimits {
-            memory_bytes: 64 * 1024 * 1024,
-            fuel_per_call: lca_ext_host::DEFAULT_FUEL_PER_CALL,
-            log_limit_bytes,
-        },
-        env,
-    )
-    .with_ui_host(ui_host);
+    let mut host = lca_ext_host::ExtHost::for_product(log_limit_bytes, env).with_ui_host(ui_host);
     if let Some(freshness) = freshness {
         host = host.with_freshness(freshness);
     }

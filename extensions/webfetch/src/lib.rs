@@ -449,7 +449,7 @@ pub fn fetch(request: &FetchRequest, net: &dyn NetView) -> Result<String, String
     // the host being asked and that is a consent question, not a transport
     // detail - so the loop lives here, where one implementation serves both
     // modes.
-    let mut url = request.url.clone();
+    let mut url = secure(&request.url);
     let mut hops = 0u8;
     loop {
         let handle = net.request("GET", &url, &[])?;
@@ -473,12 +473,43 @@ pub fn fetch(request: &FetchRequest, net: &dyn NetView) -> Result<String, String
                 ));
             }
             hops += 1;
-            url = resolve_redirect(&url, &location)?;
+            url = secure(&resolve_redirect(&url, &location)?);
             continue;
         }
         let outcome = fetch_via(request, net, handle);
         net.close(handle);
         return outcome;
+    }
+}
+
+/// LCA reaches public sites over HTTPS only. Ask for that address at once, not
+/// for one that is refused after the user said yes. Local addresses and other
+/// ports stay as they are.
+fn secure(url: &str) -> String {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return url.to_string();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (place, path) = rest.split_at(end);
+    let host = place.strip_suffix(":80").unwrap_or(place);
+    let name = host.trim_start_matches('[').trim_end_matches(']');
+    let has_port = host.contains(':') && !host.starts_with('[');
+    if has_port || is_local(name) {
+        return url.to_string();
+    }
+    format!("https://{host}{path}")
+}
+
+fn is_local(name: &str) -> bool {
+    use std::net::IpAddr;
+    let name = name.to_ascii_lowercase();
+    match name.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => {
+            let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || shared
+        }
+        Ok(IpAddr::V6(_)) => true,
+        Err(_) => name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local"),
     }
 }
 
@@ -663,7 +694,7 @@ pub fn webfetch_tool_spec() -> lca_protocol::ToolSpec {
     lca_protocol::ToolSpec {
         name: "webfetch".to_string(),
         description:
-            "Fetch an http(s) URL and return bounded Markdown or text; refuses non-text content."
+            "Fetch an http(s) URL and return bounded Markdown or text; refuses non-text content. Does not run JavaScript, so a page that is built by scripts comes back almost empty."
                 .to_string(),
         parameters: serde_json::json!({
             "type": "object",

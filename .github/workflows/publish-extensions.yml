@@ -27,7 +27,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # One line: scripts and tests read it.
-  EXTENSIONS: antigravity batch anthropic js-host openrouter github-copilot meta kimi-coding llama patch revert webkanban webcontrol time-aware session-query claude-plugins
+  EXTENSIONS: antigravity batch anthropic js-host openrouter github-copilot meta kimi-coding llama patch revert webkanban webcontrol time-aware session-query claude-plugins webfetch
 
 # A release is deliberate: queue a second publish rather than cancel one
 # mid-upload and leave partial assets on the tag.

@@ -25,7 +25,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # One line: scripts and tests read it.
-  EXTENSIONS: openai-compatible skills compaction-default antigravity codex grok batch anthropic js-host openrouter github-copilot meta kimi-coding llama patch revert webkanban webcontrol time-aware session-query claude-plugins
+  EXTENSIONS: openai-compatible skills compaction-default antigravity codex grok batch anthropic js-host openrouter github-copilot meta kimi-coding llama patch revert webkanban webcontrol time-aware session-query claude-plugins webfetch
   # The commit CI proved green (workflow_run), or the dispatched ref.
   BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 

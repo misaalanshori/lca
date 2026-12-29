@@ -140,10 +140,11 @@ impl ExtHost {
         // Resource limits come from the manifest, clamped to the
         // host's maxima (flows.md); a manifest without `limits` gets
         // the host's own values (the hints are optional).
+        let ceiling = self.ceiling.as_ref().unwrap_or(&self.limits);
         let effective_limits = match manifest.limits {
             Some(requested) => ExtensionLimits {
-                memory_bytes: requested.memory_bytes.min(self.limits.memory_bytes),
-                fuel_per_call: requested.fuel_per_call.min(self.limits.fuel_per_call),
+                memory_bytes: requested.memory_bytes.min(ceiling.memory_bytes),
+                fuel_per_call: requested.fuel_per_call.min(ceiling.fuel_per_call),
                 log_limit_bytes: self.limits.log_limit_bytes,
             },
             None => self.limits.clone(),

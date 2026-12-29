@@ -1,5 +1,5 @@
 name = "webfetch"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 worlds = ["tool"]
 description = "Fetches HTTP/HTTPS URLs and converts content to clean, bounded Markdown."

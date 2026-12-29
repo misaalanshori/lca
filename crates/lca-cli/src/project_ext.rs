@@ -196,15 +196,7 @@ pub(crate) fn guest_host(
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) -> lca_ext_host::ExtHost {
     let env = crate::ext::installed_environment(cwd, prompt, dialogs, grants);
-    let host = lca_ext_host::ExtHost::new(
-        lca_ext_host::ExtensionLimits {
-            memory_bytes: 64 * 1024 * 1024,
-            fuel_per_call: lca_ext_host::DEFAULT_FUEL_PER_CALL,
-            log_limit_bytes,
-        },
-        env,
-    )
-    .with_ui_host(ui_host);
+    let host = lca_ext_host::ExtHost::for_product(log_limit_bytes, env).with_ui_host(ui_host);
     // Gh #628: the session's freshness record, so an extension's `fs_read`
     // satisfies the built-in `edit`'s gate and vice versa. `None` for the
     // callers with no session (extension install, `--list-models`, auth).

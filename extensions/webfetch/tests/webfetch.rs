@@ -859,3 +859,173 @@ fn a_deeply_nested_page_still_gives_its_text() {
     assert!(out.contains("needle"), "{out}");
     assert!(out.contains("Title"), "{out}");
 }
+
+// ---------------------------------------------------------------------------
+// gh #779: public `http://` addresses are asked for over HTTPS
+// ---------------------------------------------------------------------------
+
+/// A network that records the address each request asked for and answers a
+/// canned status/headers/body (once per request, then EOF).
+struct RecordingNet {
+    asked: RefCell<Vec<String>>,
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    sent: RefCell<bool>,
+}
+
+impl RecordingNet {
+    fn new(status: u16, headers: &[(&str, &str)], body: &str) -> RecordingNet {
+        RecordingNet {
+            asked: RefCell::new(Vec::new()),
+            status,
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+            sent: RefCell::new(false),
+        }
+    }
+}
+
+impl NetView for RecordingNet {
+    fn request(&self, _method: &str, url: &str, _headers: &[(&str, &str)]) -> Result<u32, String> {
+        self.asked.borrow_mut().push(url.to_string());
+        *self.sent.borrow_mut() = false;
+        Ok(1)
+    }
+    fn status(&self, _handle: u32) -> Result<u16, String> {
+        Ok(self.status)
+    }
+    fn headers(&self, _handle: u32) -> Result<Vec<(String, String)>, String> {
+        Ok(self.headers.clone())
+    }
+    fn read_body(&self, _handle: u32, _max: usize) -> Result<Option<Vec<u8>>, String> {
+        if *self.sent.borrow() {
+            return Ok(None);
+        }
+        *self.sent.borrow_mut() = true;
+        Ok(Some(self.body.clone()))
+    }
+    fn close(&self, _handle: u32) {}
+}
+
+// Verifies: gh #779 - a public `http://` address becomes HTTPS (default port
+// stripped, path kept), while another port, a local name or address, and an
+// existing `https://` address stay as written.
+#[test]
+fn public_http_addresses_become_https() {
+    for (input, expected) in [
+        ("http://example.org/a?b", "https://example.org/a?b"),
+        ("http://example.org:80/a", "https://example.org/a"),
+        ("https://example.org/", "https://example.org/"),
+    ] {
+        let net = RecordingNet::new(200, &[("content-type", "text/html")], "<p>ok</p>");
+        let out = fetch(&request(input), &net).expect("fetch");
+        assert!(out.contains("ok"), "{out}");
+        assert_eq!(
+            net.asked.borrow().as_slice(),
+            [expected.to_string()],
+            "input {input}"
+        );
+    }
+    for input in [
+        "http://example.org:8080/",
+        "http://localhost:3000/",
+        "http://192.168.1.1/",
+        "http://printer.local/",
+        "http://[::1]/",
+    ] {
+        let net = RecordingNet::new(200, &[("content-type", "text/html")], "<p>ok</p>");
+        fetch(&request(input), &net).expect("fetch");
+        assert_eq!(
+            net.asked.borrow().as_slice(),
+            [input.to_string()],
+            "input {input}"
+        );
+    }
+}
+
+// Verifies: gh #779 - a redirect to a public `http://` address is followed
+// over HTTPS, and the first hop is HTTPS too.
+#[test]
+fn a_redirect_to_http_is_followed_over_https() {
+    let net = RecordingNet::new(
+        302,
+        &[
+            ("content-type", "text/html"),
+            ("location", "http://example.org/b"),
+        ],
+        "",
+    );
+    // The first answer redirects; the second is the page. RecordingNet is
+    // fixed per call, so use a small two-step fake instead.
+    struct TwoStep {
+        asked: RefCell<Vec<String>>,
+    }
+    impl NetView for TwoStep {
+        fn request(
+            &self,
+            _method: &str,
+            url: &str,
+            _headers: &[(&str, &str)],
+        ) -> Result<u32, String> {
+            self.asked.borrow_mut().push(url.to_string());
+            Ok(1)
+        }
+        fn status(&self, _handle: u32) -> Result<u16, String> {
+            Ok(if self.asked.borrow().len() == 1 {
+                302
+            } else {
+                200
+            })
+        }
+        fn headers(&self, _handle: u32) -> Result<Vec<(String, String)>, String> {
+            if self.asked.borrow().len() == 1 {
+                Ok(vec![(
+                    "location".to_string(),
+                    "http://example.org/b".to_string(),
+                )])
+            } else {
+                Ok(vec![("content-type".to_string(), "text/html".to_string())])
+            }
+        }
+        fn read_body(&self, _handle: u32, _max: usize) -> Result<Option<Vec<u8>>, String> {
+            Ok(if self.asked.borrow().len() == 1 {
+                None
+            } else {
+                Some(b"<p>redirected</p>".to_vec())
+            })
+        }
+        fn close(&self, _handle: u32) {}
+    }
+    let _ = net;
+    let net = TwoStep {
+        asked: RefCell::new(Vec::new()),
+    };
+    let out = fetch(&request("http://example.org/a"), &net).expect("fetch");
+    assert!(out.contains("redirected"), "{out}");
+    assert_eq!(
+        net.asked.borrow().as_slice(),
+        [
+            "https://example.org/a".to_string(),
+            "https://example.org/b".to_string()
+        ]
+    );
+}
+
+// Verifies: gh #779 - the model-facing description says it does not run
+// JavaScript, so a script-built page coming back empty is explained.
+#[test]
+fn the_tool_description_names_the_script_limit() {
+    let description = webfetch::webfetch_tool_spec().description;
+    assert!(
+        description.contains("Does not run JavaScript"),
+        "{description}"
+    );
+    assert!(
+        description.contains("refuses non-text content"),
+        "{description}"
+    );
+}

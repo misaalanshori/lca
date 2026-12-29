@@ -1458,6 +1458,20 @@ so it is git-trackable and shared by every session in that folder.
   document. Multiple boards, streaming updates (SSE/WebSocket), and auth beyond
   the host gateway are not in this slice.
 
+## Read a web page
+
+Install the `webfetch` extension once:
+
+```
+lca ext install webfetch
+```
+
+Then ask: "Read https://docs.rs/tokio and tell me how to start a runtime." The model gets the page as Markdown, without scripts, menus and footers.
+
+**LCA asks before it contacts a new site.** In a run without an interface, approve sites with `--allow-host`. In that question you can also allow all public sites. Public sites are always reached over HTTPS. A redirect to another site asks again.
+
+**Limits.** It reads up to 1 MiB of a page and returns up to 50 KiB, and says so when something was cut. It returns text only, no images or PDFs. It does not run JavaScript, so a page that is built by scripts comes back almost empty. It has no cookies and no logins.
+
 ## Mirror the session in a browser
 
 Install the `webcontrol` extension (`lca ext install webcontrol`, or a
