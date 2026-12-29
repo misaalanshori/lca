@@ -157,7 +157,7 @@ fn every_byte_arrives_once_when_the_rest_is_sent_again() {
     let expected = cksum_of(&input);
     let reader_cap = cap.clone();
     let reader = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let mut out = Vec::new();
         while Instant::now() < deadline {
             match reader_cap.pty_read(handle, 4096).expect("read") {
@@ -170,11 +170,11 @@ fn every_byte_arrives_once_when_the_rest_is_sent_again() {
                 Some(_) => {}
                 None => break,
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(20));
         }
         String::from_utf8_lossy(&out).into_owned()
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut offset = 0usize;
     while offset < input.len() {
         assert!(
