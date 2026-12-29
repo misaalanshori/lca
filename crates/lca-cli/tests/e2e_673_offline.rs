@@ -10,77 +10,7 @@
 mod common;
 
 use common::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
-
-use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
-
-/// A loopback HTTP sentinel: counts every accepted connection. With a body it
-/// answers 200 (a catalog document); with none it closes immediately (a proxy
-/// sentinel whose only job is to record that a request tried to leave).
-struct Sentinel {
-    url: String,
-    hits: Arc<AtomicUsize>,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for Sentinel {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-impl Sentinel {
-    fn start(body: Option<String>) -> Sentinel {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind sentinel");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let addr = listener.local_addr().expect("addr");
-        let hits = Arc::new(AtomicUsize::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let hits_thread = hits.clone();
-        let stop_thread = stop.clone();
-        let thread = std::thread::spawn(move || {
-            while !stop_thread.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        hits_thread.fetch_add(1, Ordering::SeqCst);
-                        if let Some(body) = body.as_deref() {
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                            let mut buf = [0u8; 2048];
-                            let _ = stream.read(&mut buf);
-                            let head = format!(
-                                "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                                body.len()
-                            );
-                            let _ = stream.write_all(head.as_bytes());
-                            let _ = stream.write_all(body.as_bytes());
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Sentinel {
-            url: format!("http://{addr}/catalog.toml"),
-            hits,
-            stop,
-            thread: Some(thread),
-        }
-    }
-
-    fn hits(&self) -> usize {
-        self.hits.load(Ordering::SeqCst)
-    }
-}
 
 #[cfg(unix)]
 fn offline_catalog(name: &str) -> String {
@@ -94,9 +24,9 @@ fn offline_catalog(name: &str) -> String {
 // before any network request; a proxy sentinel records zero connections.
 #[test]
 fn offline_update_refuses_before_network_for_flag_and_env() {
-    let proxy = Sentinel::start(None);
+    let proxy = lca_testkit::LoopbackServer::refusing();
     let sandbox = sandbox("offline-update-673");
-    let proxy_url = proxy.url.replace("/catalog.toml", "");
+    let proxy_url = proxy.url();
     for (args, env_key) in [
         (vec!["--offline", "update", "--check"], None),
         (vec!["update", "--check"], Some(("LCA_OFFLINE", "1"))),
@@ -184,10 +114,14 @@ fn an_offline_hub_reads_its_cache_and_refuses_remote_installs() {
     let runtime = rt();
     let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("unused"))]));
     let body = offline_catalog("cached-ext");
-    let sentinel = Sentinel::start(Some(body.clone()));
+    let answer = body.clone();
+    let sentinel = lca_testkit::LoopbackServer::start(move |_| {
+        lca_testkit::LoopbackResponse::text(answer.clone())
+    });
+    let catalog_url = format!("{}/catalog.toml", sentinel.url());
     let sandbox = sandbox("offline-hub-673-warm");
     sandbox.approve_loopback_net(serde_json::json!({}));
-    write_local_catalog_config(&sandbox, &sentinel.url, Some(&body));
+    write_local_catalog_config(&sandbox, &catalog_url, Some(&body));
     let grants_before = std::fs::read(sandbox.state_dir().join("grants.json")).expect("grants");
 
     let session = Tmux::new("gh673-offline-warm");
@@ -251,10 +185,14 @@ fn the_lca_offline_env_silences_a_cold_hub_fetch() {
     }
     let runtime = rt();
     let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("unused"))]));
-    let sentinel = Sentinel::start(Some(offline_catalog("cold-ext")));
+    let body = offline_catalog("cold-ext");
+    let sentinel = lca_testkit::LoopbackServer::start(move |_| {
+        lca_testkit::LoopbackResponse::text(body.clone())
+    });
+    let catalog_url = format!("{}/catalog.toml", sentinel.url());
     let sandbox = sandbox("offline-hub-673-cold");
     sandbox.approve_loopback_net(serde_json::json!({}));
-    write_local_catalog_config(&sandbox, &sentinel.url, None);
+    write_local_catalog_config(&sandbox, &catalog_url, None);
 
     let session = Tmux::new("gh673-offline-cold");
     session.spawn(&sandbox, Some(&mock), true, &[("LCA_OFFLINE", "1")], &[]);

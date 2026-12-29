@@ -3,7 +3,8 @@
 //!
 //! Measured here in debug builds against a real component; the pipeline's
 //! size-and-startup gate re-measures the release binary (NFR-7 discipline,
-//! docs/phase0-report.md).
+//! docs/phase0-report.md). Only timing tests belong in this file: the
+//! ordinary test jobs leave it out.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use std::sync::{Arc, Mutex};
@@ -132,7 +133,7 @@ fn hook_calls_stay_within_one_millisecond_of_overhead() {
     // The threshold is the SRDD's1 ms. A debug wasmtime build carries
     // enough instrumentation that instantiation alone dominates it, so
     // debug runs hold a looser ceiling and the release-mode run (CI's
-    // `nfr release gates` step) asserts the real bound.
+    // `timing gate - run` step) asserts the real bound.
     let bound = if cfg!(debug_assertions) {
         // Generous: debug wasmtime plus a parallel test run's contention.
         Duration::from_millis(50)

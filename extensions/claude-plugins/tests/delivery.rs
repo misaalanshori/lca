@@ -6,12 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use lca_ext_abi::{ExtensionDispatch as _, World};
 use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
@@ -181,114 +177,9 @@ fn command_text(handle: &lca_ext_host::WasmExtension, argument: &str) -> String 
         .join("\n")
 }
 
-struct Route {
-    status: u16,
-    content_type: &'static str,
-    body: String,
-}
-
-struct Server {
-    port: u16,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Server {
-    fn start(routes: BTreeMap<String, Route>) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let port = listener.local_addr().expect("addr").port();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = stop.clone();
-        let thread = std::thread::spawn(move || {
-            while !stop_thread.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &routes),
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Server {
-            port,
-            stop,
-            thread: Some(thread),
-        }
-    }
-
-    fn repo_url(&self) -> String {
-        format!("http://127.0.0.1:{}/octo/skills", self.port)
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-fn serve(mut stream: TcpStream, routes: &BTreeMap<String, Route>) {
-    // A socket accepted from the nonblocking listener must be handled in
-    // blocking mode here (Windows inherits the listener's mode); otherwise a
-    // request that has not landed yet closes the connection with no response.
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let mut request = Vec::new();
-    let mut buffer = [0u8; 2048];
-    let started = std::time::Instant::now();
-    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-        match stream.read(&mut buffer) {
-            Ok(0) => return,
-            Ok(count) => request.extend_from_slice(&buffer[..count]),
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                if started.elapsed() > Duration::from_secs(5) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(_) => return,
-        }
-        if request.len() > 64 * 1024 {
-            return;
-        }
-    }
-    let text = String::from_utf8_lossy(&request);
-    let target = text
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
-    let path = target.split('?').next().unwrap_or(target);
-    let (status, content_type, body) = match routes.get(path) {
-        Some(route) => (route.status, route.content_type, route.body.clone()),
-        None => (404, "text/plain", "not found".to_string()),
-    };
-    let response = format!(
-        "HTTP/1.1 {status} {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        if status == 200 { "OK" } else { "Error" },
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
-    let _ = stream.flush();
-}
-
-fn routes() -> BTreeMap<String, Route> {
-    let json_route = |value: serde_json::Value| Route {
-        status: 200,
-        content_type: "application/json",
-        body: value.to_string(),
-    };
-    let text_route = |body: &str| Route {
-        status: 200,
-        content_type: "text/plain",
-        body: body.to_string(),
-    };
+fn routes() -> BTreeMap<String, lca_testkit::LoopbackResponse> {
+    let json_route = |value| lca_testkit::LoopbackResponse::json(&value);
+    let text_route = lca_testkit::LoopbackResponse::text;
     let mut routes = BTreeMap::new();
     routes.insert(
         "/repos/octo/skills".to_string(),
@@ -347,7 +238,13 @@ fn routes() -> BTreeMap<String, Route> {
 // cannot reach the network or filesystem without the matching grants.
 #[test]
 fn the_wasm_claude_plugins_guest_runs_through_the_command_world_and_net_fs_capabilities() {
-    let server = Server::start(routes());
+    let routes = routes();
+    let server = lca_testkit::LoopbackServer::start(move |request| {
+        routes
+            .get(request.path())
+            .cloned()
+            .unwrap_or_else(|| lca_testkit::LoopbackResponse::new(404, "text/plain", "not found"))
+    });
     let sb = sandbox("delivery");
     let handle = sb.load(&loopback_manifest());
     assert!(handle.worlds().contains(&World::Command));
@@ -368,7 +265,7 @@ fn the_wasm_claude_plugins_guest_runs_through_the_command_world_and_net_fs_capab
     assert!(MANIFEST.contains("private = \"read-write\""));
     assert!(MANIFEST.contains("hosts = [\"api.github.com\", \"raw.githubusercontent.com\"]"));
 
-    let added = command_text(&handle, &format!("add {}", server.repo_url()));
+    let added = command_text(&handle, &format!("add {}/octo/skills", server.url()));
     assert!(added.contains("added catalog"), "{added}");
     assert!(added.contains("2 plugin(s): demo, other"), "{added}");
     assert!(sb.private_manifest().is_file(), "private registry written");
@@ -450,7 +347,7 @@ fn the_wasm_claude_plugins_guest_runs_through_the_command_world_and_net_fs_capab
     // Denied paths: without `[capabilities.net]`/`net-local` the guest links
     // (net is host-satisfied) but its fetch is refused and recorded.
     let denied = sb.load(&manifest_without("[capabilities.net]"));
-    let refused = command_text(&denied, &format!("add {}", server.repo_url()));
+    let refused = command_text(&denied, &format!("add {}/octo/skills", server.url()));
     assert!(
         refused.contains("not granted") || refused.contains("permission denied"),
         "{refused}"

@@ -3,10 +3,9 @@
 # test-split group (the `packages:` lists in ci.yml), so a new crate
 # cannot silently run nowhere on Linux/macOS. (Windows runs --workspace
 # and would mask the hole: 25 packages once ran Windows-only.)
-# Test-level timing exclusions are owned by the gates job's serial NFR
-# run; hook-named units run in their home jobs via the scoped `-E`
-# filter - see the matrix comment. Ignored (`#[ignore]`) witnesses are
-# sanctioned red for future milestones (docs/pi-parity.md) and stay out.
+# The timing file `lca-ext-host::nfr` is owned by the gates job. Ignored
+# (`#[ignore]`) witnesses are sanctioned red for future milestones
+# (docs/pi-parity.md) and stay out.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

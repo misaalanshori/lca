@@ -89,6 +89,8 @@ Every fake turn carries a usage record, including cache read and write counts, p
 
 The fake provider also simulates a capability-denied path, an error mid-stream, and a stream that ends with a tool call still open, since these are the failure paths FR-PROV-8 and the accumulator tests need and a real provider will not reliably reproduce on demand.
 
+A test that needs an HTTP server uses `lca_testkit::LoopbackServer`. Do not poll a non-blocking listener: on Windows the accepted connection inherits that mode (gh #753).
+
 ## 4. The harness convention
 
 Following pi's own `test/suite/` convention directly: integration tests use a shared harness, never call a real provider, a real API key, or the network, and stay deterministic enough to run in CI without flakiness. The rule, adapted from pi's own stated policy: use the fake provider, do not extend a legacy ad hoc setup path once the harness covers the need, and if a test genuinely cannot be expressed against the fake provider, that is a signal the harness is missing a capability, not a reason to reach for a real one.

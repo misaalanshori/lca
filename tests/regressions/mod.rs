@@ -449,3 +449,7 @@ mod unstable_is_not_cancelled_748;
 // Gh #747: a release is public only when it is complete, and its binaries are the checked ones.
 #[path = "747-release-pipeline.rs"]
 mod release_pipeline_747;
+
+// Gh #753: the timing gate builds and runs only the timing file, in two steps.
+#[path = "753-timing-gate-by-file.rs"]
+mod timing_gate_by_file_753;

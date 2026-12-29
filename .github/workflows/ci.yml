@@ -30,15 +30,14 @@ concurrency:
 #   * test           - Windows, the whole suite in one job (the split bought
 #                       nothing there and the platform needs the full matrix
 #                       signal).
-#   * ubuntu-gates    - the five timing tests (NFR-4, NFR-5, NFR-29),
+#   * ubuntu-gates    - the three timing tests (NFR-4, NFR-5, NFR-29),
 #                       serial on a release build with the machine to
 #                       itself - where their thresholds were measured
 #                       - plus cargo-deny, the traceability gate, and
 #                       the 1,200-line file-ceiling gate (gate 11).
 #
 # The timing tests are excluded from every ordinary suite invocation
-# by the same predicate that selects them here: never skipped,
-# measured alone.
+# by file, never by name: never skipped, measured alone.
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -70,9 +69,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps
       # Verifies: NFR-12 (the suite runs on Linux, macOS, and Windows).
-      # The timing exclusion is scoped to lca-ext-host (the only home of
-      # microsecond timing rows, which run release-serial in the gates
-      # jobs); hook-named tests elsewhere run here like everywhere else.
+      # The timing file runs release-serial in the gates jobs.
       - name: tests (nextest)
         # bash, not the runner's default shell: `set -o pipefail` and
         # `tee` do not exist in PowerShell, and a shell-level error
@@ -81,21 +78,27 @@ jobs:
         run: |
           set -o pipefail
           cargo nextest run --workspace --no-fail-fast \
-            -E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))' \
+            -E 'not binary_id(=lca-ext-host::nfr)' \
             2>&1 | tee nextest-output.log
           status=${PIPESTATUS[0]}
           exit $status
-      # Verifies: NFR-5's real bound: hook overhead measured against a
-      # release wasmtime (debug instrumentation dominates the1 ms).
-      - name: nfr release gates
+      # Verifies: NFR-4 (instantiation), NFR-5 (hook overhead against a
+      # release wasmtime), NFR-29 (epoch interruption). Built first, under its
+      # own limit, so a slow compiler and a slow test fail in different steps
+      # (gh #753). Only `nfr.rs` is built: every other test program would cost
+      # another fully optimised link of wasmtime.
+      - name: timing gate - build
         shell: bash
+        timeout-minutes: 40
+        run: cargo nextest run --release -p lca-ext-host --test nfr --no-run
+      - name: timing gate - run (serial, the machine to itself)
+        shell: bash
+        timeout-minutes: 3
         run: |
           set -o pipefail
-          cargo nextest run --release -p lca-ext-host --test-threads=1 \
-            -E 'test(/nfr|instantiation|hook|epoch/)' \
+          cargo nextest run --release -p lca-ext-host --test nfr \
+            --test-threads=1 --failure-output immediate \
             2>&1 | tee nfr-gates-output.log
-          status=${PIPESTATUS[0]}
-          exit $status
       # Verifies: NFR-30 (zero untagged requirements; required from
       # Phase 8, so the advisory flag is gone).
       - name: Keep test output
@@ -130,21 +133,17 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         group: [core, engines, shell, extensions]
         include:
-          # One timing exclusion for every group: the microsecond NFR
-          # rows plus the conformance/epoch rows the name-filter catches
-          # live in lca-ext-host and run release-serial in the gates job.
-          # Scoped to that package so hook-named tests elsewhere (lca-cli
-          # hook units, gh96, redaction e2e, lca-core hook lifecycles)
-          # run in their home jobs instead of nowhere.
+          # The three timing tests live in `crates/lca-ext-host/tests/nfr.rs`
+          # and run alone in the gates job. They are left out by file, never
+          # by name: a name filter once hid 19 ordinary tests from Linux and
+          # macOS (gh #753).
           - group: core
             packages: '-p lca-protocol -p lca-permissions -p lca-session -p lca-config -p lca-provider -p lca-testkit -p lca-ext-abi'
-            args: "-E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))'"
           - group: engines
             packages: '-p lca-tools -p lca-core -p lca-mcp -p lca-ext-host -p lca-ext-native -p lca-debug -p lca-subscription -p lca-wire-anthropic -p lca-wire-openai'
-            args: "-E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))'"
+            args: "-E 'not binary_id(=lca-ext-host::nfr)'"
           - group: shell
             packages: '-p lca-cli -p lca-tui -p lca-registry -p lca-sdk -p lca-regressions -p lca-ui'
-            args: "-E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))'"
           # Every extension crate runs here, not just the first seven:
           # a provider or tool extension whose tests only ran on Windows
           # is a Linux break nobody sees (2026-10-15 audit). Crates with
@@ -152,7 +151,6 @@ jobs:
           # their first test lands in a job with no CI edit.
           - group: extensions
             packages: '-p anthropic -p antigravity -p batch -p claude-plugins -p cli-only-probe -p cli-probe -p complete-probe -p codex -p compaction-default -p conformance -p formatter -p github-copilot -p grok -p handoff -p hash-edit -p hooks-example -p js-host -p kimi-coding -p llama -p mcp-server -p meta -p native-cli-example -p openai-compatible -p openrouter -p patch -p project-memory -p question -p revert -p rules-compat -p session-control-probe -p session-query -p skills -p stream-guard -p time-aware -p tool-legacy -p ui-example -p ultrathink -p webkanban -p webcontrol -p webfetch'
-            args: "-E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))'"
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
@@ -291,25 +289,21 @@ jobs:
           tool: cargo-nextest
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Verifies: NFR-4 (instantiation), NFR-5 (hook overhead against a
-      # release wasmtime), NFR-29 (epoch interruption) - and NFR-30's
-      # advisory predecessor lives in the deny step below (required
-      # from Phase 8).
-      - name: nfr release gates (serial)
+      # release wasmtime), NFR-29 (epoch interruption). Built first, under its
+      # own limit, so a slow compiler and a slow test fail in different steps
+      # (gh #753). Only `nfr.rs` is built: every other test program would cost
+      # another fully optimised link of wasmtime.
+      - name: timing gate - build
+        timeout-minutes: 20
+        run: cargo nextest run --release -p lca-ext-host --test nfr --no-run
+      - name: timing gate - run (serial, the machine to itself)
         shell: bash
+        timeout-minutes: 3
         run: |
           set -o pipefail
-          # One at a time: these five measure microseconds, and the
-          # epoch test's spinner thread alone can push the hook
-          # overhead test past its millisecond (it did, right here).
-          timeout -k 30s 25m cargo nextest run --release -p lca-ext-host \
+          cargo nextest run --release -p lca-ext-host --test nfr \
             --test-threads=1 --failure-output immediate \
-            -E 'test(/nfr|instantiation|hook|epoch/)' \
             2>&1 | tee nfr-gates-output.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            ps -eo pid,ppid,etime,stat,cmd --sort=-etime | head -60 || true
-          fi
-          exit $status
       # Verifies: NFR-16 (dependency license and advisory checks on merge).
       # The binary runs on the runner (not the action's docker image,
       # whose rustup default host flipped to musl and stopped resolving

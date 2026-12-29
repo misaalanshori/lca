@@ -474,73 +474,15 @@ impl super::Ui {
 mod tests {
     use super::*;
 
-    /// A one-request loopback catalog spy: counts connections and answers a
-    /// valid catalog naming `spy-ext`. Dropping it stops the accept loop.
-    struct CatalogSpy {
-        url: String,
-        hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        thread: Option<std::thread::JoinHandle<()>>,
-    }
-
-    impl Drop for CatalogSpy {
-        fn drop(&mut self) {
-            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
-            }
-        }
-    }
-
-    fn catalog_spy(name: &str) -> CatalogSpy {
-        use std::io::{Read as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind spy");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let addr = listener.local_addr().expect("addr");
+    /// A loopback catalog spy: counts connections and answers a valid catalog
+    /// naming `name`.
+    fn catalog_spy(name: &str) -> lca_testkit::LoopbackServer {
         let body = format!(
             "[version]\nformat = 1\n\n[[extension]]\nname = \"{name}\"\nversion = \"1.0.0\"\nabi = \"0.7\"\ncategory = \"tool\"\ndescription = \"spy row\"\noci_ref = \"ghcr.io/example/{name}:abi-0.7\"\ncapabilities = []\n"
         );
-        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let hits_thread = hits.clone();
-        let stop_thread = stop.clone();
-        let thread = std::thread::spawn(move || {
-            while !stop_thread.load(std::sync::atomic::Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        hits_thread.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-                        let mut buf = [0u8; 1024];
-                        let mut request = Vec::new();
-                        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                            match stream.read(&mut buf) {
-                                Ok(0) | Err(_) => break,
-                                Ok(n) => request.extend_from_slice(&buf[..n]),
-                            }
-                        }
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(head.as_bytes());
-                        let _ = stream.write_all(body.as_bytes());
-                        let _ = stream.flush();
-                        let _ = stream.shutdown(std::net::Shutdown::Write);
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        CatalogSpy {
-            url: format!("http://{addr}/catalog.toml"),
-            hits,
-            stop,
-            thread: Some(thread),
-        }
+        lca_testkit::LoopbackServer::start(move |_| {
+            lca_testkit::LoopbackResponse::text(body.clone())
+        })
     }
 
     fn scratch_hub(tag: &str) -> std::path::PathBuf {
@@ -566,7 +508,7 @@ mod tests {
         let customs = vec![lca_config::CustomCatalog::new(
             "spy",
             "Spy catalog",
-            spy.url.clone(),
+            format!("{}/catalog.toml", spy.url()),
         )];
         let data = fetch_all(
             &data,
@@ -575,7 +517,7 @@ mod tests {
             true,
         );
         assert_eq!(
-            spy.hits.load(std::sync::atomic::Ordering::SeqCst),
+            spy.hits(),
             0,
             "offline fetch must never dial the catalog URL"
         );
@@ -605,11 +547,11 @@ mod tests {
         let customs = vec![lca_config::CustomCatalog::new(
             "spy",
             "Spy catalog",
-            spy.url.clone(),
+            format!("{}/catalog.toml", spy.url()),
         )];
         let fetched = fetch_all(&data, &customs, &[], true);
         assert_eq!(
-            spy.hits.load(std::sync::atomic::Ordering::SeqCst),
+            spy.hits(),
             0,
             "offline fetch must never dial the catalog URL"
         );
@@ -638,13 +580,10 @@ mod tests {
         let customs = vec![lca_config::CustomCatalog::new(
             "spy",
             "Spy catalog",
-            spy.url.clone(),
+            format!("{}/catalog.toml", spy.url()),
         )];
         let fetched = fetch_all(&data, &customs, &[], false);
-        assert!(
-            spy.hits.load(std::sync::atomic::Ordering::SeqCst) >= 1,
-            "online fetch asks the catalog URL"
-        );
+        assert!(spy.hits() >= 1, "online fetch asks the catalog URL");
         assert!(
             fetched.available.iter().any(|row| row.name == "spy-ext"),
             "online hub lists the fetched row"
