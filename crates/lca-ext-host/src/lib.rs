@@ -17,8 +17,9 @@
 //! holds. Traps and limit breaches disable the extension for the
 //! session while the host continues (FR-EXT-3, FR-EXT-5).
 //!
-//! The crate needs no `unsafe`: components load through Wasmtime's safe
-//! `Component::new`, and calls go through generated typed bindings.
+//! Components compile through Wasmtime's safe `Component::new`; the one
+//! `unsafe` exemption is `compiled.rs`'s load of a hash-checked compiled copy
+//! (gh #770). Calls go through generated typed bindings.
 //!
 //! **The host-import surface is partitioned by capability domain** (gh #552):
 //! `host_imports/` holds `bags` (log/resources/state), `sys` (fs/process/pty),
@@ -29,7 +30,7 @@
 //! they are reviewing instead of a 1,000-line file, and each domain imports what
 //! it uses by name rather than through a glob.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -63,6 +64,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 mod catalog;
 mod cli;
+mod compiled;
 mod crash;
 mod dispatch_hooks;
 mod driver;
@@ -79,6 +81,7 @@ mod tool_hooks;
 mod transform;
 mod ui;
 
+pub use compiled::{CompiledCopy, prepare};
 use crash::MemoryGate;
 pub use driver::{driver_exits, driver_spawns};
 pub use failure::{TrapClass, TrapDetail};
@@ -146,6 +149,17 @@ pub const SUPPORTED_ABI_WINDOW: &str = "0.6..=0.7, plus the 1.0 freeze line";
 /// (`a_four_times_catalog_lists_within_the_production_fuel_budget`) proves this
 /// budget still lists a 4x catalog today.
 pub const DEFAULT_FUEL_PER_CALL: u64 = 25_000_000;
+
+/// How many components this process has compiled with `Component::new`
+/// (gh #770): a countable statement for the saved-copy row, never a stopwatch.
+pub(crate) static COMPILE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// How many components this process has compiled (gh #770, test diagnostic).
+#[doc(hidden)]
+#[must_use]
+pub fn compile_count() -> u64 {
+    COMPILE_COUNT.load(Ordering::SeqCst)
+}
 
 /// What happens when a guest traps or exceeds its memory limit (gh #769).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -115,7 +115,8 @@ pub fn load_installed(
             // register, as before.
             Err(_) => continue,
         };
-        match host.load(&bytes, &manifest) {
+        let copy = lca_ext_host::CompiledCopy::new(tree.compiled_dir(&name), &entry.digest);
+        match host.load_installed(&bytes, &manifest, &copy) {
             Ok(handle) => registry.register(std::sync::Arc::new(handle)),
             Err(err) => eprintln!("warning: skipping `{name}`: {err}"),
         }

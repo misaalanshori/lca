@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lca_ext_abi::ExtensionDispatch;
-use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
+use lca_ext_host::{CompiledCopy, ExtHost, ExtensionLimits, HostEnvironment};
 use lca_permissions::{Decision, GrantStore, PermissionPrompt, ProposalDiff, ScopeRoots};
 use lca_protocol::ToolCall;
 
@@ -62,6 +62,57 @@ fn load() -> (lca_ext_host::WasmExtension, ExtHost) {
     );
     let extension = host.load(FIXTURE, MANIFEST).expect("load");
     (extension, host)
+}
+
+// Verifies: gh #770 - loading an installed extension from a saved copy does
+// not compile it again. Counted with `compile_count`, never a stopwatch.
+#[test]
+fn loading_a_saved_copy_does_not_compile() {
+    let root = lca_testkit::scratch_path("nfr-saved-copy");
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    let env = Arc::new(HostEnvironment {
+        roots: ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        prompt: Arc::new(Mutex::new(Always)),
+        grant_store: Arc::new(Mutex::new(
+            GrantStore::open(&root.join("grants.json")).expect("store"),
+        )),
+        project: root.join("project"),
+        proposals: None,
+        dialogs: lca_permissions::SharedDialogs::default(),
+    });
+    let copy = CompiledCopy::new(root.join("compiled"), "sha256:conformance-fixture");
+    let mut host = ExtHost::new(
+        ExtensionLimits {
+            memory_bytes: 64 * 1024 * 1024,
+            fuel_per_call: 100_000_000,
+            log_limit_bytes: 4096,
+            cancel_grace: Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
+        },
+        env,
+    );
+    let before = lca_ext_host::compile_count();
+    host.load_installed(FIXTURE, MANIFEST, &copy)
+        .expect("first load compiles and saves");
+    let after_first = lca_ext_host::compile_count();
+    assert_eq!(after_first - before, 1, "the first load compiled once");
+    host.load_installed(FIXTURE, MANIFEST, &copy)
+        .expect("second load uses the copy");
+    assert_eq!(
+        lca_ext_host::compile_count(),
+        after_first,
+        "the saved copy must not compile again"
+    );
 }
 
 fn median(values: &[Duration]) -> Duration {

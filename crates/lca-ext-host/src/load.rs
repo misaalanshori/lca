@@ -2,6 +2,7 @@
 //! the per-world pre-instances (split from `lib.rs` at gate 11's ceiling).
 
 use super::*;
+use crate::compiled::{CompiledCopy, compile_component};
 use std::time::Duration;
 
 impl ExtHost {
@@ -27,7 +28,35 @@ impl ExtHost {
     /// ABI window), resolve its grants, then link and probe-instantiate
     /// so a broken component fails here, before the first input
     /// (FR-EXT-1, FR-EXT-2, FR-EXT-8, `docs/flows.md`).
+    ///
+    /// This path compiles the component every time; installed extensions use
+    /// [`Self::load_installed`] so a saved copy is reused (gh #770).
     pub fn load(&mut self, wasm: &[u8], manifest_text: &str) -> Result<WasmExtension, LoadError> {
+        self.load_with_copy(wasm, manifest_text, None)
+    }
+
+    /// Load an installed extension, using `copy` when it holds a valid
+    /// compiled copy for this engine or compiling and saving one otherwise
+    /// (gh #770, FR-EXT-15).
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError`] for the same manifest and link failures as [`Self::load`].
+    pub fn load_installed(
+        &mut self,
+        wasm: &[u8],
+        manifest_text: &str,
+        copy: &CompiledCopy,
+    ) -> Result<WasmExtension, LoadError> {
+        self.load_with_copy(wasm, manifest_text, Some(copy))
+    }
+
+    fn load_with_copy(
+        &mut self,
+        wasm: &[u8],
+        manifest_text: &str,
+        copy: Option<&CompiledCopy>,
+    ) -> Result<WasmExtension, LoadError> {
         let manifest = Manifest::parse(manifest_text)?;
         if !manifest.abi_in_window() {
             return Err(LoadError::AbiUnsupported {
@@ -162,8 +191,20 @@ impl ExtHost {
             None => env_grant::declared_env_from_process(manifest_text)?,
         };
         let engine = build_engine()?;
-        let component =
-            wasmtime::component::Component::new(&engine, wasm).map_err(LoadError::link)?;
+        let component = match copy.and_then(|copy| copy.load(&engine)) {
+            Some(component) => {
+                lca_debug::wasm::event("load.copy", "hit");
+                component
+            }
+            None => {
+                lca_debug::wasm::event("load.copy", "miss");
+                let component = compile_component(&engine, wasm)?;
+                if let Some(copy) = copy {
+                    copy.save(&engine, &component);
+                }
+                component
+            }
+        };
         let mut linker: HostLinker = Linker::new(&engine);
         // Gh #553: every `add_to_linker` below returns `Result` and reports a
         // duplicate definition - a programming error, but one that reached a

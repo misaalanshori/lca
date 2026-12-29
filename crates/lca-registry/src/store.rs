@@ -71,6 +71,13 @@ impl InstallTree {
         self.root.join(name).join("extension.toml")
     }
 
+    /// Where one installed extension keeps its compiled copy (gh #770):
+    /// `<extensions>/<name>/compiled`, replaced wholesale on update and
+    /// removed with the extension.
+    pub fn compiled_dir(&self, name: &str) -> PathBuf {
+        self.root.join(name).join("compiled")
+    }
+
     /// The denial journal `ext info` counts (FR-EXT-9).
     pub fn denials_path(&self, name: &str) -> PathBuf {
         self.root.join(name).join("denials.jsonl")

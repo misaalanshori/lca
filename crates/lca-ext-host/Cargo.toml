@@ -25,12 +25,10 @@ wasmtime.workspace = true
 wasmtime-wasi = { version = "50.0.4", default-features = false, features = ["p2"] }
 toml.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-# The golden digest of the shipped listing (gh #614). Already in the workspace
-# graph through `lca-registry`'s digest pin, so this adds no package.
-sha2.workspace = true
 conformance = { path = "../../extensions/conformance" }
 # gh #34: the shipped provider in both delivery modes - the native
 # handle and the committed component, driven from one test.
