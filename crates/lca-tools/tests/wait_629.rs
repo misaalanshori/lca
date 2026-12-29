@@ -13,7 +13,7 @@
 //! cancelled wait is a named cancellation that leaves the handle killable and
 //! waitable, and a completed wait still releases it (gh #318's rule, unchanged).
 //!
-//! Verifies: FR-CONC-3, NFR-21, gh #629 §2, gh #318.
+//! Verifies: FR-CONC-3, NFR-29, gh #629 §2, gh #318.
 
 #![cfg(unix)] // real child processes and `kill -0`: the same rows on Windows need a console
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.

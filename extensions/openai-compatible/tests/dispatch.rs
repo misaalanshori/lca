@@ -313,7 +313,7 @@ fn futures_lite_block_on<T>(future: impl std::future::Future<Output = T>) -> T {
         .block_on(future)
 }
 
-// Verifies: FR-CONC-1, NFR-21 (a native provider's `interrupt` reaches its
+// Verifies: FR-CONC-1, NFR-29 (a native provider's `interrupt` reaches its
 // capability engine, so a blocked `net` request is cancelled - the epoch
 // bump only fires at a guest code point).
 #[test]

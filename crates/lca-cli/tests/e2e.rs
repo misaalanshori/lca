@@ -4,6 +4,8 @@ mod common;
 
 use common::*;
 
+// Verifies: FR-CORE-3 (a prompt flag runs one turn headless and writes the
+// result to standard output)
 #[test]
 fn headless_prompt_writes_the_result_to_stdout() {
     let runtime = rt();

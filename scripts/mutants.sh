@@ -118,7 +118,7 @@ PACKAGE...            packages to mutate; default is the Tier 1 set, or - in
   --tier N            add tier N's packages (1, 2, 3); repeatable
   --diff FILE         the diff `gate` restricts mutants to (required by gate)
   --tier-list N       print tier N\'s packages, one per line, and exit
-  --shard K/N         mutate only shard K of N (a scheduled sweep is several jobs)
+  --shard K/N         mutate only shard K of N; K counts from 0
   --in-place          refused (gh #660): it mutates the real tree, so a cancelled
                       sweep can leave a sticky mutant behind; the default copy
                       mode is what makes an interrupted run harmless
@@ -226,9 +226,7 @@ tier_packages() {
 # `K/N`, the tool's own spelling: a scheduled sweep of a 6,000-mutant crate is
 # several jobs, and each one has to know which slice it owns. `K/N` is checked
 # here because the tool's own message ("shard k must be less than n") arrives
-# after a build; and `K/1` is dropped, because one shard *is* the whole crate and
-# the tool refuses `1/1` outright - measured: the first manual CI run of a
-# single-shard crate died on exactly that, with no report.
+# after a build. K counts from 0, as the tool's does.
 if [ -n "$shard" ]; then
     case "$shard" in
         */*) ;;
@@ -245,12 +243,9 @@ if [ -n "$shard" ]; then
             exit 2
             ;;
     esac
-    if [ "$shard_k" -lt 1 ] || [ "$shard_n" -lt 1 ] || [ "$shard_k" -gt "$shard_n" ]; then
-        echo "mutants: --shard needs 1 <= K <= N, got $shard" >&2
+    if [ "$shard_n" -lt 1 ] || [ "$shard_k" -ge "$shard_n" ]; then
+        echo "mutants: --shard needs 0 <= K < N, got $shard" >&2
         exit 2
-    fi
-    if [ "$shard_n" -eq 1 ]; then
-        shard=""
     fi
 fi
 
@@ -505,6 +500,8 @@ for pkg in "${packages[@]}"; do
         2>&1 | tee "$report/run.log"
     status=${PIPESTATUS[0]}
     set -e
+    chmod -R u+rwX "$scratch" 2>/dev/null || true
+    rm -rf "$scratch"
 
     # cargo-mutants' exit codes (27.1.0, `exit_code.rs`): 0 nothing escaped, 2 a
     # survivor, 3 a timeout, 4 the *unmutated* suite failed, 5 the diff does not

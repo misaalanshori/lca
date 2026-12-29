@@ -350,7 +350,7 @@ pub struct Capabilities {
     /// Set when the host cancels this extension's in-flight work. Blocking
     /// host imports poll it (the OAuth callback today) so a cancelled turn
     /// does not wait out their window: an epoch bump cannot interrupt host
-    /// code that is already blocked (FR-CONC-1, NFR-21).
+    /// code that is already blocked (FR-CONC-1, NFR-29).
     /// The hosts each **flow** may reach (gh #418 Phase D), keyed by that flow's
     /// id: discovered authorization/token endpoints that sit outside the static
     /// grant list. A flow's own set is attached when it starts and released when

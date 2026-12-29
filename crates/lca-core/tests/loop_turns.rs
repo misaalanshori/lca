@@ -108,6 +108,8 @@ async fn records_usage_with_cache_fields_per_turn() {
     assert_eq!(text, "done");
 }
 
+// Verifies: NFR-22 (a whole turn with a tool call, against the scripted
+// provider and without a socket)
 // The full tool loop: model calls a tool, the result goes back, the model
 // finishes (docs/flows.md, "a turn with a tool call").
 #[tokio::test]
@@ -282,6 +284,41 @@ async fn executes_tool_calls_in_order() {
         results[0].contains("a.txt") && results[1].contains("b.txt"),
         "{results:?}"
     );
+}
+
+// Verifies: FR-CONC-2 (one tool call at a time: the second reads what the first wrote)
+#[tokio::test]
+async fn the_second_tool_call_starts_after_the_first_ends() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("write", r#"{"path":"a.txt","content":"written first"}"#)
+                .tool_call("read", r#"{"path":"a.txt"}"#)
+                .usage(fake_usage(50, 40, 0, 50))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(90, 10, 50, 0)))
+        .build();
+    let mut h = harness("one-at-a-time", provider, default_config());
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    turn(&mut h, "write, then read", &mut sink, &mut prompt).await;
+    let order: Vec<&str> = sink
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ToolStarted(_) => Some("start"),
+            TurnEvent::ToolFinished(_) => Some("end"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["start", "end", "start", "end"]);
+    let last = sink.events.iter().rev().find_map(|event| match event {
+        TurnEvent::ToolFinished(result) => Some(result.content.clone()),
+        _ => None,
+    });
+    assert!(last.is_some_and(|content| content.contains("written first")));
 }
 
 // A denied shell command is recorded as denied and the model continues

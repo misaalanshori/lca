@@ -288,8 +288,8 @@ fn export_lists_attachment_hashes_that_exist() {
     );
 }
 
-// Verifies: FR-CFG-5 (nothing in the credential store path is written to the
-// session log; guards the export shape against regressions)
+// Verifies: docs/session-log-format.md (nothing in the credential store path is
+// written to the session log; guards the export shape against regressions)
 #[test]
 fn export_carries_meta_records_and_no_extra_state() {
     let store = store("export-shape");

@@ -693,7 +693,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         // A native call shares the caller's thread, so there is no epoch
         // to bump: flag the capability engine directly, and a blocked
         // host wait (the oauth callback) polls its way out (FR-CONC-1,
-        // NFR-21). This is the pattern a native extension with a
+        // NFR-29). This is the pattern a native extension with a
         // blocking host wait must follow - together with `turn_started`
         // below, which clears the flag again.
         self.cap.cancel();

@@ -98,7 +98,7 @@ const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_
 /// The retry policy is unchanged - same count, same delays - what changes is
 /// **when a cancel is noticed**. The precedent is `lca-tools`' OAuth wait
 /// (`net.rs`), which slices its receive the same way: a host wait must observe
-/// the cancellation flag within NFR-21's window, and one long sleep cannot.
+/// the cancellation flag within NFR-29's window, and one long sleep cannot.
 /// The slice is 25 ms so the observation lands far inside the 1 s second
 /// backoff and well inside NFR-29's 50 ms budget.
 pub(crate) fn sleep_unless_cancelled(

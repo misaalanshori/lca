@@ -13,7 +13,7 @@ use super::*;
 
 /// How often a wait re-checks the child. One non-blocking syscall per tick; well
 /// under a human's notion of "immediate", and small enough that a cancelled wait
-/// returns promptly (NFR-21's neighbourhood is 50 ms).
+/// returns promptly (NFR-29's neighbourhood is 50 ms).
 const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Which kind of child a wait is polling.

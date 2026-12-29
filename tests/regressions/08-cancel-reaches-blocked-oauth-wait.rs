@@ -1,13 +1,13 @@
 //! Released defect (0.1.3): `oauth_await` blocked in one long
 //! `mpsc::recv_timeout`, so the host's cancellation flag was never consulted
 //! and a user cancel waited out the whole callback window instead of the
-//! NFR-21 budget. The wait now polls `Capabilities::cancel` in short slices.
+//! NFR-29 budget. The wait now polls `Capabilities::cancel` in short slices.
 //! This file guards the user-visible half (a blocked wait returns promptly
 //! after a cancel); the WASM epoch path is guarded by
 //! `crates/lca-ext-host/tests/provider/identity.rs`
 //! (`interrupting_a_blocked_oauth_wait_returns_promptly`).
 //!
-//! Verifies: NFR-21, FR-CONC-1.
+//! Verifies: NFR-29, FR-CONC-1.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

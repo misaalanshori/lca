@@ -18,7 +18,7 @@ lca-cli = { path = "../crates/lca-cli" }
 lca-ext-host = { path = "../crates/lca-ext-host" }
 lca-registry = { path = "../crates/lca-registry" }
 lca-permissions = { path = "../crates/lca-permissions" }
-wasmtime = { version = "49.0.0", default-features = false, features = [
+wasmtime = { version = "50.0.5", default-features = false, features = [
     "component-model",
     "runtime",
     "cranelift",

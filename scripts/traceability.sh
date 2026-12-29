@@ -4,9 +4,10 @@
 # test tree. Advisory before Phase 8, required from Phase 8 (SRDD NFR-30).
 #
 # Verifies: NFR-30 (this script is the automated check NFR-30 names).
-# Exit codes:0 = full coverage,1 = untagged requirements remain (report on
-# stdout),2 = unknown ids referenced by tests (stale markers, warning only
-# per docs/testing-plan.md section11: printed but not fatal).
+# Exit codes:0 = full coverage,1 = untagged requirements remain or a marker
+# without a test (report on stdout),2 = unknown ids referenced by tests (stale
+# markers, warning only per docs/testing-plan.md section11: printed but not
+# fatal).
 set -u
 cd "$(dirname "$0")/.."
 
@@ -14,7 +15,8 @@ requirements=$(mktemp)
 markers=$(mktemp)
 deferred_ids=$(mktemp)
 pi_anchors=$(mktemp)
-trap 'rm -f "$requirements" "$markers" "$deferred_ids" "$pi_anchors"' EXIT
+markers_without_test=$(mktemp)
+trap 'rm -f "$requirements" "$markers" "$deferred_ids" "$pi_anchors" "$markers_without_test"' EXIT
 
 # Deferred by the sanctioned cut (see the file: the web target, under
 # the SRDD risk table's lever). Printed as deferred, never silently
@@ -41,7 +43,7 @@ fi
 # interpreter; GitHub's Windows runners expose `python`, not `python3`.
 PYTHON=""
 for candidate in python3 python py; do
-  if command -v "$candidate" >/dev/null 2>&1; then
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c '' >/dev/null 2>&1; then
     PYTHON="$candidate"
     break
   fi
@@ -50,16 +52,30 @@ if [ -z "$PYTHON" ]; then
   echo "traceability: no python interpreter found (tried python3, python, py)" >&2
   exit 2
 fi
-"$PYTHON" - "$markers" "$pi_anchors" <<'PY'
+"$PYTHON" - "$markers" "$pi_anchors" "$markers_without_test" <<'PY'
 import pathlib, re, sys
 
 ids = set()
 pi = set()
+without_test = []
 pattern = re.compile(r'\b(?:FR|NFR)-[A-Z]*-?\d+\b')
 # RM-001 (#93): pi-parity anchors ride alongside FR/NFR markers. They name
 # a pi source file and section, never an LCA requirement, so they are
 # collected separately: accepted and listed, never fatal.
 pi_pattern = re.compile(r'\bpi:[^\s,;)"\']+')
+TEST = re.compile(r'\s*#\[(?:\w+::)*test\b')
+ITEM = re.compile(r'\s*(?:pub|async|fn|const|static|struct|enum|impl|mod|use|type|let)\b')
+
+def has_test(lines, start, end):
+    # A `//!` block speaks for its file, any other block for the item below it.
+    if lines[start].lstrip().startswith("//!"):
+        return any(TEST.match(line) for line in lines)
+    for line in lines[end + 1:end + 16]:
+        if TEST.match(line):
+            return True
+        if ITEM.match(line):
+            return False
+    return False
 
 for root in ("crates", "extensions", "tests"):
     base = pathlib.Path(root)
@@ -69,7 +85,7 @@ for root in ("crates", "extensions", "tests"):
         lines = path.read_text(errors="ignore").splitlines()
         i = 0
         while i < len(lines):
-            if "Verifies:" in lines[i]:
+            if lines[i].lstrip().startswith("//") and "Verifies:" in lines[i]:
                 start = i
                 while start > 0 and lines[start - 1].lstrip().startswith("//"):
                     start -= 1
@@ -77,21 +93,26 @@ for root in ("crates", "extensions", "tests"):
                 while end + 1 < len(lines) and lines[end + 1].lstrip().startswith("//"):
                     end += 1
                 block = "\n".join(lines[start:end + 1])
-                ids.update(pattern.findall(block))
+                block_ids = pattern.findall(block)
+                ids.update(block_ids)
                 pi.update(pi_pattern.findall(block))
+                if block_ids and not has_test(lines, start, end):
+                    without_test.append(
+                        f"{path.as_posix()}:{i + 1}: {' '.join(sorted(set(block_ids)))}"
+                    )
                 i = end
             i += 1
 
-        # Shell and PowerShell suites (tests/install/, testing plan
-        # section 15) have no Rust comment blocks to walk. They carry
-        # `# Verifies: FR-X-N` and count by the pipeline rule: within the
-        # eight lines after a `Verifies` mention.
-        for suffix in ("*.sh", "*.ps1"):
-            for path in base.rglob(suffix):
-                lines = path.read_text(errors="ignore").splitlines()
-                for i, line in enumerate(lines):
-                    if "Verifies" in line:
-                        ids.update(pattern.findall("\n".join(lines[i:i + 9])))
+    # Shell and PowerShell suites (tests/install/, testing plan
+    # section 15) have no Rust comment blocks to walk. They carry
+    # `# Verifies: FR-X-N` and count by the pipeline rule: within the
+    # eight lines after a `Verifies` mention.
+    for suffix in ("*.sh", "*.ps1"):
+        for path in base.rglob(suffix):
+            lines = path.read_text(errors="ignore").splitlines()
+            for i, line in enumerate(lines):
+                if "Verifies" in line:
+                    ids.update(pattern.findall("\n".join(lines[i:i + 9])))
 
 pipeline = list(pathlib.Path("scripts").glob("*.sh"))
 pipeline += list(pathlib.Path(".github").rglob("*.yml"))
@@ -108,6 +129,10 @@ with open(sys.argv[1], "w", newline="\n") as out:
 with open(sys.argv[2], "w", newline="\n") as out:
     for value in sorted(pi):
         out.write(value + "\n")
+
+with open(sys.argv[3], "w", newline="\n") as out:
+    for line in sorted(without_test):
+        out.write(line + "\n")
 PY
 
 untagged=$(comm -23 "$requirements" "$markers")
@@ -127,6 +152,12 @@ fi
 if [ -n "$stale" ]; then
   echo "warning: markers reference ids the SRDD does not define:"
   echo "$stale" | sed 's/^/  /'
+fi
+
+if [ -s "$markers_without_test" ]; then
+  echo "MARKERS WITHOUT A TEST:"
+  sed 's/^/  /' "$markers_without_test"
+  exit 1
 fi
 
 count_total=$(wc -l < "$requirements")

@@ -31,6 +31,39 @@ if ! rustup target list --installed | grep -qx "$target"; then
     rustup target add "$target" >/dev/null
 fi
 
+# `cargo install` puts the binary in $CARGO_HOME/bin (usually ~/.cargo/bin),
+# which is NOT always on PATH: this script also runs from `bash --norc`
+# shells and from CI steps that never sourced a profile. Looking there too
+# is what keeps the interface check from silently degrading to the
+# wasm-tools-unavailable branch on a machine that has it installed.
+wasm_tools=$(command -v wasm-tools 2>/dev/null || true)
+if [ -z "$wasm_tools" ]; then
+    for candidate in "${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools" "$HOME/.cargo/bin/wasm-tools"; do
+        if [ -x "$candidate" ]; then wasm_tools=$candidate; break; fi
+    done
+fi
+if [ -z "$wasm_tools" ] && [ -n "${CI:-}" ]; then
+    echo "wasm-check: wasm-tools is missing. CI installs it in the step before this one; without it no committed component is checked." >&2
+    exit 1
+fi
+if [ -z "$wasm_tools" ]; then
+    echo "wasm-check: installing wasm-tools for the fixture interface check"
+    cargo install --quiet --locked wasm-tools >/dev/null 2>&1 || true
+    if [ -x "${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools" ]; then
+        wasm_tools="${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools"
+    fi
+fi
+if [ -z "$wasm_tools" ]; then
+    # Skip, never pass silently: say which fixtures went unchecked and what
+    # would have checked them. The load guard is stronger where it applies, but
+    # it covers one directory (crates/lca-ext-host/tests/fixture_current.rs).
+    echoed=$(for f in extensions/*/fixtures/*.wasm; do [ -e "$f" ] && printf '%s ' "$f"; done)
+    echo "wasm-check: wasm-tools unavailable; these external fixtures went UNCHECKED:" >&2
+    echo "  $echoed" >&2
+    echo "  the load guard in crates/lca-ext-host/tests/fixture_current.rs still runs" >&2
+    exit 0
+fi
+
 # Every extension crate that produces a component. Adding a new one here
 # is the price of it being built at all.
 packages=$(cargo metadata --no-deps --format-version 1 \
@@ -99,35 +132,6 @@ echo "wasm-check: every extension component builds"
 # each one is printed as it is checked so a failure names the artifact. A
 # directory with no fresh build is skipped *with its reason* - a silent pass is
 # the one outcome this must never produce.
-# `cargo install` puts the binary in $CARGO_HOME/bin (usually ~/.cargo/bin),
-# which is NOT always on PATH: this script also runs from `bash --norc`
-# shells and from CI steps that never sourced a profile. Looking there too
-# is what keeps the interface check from silently degrading to the
-# wasm-tools-unavailable branch on a machine that has it installed.
-wasm_tools=$(command -v wasm-tools 2>/dev/null || true)
-if [ -z "$wasm_tools" ]; then
-    for candidate in "${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools" "$HOME/.cargo/bin/wasm-tools"; do
-        if [ -x "$candidate" ]; then wasm_tools=$candidate; break; fi
-    done
-fi
-if [ -z "$wasm_tools" ]; then
-    echo "wasm-check: installing wasm-tools for the fixture interface check"
-    cargo install --quiet --locked wasm-tools >/dev/null 2>&1 || true
-    if [ -x "${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools" ]; then
-        wasm_tools="${CARGO_HOME:-$HOME/.cargo}/bin/wasm-tools"
-    fi
-fi
-if [ -z "$wasm_tools" ]; then
-    # Skip, never pass silently: say which fixtures went unchecked and what
-    # would have checked them. The load guard is stronger where it applies, but
-    # it covers one directory (crates/lca-ext-host/tests/fixture_current.rs).
-    echoed=$(for f in extensions/*/fixtures/*.wasm; do [ -e "$f" ] && printf '%s ' "$f"; done)
-    echo "wasm-check: wasm-tools unavailable; these external fixtures went UNCHECKED:" >&2
-    echo "  $echoed" >&2
-    echo "  the load guard in crates/lca-ext-host/tests/fixture_current.rs still runs" >&2
-    exit 0
-fi
-
 checked=0
 unbuilt=0
 for fixture in extensions/*/fixtures/*.wasm; do

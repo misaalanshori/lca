@@ -514,7 +514,7 @@ impl Ui {
 
     /// Cancel the background step (R4): interrupt the extension, which
     /// releases a blocked `oauth_await` through the capability engine's
-    /// cancel flag (NFR-21), and supersede the step's generation so a result
+    /// cancel flag (NFR-29), and supersede the step's generation so a result
     /// that lands later is dropped (gh #637).
     pub(super) fn cancel_login(&self) {
         // Supersede any recording step, so a slow discovery landing

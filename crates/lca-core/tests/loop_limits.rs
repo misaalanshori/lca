@@ -422,6 +422,20 @@ fn model_listings_flow_from_the_provider() {
     assert_eq!(models[0].id, "faux-1");
 }
 
+const NFR31_MIN_CACHE_HIT_RATIO: f64 = 0.90;
+
+// Verifies: NFR-31 (the cache-hit-ratio benchmark) and the Phase 3
+// exit test's clause - a scripted clean twenty-turn conversation with
+// no compaction and no provider change reports zero cache waste from
+// the second turn onward (FR-CACHE-1's absence of misses, ADR-0017's
+// whole mechanism against the fake provider's scripted usage).
+//
+// The threshold was fixed at this Phase 3 exit test, as
+// `docs/testing-plan.md` section9 requires: the clean script scores
+// about0.97 (each turn's new tokens are paid, the rest comes from the
+// cache), so anything under0.90 means caching stopped working - which
+// produces a correct answer and a passing turn every time, and shows up
+// here instead of on the bill.
 #[tokio::test]
 async fn twenty_clean_turns_report_zero_cache_waste_and_hold_the_ratio() {
     // The canonical script: turn one writes the cache, every later turn
@@ -492,17 +506,3 @@ async fn twenty_clean_turns_report_zero_cache_waste_and_hold_the_ratio() {
         "cache-hit ratio {ratio:.4} below the NFR-31 threshold {NFR31_MIN_CACHE_HIT_RATIO}"
     );
 }
-
-// Verifies: NFR-31 (the cache-hit-ratio benchmark) and the Phase 3
-// exit test's clause - a scripted clean twenty-turn conversation with
-// no compaction and no provider change reports zero cache waste from
-// the second turn onward (FR-CACHE-1's absence of misses, ADR-0017's
-// whole mechanism against the fake provider's scripted usage).
-//
-// The threshold was fixed at this Phase 3 exit test, as
-// `docs/testing-plan.md` section9 requires: the clean script scores
-// about0.97 (each turn's new tokens are paid, the rest comes from the
-// cache), so anything under0.90 means caching stopped working - which
-// produces a correct answer and a passing turn every time, and shows up
-// here instead of on the bill.
-const NFR31_MIN_CACHE_HIT_RATIO: f64 = 0.90;

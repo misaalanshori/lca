@@ -361,3 +361,38 @@ async fn invalid_tool_arguments_never_reach_the_tool() {
         results[0].content
     );
 }
+
+// Verifies: FR-CTX-4 (a transform's output goes to the provider, not into the log)
+#[tokio::test]
+async fn an_accepted_transform_is_absent_from_the_session_log() {
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("ok").usage(fake_usage(10, 5, 0, 0)))
+        .build();
+    let registry = registry_with(PhaseDouble::transform(
+        "skills",
+        TransformKind::SkillsInject,
+        Arc::new(AtomicUsize::new(0)),
+    ));
+    let mut h = harness(
+        "transform-not-logged",
+        provider,
+        phase_config(registry, 100_000, 0.9),
+    );
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    turn(&mut h, "hello", &mut sink, &mut prompt).await;
+    let sent = format!(
+        "{:?}",
+        h.provider.last_request().expect("a request").messages
+    );
+    assert!(
+        sent.contains("[skill: test-skill]"),
+        "the transform ran: {sent}"
+    );
+    let log = std::fs::read_to_string(h.session.dir().join("log.jsonl")).expect("log");
+    assert!(log.contains("hello"), "the turn was logged");
+    assert!(!log.contains("[skill: test-skill]"), "{log}");
+}

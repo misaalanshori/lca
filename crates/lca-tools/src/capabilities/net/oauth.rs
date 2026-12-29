@@ -342,7 +342,7 @@ impl Capabilities {
             )
         };
         // Poll in short slices rather than one long receive: a host wait must
-        // observe the cancellation flag within NFR-21's window, and the epoch
+        // observe the cancellation flag within NFR-29's window, and the epoch
         // bump that cancels a WASM call cannot interrupt blocked host code.
         //
         // Gh #622/#627: the engine-wide cancel that matters is the one that lands

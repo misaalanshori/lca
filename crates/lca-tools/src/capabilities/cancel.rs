@@ -1,6 +1,6 @@
 //! The cancellation rule (gh #627): a wait is cancelled by a cancel that lands
 //! **while it waits**, and a blocking host wait must observe that within
-//! NFR-21's window. Gh #629 split this out of `mod.rs` for the ceiling;
+//! NFR-29's window. Gh #629 split this out of `mod.rs` for the ceiling;
 //! behaviour and every caller path are unchanged.
 
 use super::*;
@@ -36,7 +36,7 @@ async fn wait_cancelled_since(
 
 impl Capabilities {
     /// Drive a future, but return as soon as this extension is cancelled
-    /// instead of waiting it out (NFR-21 for `net` waits: a hung request
+    /// instead of waiting it out (NFR-29 for `net` waits: a hung request
     /// must return within the polling window). The future is dropped on
     /// cancellation, which aborts the in-flight request.
     pub(super) fn drive_cancellable<F: std::future::Future>(
@@ -85,7 +85,7 @@ impl Capabilities {
     }
 
     /// Signal that this extension's in-flight work is cancelled. Blocking
-    /// host waits poll this so a cancelled turn returns within the NFR-21
+    /// host waits poll this so a cancelled turn returns within the NFR-29
     /// window instead of waiting out their window. Called from the host's
     /// interrupt path (a WASM epoch bump cannot reach a blocked host call).
     pub fn cancel(&self) {

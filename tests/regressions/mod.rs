@@ -453,3 +453,7 @@ mod release_pipeline_747;
 // Gh #753: the timing gate builds and runs only the timing file, in two steps.
 #[path = "753-timing-gate-by-file.rs"]
 mod timing_gate_by_file_753;
+
+// Gh #754: checks fail when the thing they check is broken.
+#[path = "754-checks-that-check.rs"]
+mod checks_that_check_754;

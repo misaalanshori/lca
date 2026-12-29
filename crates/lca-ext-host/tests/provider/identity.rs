@@ -1,6 +1,6 @@
 //! ADR-0012's identity surface in both delivery modes: the exports themselves,
 //! the loopback OAuth/credentials flows, their cancellation, and the declarations
-//! a missing grant refuses through (ADR-0026, NFR-21, FR-PERM-6/7).
+//! a missing grant refuses through (ADR-0026, NFR-29, FR-PERM-6/7).
 //!
 //! Gh #552 split `tests/provider.rs` at its own subjects; the `Fixture` is defined
 //! once, in `support.rs`.
@@ -90,11 +90,11 @@ async fn oauth_and_credentials_match_across_modes() {
     );
 }
 
-// Verifies: NFR-21 (cancellation reaches a running extension call) at the
+// Verifies: NFR-29 (cancellation reaches a running extension call) at the
 // blocking host boundary: an extension waiting in `oauth.await-callback`
 // returns promptly when the host interrupts it, instead of sitting until the
 // callback window elapses. An epoch bump alone cannot reach blocked host
-// code, so this is the case that closes NFR-21 for host waits.
+// code, so this is the case that closes NFR-29 for host waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupting_a_blocked_oauth_wait_returns_promptly() {
     let fixture = Fixture::new("oauth-cancel");
@@ -123,7 +123,7 @@ async fn interrupting_a_blocked_oauth_wait_returns_promptly() {
         .expect("the login task joins");
     assert!(
         start.elapsed() < std::time::Duration::from_secs(2),
-        "cancellation returns within the NFR-21 neighbourhood, took {:?}",
+        "cancellation returns within the NFR-29 neighbourhood, took {:?}",
         start.elapsed()
     );
     // Either the guest handled the cancelled host call (`Failed`) or the
@@ -134,7 +134,7 @@ async fn interrupting_a_blocked_oauth_wait_returns_promptly() {
     );
 }
 
-// Verifies: NFR-21 in the native delivery mode (the same rule as the WASM
+// Verifies: NFR-29 in the native delivery mode (the same rule as the WASM
 // case, exercised through the native handle's `interrupt`): a native call
 // blocked in `oauth.await-callback` returns promptly when the host
 // interrupts it, because `Capabilities::cancel` is what the wait polls and
@@ -166,7 +166,7 @@ async fn interrupting_a_blocked_native_oauth_wait_returns_promptly() {
         .expect("the login task joins");
     assert!(
         start.elapsed() < std::time::Duration::from_secs(2),
-        "native cancellation returns within the NFR-21 neighbourhood, took {:?}",
+        "native cancellation returns within the NFR-29 neighbourhood, took {:?}",
         start.elapsed()
     );
     assert!(

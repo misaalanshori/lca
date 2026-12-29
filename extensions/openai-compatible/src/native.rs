@@ -53,7 +53,7 @@ impl ExtensionDispatch for OpenAiCompat {
     fn interrupt(&self) {
         // A native call shares the caller's thread, so there is no epoch
         // to bump: flag the capability engine directly, and a blocked
-        // `net` request polls its way out (FR-CONC-1, NFR-21).
+        // `net` request polls its way out (FR-CONC-1, NFR-29).
         self.cap.cancel();
     }
 

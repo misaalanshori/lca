@@ -99,8 +99,6 @@ jobs:
           cargo nextest run --release -p lca-ext-host --test nfr \
             --test-threads=1 --failure-output immediate \
             2>&1 | tee nfr-gates-output.log
-      # Verifies: NFR-30 (zero untagged requirements; required from
-      # Phase 8, so the advisory flag is gone).
       - name: Keep test output
         if: always()
         uses: actions/upload-artifact@v4
@@ -208,7 +206,7 @@ jobs:
           statusfile=$(mktemp)
           # Live output streams through `tee` as before; the subshell
           # records the runner's own status (not `tee`'s) for the exit.
-          ( set -o pipefail
+          ( set +e    # was: set -o pipefail. With -e the next failure would skip the status file
             cargo nextest run ${{ matrix.packages }} ${{ matrix.args }} --no-fail-fast \
               --test-threads=2 --failure-output immediate \
               2>&1 | tee "nextest-${{ matrix.group }}.log"
@@ -232,13 +230,15 @@ jobs:
               kill -0 "$runner" 2>/dev/null && kill -KILL "-$runner" 2>/dev/null
             fi ) &
           watchdog=$!
-          wait "$runner" 2>/dev/null
+          wait "$runner" 2>/dev/null || true
           # Group-kill the watchdog itself: `kill $watchdog` leaves its
           # `sleep` orphaned at the end of every job (seen as pid 6351
           # in the run artifacts, 2026-10-15).
           kill -TERM -- "-$watchdog" 2>/dev/null || kill "$watchdog" 2>/dev/null || true
           wait "$watchdog" 2>/dev/null || true
-          status=$(cat "$statusfile" 2>/dev/null || echo 124)
+          # Empty when the watchdog killed the group before it wrote a status.
+          status=$(cat "$statusfile" 2>/dev/null || true)
+          status=${status:-124}
           rm -f "$statusfile"
           echo "[$(date -u +%FT%TZ)] run end (status $status)"
           if [ "$status" -ne 0 ] && [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
@@ -247,7 +247,7 @@ jobs:
             echo "== pty / shell / sleep descendants =="
             ps -eo pid,ppid,cmd | grep -E 'pty|/bin/sh|bin/sleep|nextest' | grep -v grep | head -40 || true
           fi
-          exit $status
+          exit "$status"
       - name: Assert the real-terminal suite ran (macOS)
         # #104: the receipt — a leg that silently skips the terminal
         # contract is the bug. Counts executed real-terminal rows in
@@ -412,6 +412,9 @@ jobs:
         with:
           path: .cache/wasi-sdk-24
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: wasm-tools@1.264.0
       - name: Every extension component compiles
         shell: bash
         run: bash scripts/wasm-check.sh

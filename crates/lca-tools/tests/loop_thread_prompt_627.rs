@@ -196,7 +196,7 @@ fn a_loop_thread_network_request_is_refused_without_asking() {
 // cleared only by `turn_started()`.
 //
 // The claim is a generation comparison, so the row is too: a cancel *before* the
-// wait leaves it alone, and a cancel *during* it still ends it (the NFR-21 half,
+// wait leaves it alone, and a cancel *during* it still ends it (the NFR-29 half,
 // which the hung-server rows own).
 #[test]
 fn a_host_wait_that_starts_after_a_cancel_is_not_cancelled() {
@@ -230,7 +230,7 @@ fn a_host_wait_that_starts_after_a_cancel_is_not_cancelled() {
 
 // Verifies: gh #627 - **a cancel that lands during a wait still ends it.** The
 // anti-regression half: generation scoping must not mean "nothing cancels a
-// wait". NFR-21's bound is a *running* wait returning promptly, which is what
+// wait". NFR-29's bound is a *running* wait returning promptly, which is what
 // this drives - a 5 s sleep, cancelled 20 ms in.
 #[test]
 fn a_cancel_during_a_host_wait_still_ends_it() {
@@ -253,7 +253,7 @@ fn a_cancel_during_a_host_wait_still_ends_it() {
     );
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
-        "and promptly (NFR-21): {:?}",
+        "and promptly (NFR-29): {:?}",
         started.elapsed()
     );
 }

@@ -784,7 +784,7 @@ fn a_scope_releases_its_hosts_on_drop_and_reaches_only_its_own() {
     assert!(caps.oauth_registry_is_empty());
 }
 
-// Verifies: NFR-21 across the begin->await window (gh #632). A sign-in is in
+// Verifies: NFR-29 across the begin->await window (gh #632). A sign-in is in
 // flight from `begin`, and the caller registers a client and discovers the IdP
 // before it reaches `oauth_await`; an interrupt that lands in that window must
 // end the flow, not leave it sitting out the callback window. Comparing the

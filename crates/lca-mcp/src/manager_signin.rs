@@ -13,7 +13,7 @@
 //! sign-in's flow id (gh #632): the engine-wide `cancel()` it used to set stopped
 //! every flow in the process and the running turn with it, so `Esc` on one
 //! server's login could abandon another's. The wait polls the flow's own flag in
-//! short slices (an epoch bump cannot interrupt blocked host code, NFR-21), which
+//! short slices (an epoch bump cannot interrupt blocked host code, NFR-29), which
 //! is what makes the cancel immediate rather than a wait for the 600-second
 //! deadline.
 

@@ -231,7 +231,13 @@ jobs:
           set -o pipefail
           log="mutation-sweep-${{ matrix.package }}-${{ matrix.shard }}.log"
           status=0
-          bash scripts/mutants.sh baseline ${{ matrix.package }} \
+          # A mutant can turn a loop into one that eats all memory. Inside this
+          # scope the kernel stops that test; without it the runner itself died
+          # and the part left no report.
+          sudo --preserve-env systemd-run --scope --quiet \
+            --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=12G -p MemorySwapMax=0 \
+            env "PATH=$PATH" "HOME=$HOME" \
+            bash scripts/mutants.sh baseline ${{ matrix.package }} \
             --shard ${{ matrix.shard }}/${{ matrix.shards }} 2>&1 | tee "$log" \
             || status=${PIPESTATUS[0]}
           sed -n '/^mutants: summary/,$p' "$log" >>"$GITHUB_STEP_SUMMARY" || true

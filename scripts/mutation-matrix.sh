@@ -11,7 +11,7 @@
 #
 # Output: one JSON array on stdout, ready for `fromJSON`:
 #
-#   [{"tier":2,"package":"lca-provider","shard":1,"shards":1}, ...]
+#   [{"tier":2,"package":"lca-provider","shard":0,"shards":1}, ...]
 #
 # Measured on this tree (2026-11-30, 4-core box, 4 jobs): ~7.4 s per mutant for
 # `lca-provider` (54 mutants in 398 s), so the default 900-mutant shard is
@@ -89,7 +89,7 @@ for scoped in $PLANNED; do
     count=$("$mutants_bin" mutants -p "$pkg" --list 2>/dev/null | grep -c . || true)
     shards=$(((count + TARGET - 1) / TARGET))
     [ "$shards" -lt 1 ] && shards=1
-    for shard in $(seq 1 "$shards"); do
+    for shard in $(seq 0 $((shards - 1))); do
         entries+=("{\"tier\":$tier,\"package\":\"$pkg\",\"shard\":$shard,\"shards\":$shards}")
     done
     echo "mutation-matrix: $pkg $count mutants -> $shards job(s)" >&2

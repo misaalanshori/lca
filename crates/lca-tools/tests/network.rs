@@ -163,7 +163,7 @@ fn response_bodies_stream_before_the_server_finishes() {
     caps.net_close_response(handle).expect("close");
 }
 
-// Verifies: NFR-21 (a `net` host wait polls cancellation). A request whose
+// Verifies: NFR-29 (a `net` host wait polls cancellation). A request whose
 // server accepts and never answers must return promptly after `cancel`
 // instead of waiting out the connect/read window - the remaining instance
 // the oauth fix closed for `oauth.await`.

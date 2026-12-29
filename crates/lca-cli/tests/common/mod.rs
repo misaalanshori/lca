@@ -1,9 +1,6 @@
 //! Shared e2e helpers: SSE builders, the loopback mock provider, the sandboxed
 //! HOME/state fixture, the OCI mock registry helpers, and the tmux/session-log
 //! readers.
-//!
-//! Verifies: NFR-22 (the suite runs with no network access: the only server is a
-//! loopback mock started by the test itself).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 #![allow(dead_code)] // a shared helper module: each test crate uses a subset.
@@ -367,11 +364,6 @@ pub fn rt() -> tokio::runtime::Runtime {
         .expect("runtime")
 }
 
-// Verifies: FR-CORE-3 (a prompt flag runs one turn headless and writes the
-// result to standard output), FR-CORE-1 (one executable, no separate
-// language runtime: the subprocess is the only program this test starts),
-// FR-CFG-3 and FR-CFG-4 (no telemetry exists: the process makes exactly one
-// outbound request, the one the script asked for)
 pub const OPENAI_COMPONENT: &[u8] =
     include_bytes!("../../../../extensions/openai-compatible/fixtures/component.wasm");
 pub const OPENAI_MANIFEST: &str =
@@ -519,14 +511,6 @@ impl Sandbox {
     }
 }
 
-// Verifies: the Phase 5 exit test end to end - OCI install with the
-// consent screen shown before anything is written and a decline
-// writing nothing (FR-PERM-2), HTTPS-archive install with its own
-// consent, both recorded in the lockfile (FR-DIST-6), a turn that runs
-// against the INSTALLED provider loaded by its recorded digest with no
-// moving tag consulted (FR-DIST-8), the denial journal behind
-// `ext info` (FR-EXT-9), an update that finds itself up to date, and a
-// remove (FR-DIST-1/2/5/9).
 #[cfg(unix)]
 pub fn tmux_available() -> bool {
     let present = Command::new("tmux")

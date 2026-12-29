@@ -416,14 +416,22 @@ fn the_sweep_matrix_shards_a_big_crate_and_keeps_a_small_one_whole() {
             "the inventory's {package} is planned"
         );
     }
+    for package in TIER2 {
+        let mut shards: Vec<u64> = entries
+            .iter()
+            .filter(|entry| entry["package"] == *package)
+            .map(|entry| entry["shard"].as_u64().expect("shard is a number"))
+            .collect();
+        shards.sort_unstable();
+        assert_eq!(
+            shards,
+            vec![0, 1, 2],
+            "shards are numbered 0..n-1 for {package}"
+        );
+    }
     for entry in &entries {
         assert_eq!(entry["shards"], 3, "2500 mutants over 1000 is three shards");
         assert_eq!(entry["tier"], 2, "the tier travels with the entry");
-        let shard = entry["shard"].as_u64().expect("shard is a number");
-        assert!(
-            (1..=3).contains(&shard),
-            "shards are numbered 1..=n, got {shard}"
-        );
     }
 
     // One small crate stays one job.
@@ -438,6 +446,7 @@ fn the_sweep_matrix_shards_a_big_crate_and_keeps_a_small_one_whole() {
     );
     for entry in &entries {
         assert_eq!(entry["shards"], 1, "{entry}");
+        assert_eq!(entry["shard"], 0, "a whole crate is shard 0 of 1: {entry}");
     }
 
     // A manual run's scope must be a package of the inventory, not a typo that

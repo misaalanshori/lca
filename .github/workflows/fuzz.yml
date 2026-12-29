@@ -29,6 +29,9 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - name: Install nightly for fuzz instrumentation
@@ -38,22 +41,54 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-fuzz
+      - name: Continue from the last saved corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in $(gh run list --workflow fuzz.yml --branch main --status completed \
+              --limit 10 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" -n fuzz-corpus -D "$RUNNER_TEMP/corpus" 2>/dev/null; then
+              cp -Rn "$RUNNER_TEMP/corpus/." fuzz/corpus/
+              echo "added the corpus of run $run"
+              exit 0
+            fi
+          done
+          echo "::warning::no saved corpus in the last 10 runs; starting from the committed one"
       # Verifies: the testing plan's fuzz schedule (section 13): every
       # named target gets a sustained run; libFuzzer exits non-zero on
       # any crash, and the corpus under fuzz/corpus keeps what it found.
       - name: Run every fuzz target
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p fuzz/corpus
+          for target in manifest session_log archive abi_decode provider_stream headless_envelope shell_scope; do
+            mkdir -p "fuzz/artifacts/$target"
+          done
+          crashed=""
           for target in manifest session_log archive abi_decode provider_stream headless_envelope shell_scope; do
             echo "=== $target ==="
             # --target spelled out: cargo-fuzz's default triple is
             # whatever its own binary was built for, and the
             # install-action release is a static musl build - runner
             # has no musl std, sanitizer rejects crt-static, done.
-            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" -- \
-              -max_total_time=600 -artifact_prefix=fuzz/artifacts/
+            if cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" -- \
+                -max_total_time=600 "-artifact_prefix=fuzz/artifacts/$target/"; then
+              cargo +nightly fuzz cmin --target x86_64-unknown-linux-gnu "$target" \
+                || echo "::warning::could not shrink the corpus of $target"
+            else
+              echo "::error::$target failed; its input is in the fuzz-crash-artifacts of this run"
+              crashed="$crashed $target"
+            fi
           done
+          [ -z "$crashed" ] || { echo "failed:$crashed"; exit 1; }
+      - name: Save the corpus for the next run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus
+          path: fuzz/corpus/
+          retention-days: 30
       # A crash found at04:17 UTC must not be stranded on the runner: the
       # artifact is the file that becomes the corpus entry / regression.
       - name: Keep any crash artifacts
