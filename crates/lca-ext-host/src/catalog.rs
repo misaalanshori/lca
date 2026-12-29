@@ -2,20 +2,7 @@
 //! multi-tool suite. Split from `tool_hooks.rs` at gate 11's ceiling (gh #769).
 
 use super::*;
-use crate::tool_hooks::{output_schema_of, validate_structured_result};
-
-/// The catalog world's copy of the same vocabulary.
-fn from_catalog_status(
-    status: lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus,
-) -> ToolResultStatus {
-    use lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus as W;
-    match status {
-        W::Ok => ToolResultStatus::Ok,
-        W::Error => ToolResultStatus::Error,
-        W::Denied => ToolResultStatus::Denied,
-        W::Timeout => ToolResultStatus::Timeout,
-    }
-}
+use crate::tool_hooks::{from_catalog_status, output_schema_of, validate_structured_result};
 
 /// Parse one catalog spec (gh #77): exposure refuses loudly on
 /// unknown values; everything else degrades to the single-tool shape

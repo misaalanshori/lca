@@ -49,6 +49,19 @@ pub(super) fn to_result_status(
     }
 }
 
+/// The catalog world's copy of the same vocabulary.
+pub(super) fn from_catalog_status(
+    status: lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus,
+) -> ToolResultStatus {
+    use lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus as W;
+    match status {
+        W::Ok => ToolResultStatus::Ok,
+        W::Error => ToolResultStatus::Error,
+        W::Denied => ToolResultStatus::Denied,
+        W::Timeout => ToolResultStatus::Timeout,
+    }
+}
+
 /// The turn's status -> the `hooks` world's (gh #149). Two cases, its own
 /// generated type, exhaustive - and separate from the tool-status mapping above
 /// because the two vocabularies are separate: wiring one to the other is how a

@@ -261,7 +261,7 @@ mod tests {
         let dir = root.join("compiled");
         let copy = CompiledCopy::new(&dir, "sha256:damaged");
         prepare(FIXTURE, &copy).expect("prepares");
-        let engine = build_engine().expect("engine");
+        let engine = build_engine().expect("build the engine");
         let path = copy
             .find(&copy.key(&engine))
             .expect("the saved file exists")

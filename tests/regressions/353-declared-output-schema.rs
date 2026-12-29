@@ -103,10 +103,13 @@ fn no_guest_declares_the_output_schema_in_extras() {
 fn both_result_crossings_call_the_one_validator() {
     let hooks = std::fs::read_to_string(root().join("crates/lca-ext-host/src/tool_hooks.rs"))
         .expect("the tool hooks");
-    let calls = hooks.matches("validate_structured_result(").count();
+    let catalog = std::fs::read_to_string(root().join("crates/lca-ext-host/src/catalog.rs"))
+        .expect("the catalog hooks (gh #769 split)");
+    let calls = hooks.matches("validate_structured_result(").count()
+        + catalog.matches("validate_structured_result(").count();
     assert!(
-        calls >= 3,
-        "the helper, the public wrapper and both crossings = at least three mentions, found {calls}"
+        calls >= 4,
+        "the helper, the public wrapper and both crossings = at least four mentions, found {calls}"
     );
     // One call in `execute_work` (right after the guest returns) and one in
     // `execute_catalog_work` (after `map_guest_result`): the two ABI crossings
@@ -123,13 +126,13 @@ fn both_result_crossings_call_the_one_validator() {
         execute_work.contains("validate_structured_result("),
         "the single-tool crossing validates"
     );
-    let body = hooks
+    let body = catalog
         .split("pub(super) fn execute_catalog_work")
         .nth(1)
         .expect("execute_catalog_work exists");
-    let catalog = body.split("fn map_guest_result").next().unwrap();
+    let catalog_crossing = body.split("fn map_guest_result").next().unwrap();
     assert!(
-        catalog.contains("validate_structured_result("),
+        catalog_crossing.contains("validate_structured_result("),
         "the catalog crossing validates"
     );
 }
