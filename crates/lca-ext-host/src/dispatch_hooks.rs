@@ -609,6 +609,22 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             // The bump is what reaches a guest mid-execution; each store's
             // deadline callback answers it for its own scope only.
             self.inner.bump_epoch();
+            // Gh #769 part 4: a manifest with cancel_grace_ms gets one extra
+            // bump after the grace, so a guest that does not react in time is
+            // still stopped. The thread holds a Weak so it never keeps the
+            // extension alive, and a late bump is harmless to other calls.
+            let grace = self.inner.limits.cancel_grace;
+            if !grace.is_zero() {
+                let weak = Arc::downgrade(&self.inner);
+                let _ = std::thread::Builder::new()
+                    .name("lca-ext-grace".to_string())
+                    .spawn(move || {
+                        std::thread::sleep(grace);
+                        if let Some(inner) = weak.upgrade() {
+                            inner.bump_epoch();
+                        }
+                    });
+            }
         }
         // An epoch bump only fires at a guest code point, so a host import
         // blocked in a long wait would never see it: flag the capability

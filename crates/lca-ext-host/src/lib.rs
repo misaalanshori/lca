@@ -819,8 +819,10 @@ impl Inner {
         // this call's own scope says so is what keeps a cancel from trapping a
         // sibling call, and what makes a cancel that landed before this call
         // harmless (the epoch it armed against is already past that bump).
-        store
-            .epoch_deadline_callback(|ctx| Ok(scope::deadline_action(ctx.data().scope.as_deref())));
+        let grace = self.limits.cancel_grace;
+        store.epoch_deadline_callback(move |ctx| {
+            Ok(scope::deadline_action(ctx.data().scope.as_deref(), grace))
+        });
         self.arm(&mut store, kind)?;
         Ok(store)
     }

@@ -50,6 +50,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use wasmtime::UpdateDeadline;
 
@@ -93,6 +94,9 @@ pub(crate) struct CallScope {
     /// scope: that is what makes a cancel reach the call it named instead of
     /// every call the extension has.
     cancelled: AtomicBool,
+    /// When the cancel landed on this scope (gh #769 part 4): `None` for an
+    /// inherited cancel, which is stopped at once with no grace.
+    cancelled_at: Mutex<Option<Instant>>,
     /// The engine this call's handles belong to (gh #629 §3): the scope's `Drop`
     /// releases them when the call **traps**, because a trapped store is dropped
     /// without a checkin and the handles it created would otherwise outlive the
@@ -154,9 +158,15 @@ impl Drop for CallScope {
 /// call's own scope is cancelled**, and every other live call continues. A named
 /// function rather than a closure so the rule is testable on its own - a store's
 /// callback needs a Store, and a Store needs a loaded component.
-pub(crate) fn deadline_action(scope: Option<&CallScope>) -> UpdateDeadline {
+pub(crate) fn deadline_action(scope: Option<&CallScope>, grace: Duration) -> UpdateDeadline {
     match scope {
-        Some(scope) if scope.is_cancelled() => UpdateDeadline::Interrupt,
+        Some(scope) if scope.is_cancelled() => {
+            let at = *scope.cancelled_at.lock().unwrap_or_else(|p| p.into_inner());
+            match at {
+                Some(at) if at.elapsed() < grace => UpdateDeadline::Continue(1),
+                _ => UpdateDeadline::Interrupt,
+            }
+        }
         // No scope is the window between a store's construction and its first
         // `arm`, where no guest code runs.
         _ => UpdateDeadline::Continue(1),
@@ -203,6 +213,7 @@ impl LiveScopes {
             kind,
             armed_epoch: epoch_now(),
             cancelled: AtomicBool::new(inherited),
+            cancelled_at: Mutex::new(None),
             caps,
             finished: AtomicBool::new(false),
         });
@@ -225,6 +236,8 @@ impl LiveScopes {
         for scope in live.iter().filter_map(Weak::upgrade) {
             if scope.kind.is_turn() {
                 scope.cancelled.store(true, Ordering::SeqCst);
+                *scope.cancelled_at.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(Instant::now());
                 marked += 1;
             }
         }
@@ -341,21 +354,59 @@ mod tests {
         let live_call = live.begin(CallKind::Turn, false, || 1, caps());
         assert!(
             matches!(
-                deadline_action(Some(&live_call)),
+                deadline_action(Some(&live_call), Duration::ZERO),
                 UpdateDeadline::Continue(1)
             ),
             "an uncancelled call continues past the bump"
         );
         assert!(
-            matches!(deadline_action(None), UpdateDeadline::Continue(1)),
+            matches!(
+                deadline_action(None, Duration::ZERO),
+                UpdateDeadline::Continue(1)
+            ),
             "and a store with no scope yet is not cancelled either"
         );
         live.cancel_turn_calls();
         assert!(
-            matches!(deadline_action(Some(&live_call)), UpdateDeadline::Interrupt),
+            matches!(
+                deadline_action(Some(&live_call), Duration::ZERO),
+                UpdateDeadline::Interrupt
+            ),
             "a cancelled one traps"
         );
     }
+    // Verifies: gh #769 part 4 - a cancelled scope answers Continue(1)
+    // during its grace and Interrupt after it; an inherited cancel has no
+    // timestamp and stops at once.
+    #[test]
+    fn a_cancelled_scope_gets_its_grace_then_interrupts() {
+        let live = LiveScopes::default();
+        let call = live.begin(CallKind::Turn, false, || 1, caps());
+        live.cancel_turn_calls();
+        assert!(
+            matches!(
+                deadline_action(Some(&call), Duration::from_secs(60)),
+                UpdateDeadline::Continue(1)
+            ),
+            "a wide grace keeps the call running"
+        );
+        assert!(
+            matches!(
+                deadline_action(Some(&call), Duration::ZERO),
+                UpdateDeadline::Interrupt
+            ),
+            "zero grace interrupts at once"
+        );
+        let inherited = live.begin(CallKind::Turn, true, || 1, caps());
+        assert!(
+            matches!(
+                deadline_action(Some(&inherited), Duration::from_secs(60)),
+                UpdateDeadline::Interrupt
+            ),
+            "an inherited cancel starts with no grace"
+        );
+    }
+
     /// A bare engine with process spawn granted, for the handle-ownership row.
     #[cfg(unix)]
     fn process_caps(name: &str) -> std::sync::Arc<lca_tools::Capabilities> {

@@ -5,9 +5,9 @@
 //! [`run_shared`] against a [`Cap`] implementation, so their results are
 //! identical by construction — the property the Phase 2 exit test diffs.
 //!
-//! Guest-only modes (`trap`, `loop`, `log`, `alloc`) exercise the host's
-//! trap/fuel/memory/log handling (FR-EXT-3/4/5/10) and have no native
-//! twin: a native panic would take the process with it.
+//! Guest-only modes (`trap`, `loop`, `log`, `alloc`, `polite`) exercise the
+//! host's trap/fuel/memory/log/cancel-grace handling (FR-EXT-3/4/5/10/13) and
+//! have no native twin: a native panic would take the process with it.
 //!
 //! # Unsafe-code exemption
 //!
@@ -385,6 +385,26 @@ pub fn run_tool_mode(
                 ok: true,
                 text: "allocated".to_string(),
                 extras: Default::default(),
+            }
+        }
+        // Gh #769 part 4: a guest that reacts to a cancelled blocking import
+        // by returning normally, so its instance keeps its state.
+        "polite" => {
+            let url = args
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://conformance.example.com/");
+            match cap.net_fetch(url) {
+                Err(_) => ModeOutcome {
+                    ok: true,
+                    text: "stopped".to_string(),
+                    extras: Default::default(),
+                },
+                Ok((status, _)) => ModeOutcome {
+                    ok: true,
+                    text: format!("answered {status}"),
+                    extras: Default::default(),
+                },
             }
         }
         _ => run_shared(cap, parent_call_id, nested_parent, mode, args),
