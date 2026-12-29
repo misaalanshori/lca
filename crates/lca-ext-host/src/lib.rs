@@ -58,11 +58,12 @@ use lca_protocol::{
 use lca_tools::{Capabilities, Denial, ResourceSource};
 use std::collections::BTreeMap;
 use wasmtime::component::{HasSelf, Linker, ResourceTable};
-use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Engine, Store};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 mod catalog;
 mod cli;
+mod crash;
 mod dispatch_hooks;
 mod driver;
 mod failure;
@@ -77,6 +78,7 @@ mod tool_hooks;
 mod transform;
 mod ui;
 
+use crash::MemoryGate;
 pub use driver::{driver_exits, driver_spawns};
 pub use failure::{TrapClass, TrapDetail};
 use instance_cache::InstanceCache;
@@ -193,6 +195,17 @@ pub struct HostEnvironment {
     pub proposals: Option<Proposals>,
 }
 
+/// The user-facing sentence suffix for [`CallError::Restarted`].
+fn restarted_text(mib: &Option<usize>) -> String {
+    match mib {
+        Some(mib) => format!(
+            "needed more than its {mib} MiB of memory and was restarted. What it had in memory is gone. You can call it again."
+        ),
+        None => "crashed and was restarted. What it had in memory is gone. You can call it again."
+            .to_string(),
+    }
+}
+
 /// Something wrong with one call.
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
@@ -218,9 +231,20 @@ pub enum CallError {
     #[error("call cancelled")]
     Cancelled,
     /// The memory ceiling was hit; the extension is now disabled
-    /// (FR-EXT-5).
-    #[error("memory limit exceeded")]
-    MemoryLimit,
+    /// (FR-EXT-5), or restarted when the manifest allowed it (FR-EXT-12).
+    #[error("needed more than its {mib} MiB of memory")]
+    MemoryLimit {
+        /// The extension's memory ceiling in MiB.
+        mib: usize,
+    },
+    /// A guest crash was answered by restarting the extension (FR-EXT-12,
+    /// gh #769): the instance is gone and the next call starts fresh.
+    #[error("{}", restarted_text(mib))]
+    Restarted {
+        /// The memory ceiling in MiB when the crash was an out-of-memory
+        /// failure, `None` for another trap.
+        mib: Option<usize>,
+    },
     /// The guest's arguments failed the host's shape check.
     #[error("invalid arguments: {0}")]
     InvalidArguments(String),
@@ -253,7 +277,7 @@ type HostLinker = Linker<HostState>;
 struct HostState {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: MemoryGate,
     logs: Arc<Mutex<Vec<String>>>,
     log_limit: usize,
     cap: Arc<Capabilities>,
@@ -553,6 +577,13 @@ struct Inner {
     /// the host reads manifest-declared provider needs off it.
     manifest_text: String,
     limits: ExtensionLimits,
+    /// The memory-limit refusal flag shared by every store's [`MemoryGate`]
+    /// (gh #769 part 2): set when a growth is refused and read once by
+    /// `classify`.
+    memory_refused: Arc<AtomicBool>,
+    /// Timestamps of restarted crashes within the ten-minute window
+    /// (gh #769 part 3, FR-EXT-12).
+    crashes: Mutex<Vec<std::time::Instant>>,
     enabled: Arc<AtomicBool>,
     logs: Arc<Mutex<Vec<String>>>,
     cap: Arc<Capabilities>,
@@ -685,6 +716,9 @@ impl Inner {
         // The epoch the scope armed against is recorded before the deadline is
         // installed, so the two cannot disagree: `set_epoch_deadline(1)` means
         // "one tick past the epoch I just read".
+        // Gh #769 part 2: a fresh call starts with no stale refusal from a
+        // prior call on the same parked store.
+        self.memory_refused.store(false, Ordering::SeqCst);
         store.set_epoch_deadline(1);
         store.data_mut().scope = Some(scope);
         // Gh #407 §4.7: the lease this call's UI deliveries carry. Read here,
@@ -758,9 +792,7 @@ impl Inner {
             HostState {
                 wasi,
                 table: ResourceTable::new(),
-                limits: StoreLimitsBuilder::new()
-                    .memory_size(self.limits.memory_bytes)
-                    .build(),
+                limits: MemoryGate::new(self.limits.memory_bytes, self.memory_refused.clone()),
                 logs: self.logs.clone(),
                 log_limit: self.limits.log_limit_bytes,
                 cap: self.cap.clone(),
@@ -989,6 +1021,12 @@ fn to_dispatch(call_err: CallError, extension: &str) -> DispatchError {
     match call_err {
         CallError::Disabled => DispatchError::Disabled,
         CallError::Trap(detail) => DispatchError::Failed(detail.message(extension)),
+        CallError::Restarted { mib } => {
+            DispatchError::Failed(format!("`{extension}` {}", restarted_text(&mib)))
+        }
+        CallError::MemoryLimit { mib } => DispatchError::Failed(format!(
+            "`{extension}` needed more than its {mib} MiB of memory. To keep working without it, run `lca ext disable {extension}` (or `lca --no-extensions` for one run); a fresh install often fixes it: `lca ext install {extension}`."
+        )),
         other => DispatchError::Failed(format!("{extension}: {other}")),
     }
 }

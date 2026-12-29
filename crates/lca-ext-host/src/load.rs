@@ -440,6 +440,8 @@ impl ExtHost {
                 manifest_text: manifest_text.to_string(),
                 granted_env,
                 limits: effective_limits,
+                memory_refused: Arc::new(AtomicBool::new(false)),
+                crashes: Mutex::new(Vec::new()),
                 enabled: Arc::new(AtomicBool::new(true)),
                 in_flight: AtomicU64::new(0),
                 last_fuel: AtomicU64::new(NO_CALL_YET),

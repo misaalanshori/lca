@@ -240,9 +240,8 @@ fn turn_started_clears_a_leftover_interrupt() {
 }
 
 // Verifies: FR-EXT-5 (exceeding the memory limit stops the instance and
-// disables the extension) with #151's typed shape: a breached ceiling
-// surfaces as the guest allocator's unreachable trap (measured), so the
-// host reports `Trap`, never a guessed `MemoryLimit`.
+// disables the extension) and gh #769 part 2: the refused growth is named as
+// an out-of-memory failure with the ceiling in MiB, never a plain trap.
 #[test]
 fn memory_limit_stops_a_hungry_instance() {
     let mut host = ExtHost::new(
@@ -256,7 +255,15 @@ fn memory_limit_stops_a_hungry_instance() {
     let err = extension
         .execute(&call("alloc"))
         .expect_err("hits the ceiling");
-    assert!(matches!(err, CallError::Trap(_)), "got {err:?}");
+    assert!(
+        matches!(err, CallError::MemoryLimit { mib: 8 }),
+        "got {err:?}"
+    );
+    assert!(
+        err.to_string()
+            .contains("needed more than its 8 MiB of memory"),
+        "{err}"
+    );
     assert!(
         !extension.is_enabled(),
         "disabled for the session (FR-EXT-5)"

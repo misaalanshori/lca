@@ -214,8 +214,18 @@ impl Inner {
         // fresh, which is what keeps ADR-0014's trap isolation true
         // under the cache.
         lock(&self.cache).clear();
+        // Gh #769 part 2: the memory gate's refusal flag is read once, before
+        // the trap kind is inspected, so a guest that aborted after a refused
+        // growth is named as out of memory instead of as an anonymous trap.
+        let memory = self
+            .memory_refused
+            .swap(false, Ordering::SeqCst)
+            .then(|| self.memory_mib());
         use wasmtime::Trap;
         if let Some(trap) = err.downcast_ref::<Trap>() {
+            if let Some(mib) = memory {
+                return self.crashed(Some(mib), TrapClass::Unknown, trap.to_string());
+            }
             return match trap {
                 Trap::OutOfFuel => CallError::FuelExhausted,
                 Trap::Interrupt => {
@@ -227,15 +237,12 @@ impl Inner {
                     self.interrupt_traps.fetch_add(1, Ordering::SeqCst);
                     CallError::Cancelled
                 }
-                // An oversized single allocation request: the host's
-                // memory ceiling path, same outcome the substring arm
-                // gave it (disabled, `MemoryLimit`).
-                Trap::AllocationTooLarge => {
-                    self.disable();
-                    CallError::MemoryLimit
-                }
+                Trap::AllocationTooLarge => self.crashed(
+                    Some(self.memory_mib()),
+                    TrapClass::Unknown,
+                    trap.to_string(),
+                ),
                 other => {
-                    self.disable();
                     // Gh #403 gap 5: classify from wasmtime's own trap kind - never
                     // by reading the message text, which is the substring-guessing
                     // #151 removed. The class drives the sentence; the raw text is
@@ -250,7 +257,7 @@ impl Inner {
                         // could not tell rather than guessing a cause.
                         _ => TrapClass::Unknown,
                     };
-                    CallError::Trap(TrapDetail::guest(class, other.to_string()))
+                    self.crashed(None, class, other.to_string())
                 }
             };
         }
