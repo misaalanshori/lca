@@ -207,12 +207,6 @@ impl MainScreenRenderer {
         self.redraw_log = RedrawLogger(sink);
     }
 
-    /// Whether redraw diagnostics are being captured (gh #372).
-    #[must_use]
-    pub fn redraw_log_enabled(&self) -> bool {
-        self.redraw_log.0.is_some()
-    }
-
     fn log_redraw(&self, reason: &str, prev: usize, next: usize, height: u16) {
         let Some(log) = &self.redraw_log.0 else {
             return;

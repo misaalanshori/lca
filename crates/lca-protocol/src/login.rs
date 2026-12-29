@@ -95,15 +95,6 @@ impl LoginOption {
         self
     }
 
-    /// Record that a stored credential exists but did not resolve.
-    pub fn with_credential_unresolved(mut self) -> Self {
-        self.extras.insert(
-            EXTRA_CREDENTIAL_STATE.to_string(),
-            CREDENTIAL_UNRESOLVED.to_string(),
-        );
-        self
-    }
-
     /// Record that this option needs no credential (a local endpoint).
     pub fn with_credential_not_required(mut self) -> Self {
         self.extras.insert(

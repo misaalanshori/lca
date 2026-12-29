@@ -11,8 +11,6 @@
 //! typed case landed - the truncation fact ([`TRUNCATED_KIND`]). Both are produced
 //! by native kits today; a guest that needs one sends the kind.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::usage::Usage;
@@ -194,7 +192,3 @@ impl StreamEvent {
         matches!(self, StreamEvent::VendorEvent { .. })
     }
 }
-
-/// Reserved per-event extension map kept alongside a stream for hosts that
-/// need to attach non-structural data without changing the variant.
-pub type EventExtras = BTreeMap<String, String>;

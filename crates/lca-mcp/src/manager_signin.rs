@@ -32,16 +32,8 @@ use super::McpManager;
 pub(super) struct SignInFlow {
     /// The server being signed in to.
     pub server: String,
-    /// Whether the URL has already been taken, so the screen shows it once and a
-    /// per-tick poll does not re-read it.
-    pub url_taken: bool,
     /// The handshake that ties a cancel to this flow's id (gh #632).
     pub cancel: std::sync::Arc<crate::oauth::SignInCancel>,
-    /// How many authorization URLs existed when this flow started (gh #418
-    /// Phase G, gh #632): `poll_sign_in_url` reads from this index, so a URL an
-    /// earlier flow published is never shown as this one's. The wait used it;
-    /// the per-tick poll did not, and read `.last()`.
-    pub seen_before: usize,
 }
 
 impl McpManager {
@@ -82,9 +74,7 @@ impl McpManager {
             let mut slot = self.signin_flow_lock();
             *slot = Some(SignInFlow {
                 server: target.to_string(),
-                url_taken: false,
                 cancel: cancel.clone(),
-                seen_before,
             });
         }
         let caps_for_thread = caps.clone();
@@ -163,21 +153,6 @@ impl McpManager {
         *slot = None;
     }
 
-    /// Poll for the flow's URL: `Some` the first time it appears.
-    ///
-    /// Idempotent per flow, so the screen can ask every tick without re-reading a
-    /// URL it already shows.
-    pub fn poll_sign_in_url(&self, target: &str) -> Option<String> {
-        let mut slot = self.signin_flow_lock();
-        let flow = slot.as_mut()?;
-        if flow.server != target || flow.url_taken {
-            return None;
-        }
-        let url = self.caps().oauth_opened().get(flow.seen_before).cloned()?;
-        flow.url_taken = true;
-        Some(url)
-    }
-
     /// Wait (bounded) for a URL that was not there when the flow started.
     ///
     /// `seen_before` is the count taken before spawning, so a stale URL from an
@@ -187,9 +162,6 @@ impl McpManager {
         loop {
             let opened = self.caps().oauth_opened();
             if let Some(url) = opened.get(seen_before).cloned() {
-                if let Some(flow) = self.signin_flow_lock().as_mut() {
-                    flow.url_taken = true;
-                }
                 return Some(url);
             }
             if std::time::Instant::now() >= deadline {

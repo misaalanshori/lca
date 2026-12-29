@@ -180,14 +180,6 @@ pub enum Entry {
     Error(String),
     /// A pre-rendered line from a resumed session (displayed verbatim).
     Raw(String),
-    /// The startup key-hint line (gh #23), rendered from the **live**
-    /// keybindings each frame so a rebind reaches it (gh #410).
-    ///
-    /// It was a `Raw` string and therefore baked: `/reload` rebound the keys and
-    /// the first line a user reads kept naming the old ones. Keeping the *shape*
-    /// as an entry rather than a string is the whole fix - the keys are resolved
-    /// at render time, like every other hint.
-    StartupHint,
     /// The startup header (gh #400 gaps 2 and 3): the compact line, or the
     /// expanded table when the reader presses `ctrl+o`. A live entry so the expand
     /// key reaches it, the collision notices ride it, and it outlives `/new` - see
@@ -203,9 +195,9 @@ pub enum Entry {
     /// The startup header's logo block (gh #399): the owner's mark beside the
     /// version, the live key hints, and the onboarding nudge.
     ///
-    /// A live entry rather than a pre-rendered `Raw` string for the same reason
-    /// [`Entry::StartupHint`] is: the key hints resolve at render time, so a
-    /// `/reload` rebind reaches the first thing a user reads, and the **width**
+    /// A live entry rather than a pre-rendered `Raw` string: the key hints
+    /// resolve at render time, so a `/reload` rebind reaches the first thing a
+    /// user reads, and the **width**
     /// decides whether the mark draws beside the text, stacks above it, or gives
     /// way to the version alone. Baking it would fix both at startup.
     StartupHeader {
@@ -885,16 +877,9 @@ impl Transcript {
         self.entries.push(Entry::Raw(text.into()));
     }
 
-    /// Append the startup key-hint line (gh #23). Its keys resolve at render time,
-    /// so a `/reload` rebind reaches it (gh #410).
-    pub fn push_startup_hint(&mut self) {
-        self.entries.push(Entry::StartupHint);
-        self.invalidate_cache();
-    }
-
-    /// Append the startup header block (gh #399). Like [`Self::push_startup_hint`]
-    /// its keys and its width rung resolve at render time, so this records the
-    /// *intent* rather than a rendered string.
+    /// Append the startup header block (gh #399). Its keys and its width rung
+    /// resolve at render time, so this records the *intent* rather than a
+    /// rendered string.
     ///
     /// `beside_resources` says whether a resource line will print under it and
     /// already name the version; see [`Entry::StartupHeader`].

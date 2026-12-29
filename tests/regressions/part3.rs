@@ -1149,3 +1149,7 @@ mod mcp_2026_07_28;
 // extension handles, and large PTY writes.
 #[path = "743-four-robustness-faults.rs"]
 mod four_robustness_faults;
+
+// Gh #755: provider adapters, lock helpers and empty command bodies exist once.
+#[path = "755-one-copy-each.rs"]
+mod one_copy_each;
