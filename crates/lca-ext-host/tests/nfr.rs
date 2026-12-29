@@ -54,6 +54,9 @@ fn load() -> (lca_ext_host::WasmExtension, ExtHost) {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: u64::MAX, // NFR-29 isolates epoch latency from fuel
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );

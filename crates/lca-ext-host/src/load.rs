@@ -2,6 +2,7 @@
 //! the per-world pre-instances (split from `lib.rs` at gate 11's ceiling).
 
 use super::*;
+use std::time::Duration;
 
 impl ExtHost {
     /// One opt-in hooks world (gh #45): instantiate its pre when the
@@ -146,6 +147,9 @@ impl ExtHost {
                 memory_bytes: requested.memory_bytes.min(ceiling.memory_bytes),
                 fuel_per_call: requested.fuel_per_call.min(ceiling.fuel_per_call),
                 log_limit_bytes: self.limits.log_limit_bytes,
+                cancel_grace: requested.cancel_grace.min(Duration::from_millis(2000)),
+                on_crash: requested.on_crash,
+                exclusive: requested.exclusive,
             },
             None => self.limits.clone(),
         };

@@ -91,6 +91,9 @@ async fn a_batch_call_runs_two_or_more_tool_calls_in_one_turn_and_returns_filter
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );

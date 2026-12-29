@@ -766,7 +766,7 @@ impl Manifest {
 pub const MAX_MEMORY_BYTES: usize = 512 * 1024 * 1024;
 /// The host's per-call fuel ceiling (schema `limits.fuel_per_call`
 /// maximum).
-pub const MAX_FUEL_PER_CALL: u64 = 1_000_000_000;
+pub const MAX_FUEL_PER_CALL: u64 = 1_000_000_000_000;
 
 /// Parse the manifest's optional `limits` table against the schema's
 /// ranges (out-of-range is clamped at load, here we reject nonsense).
@@ -787,6 +787,32 @@ fn manifest_limits(value: &toml::Value) -> Result<Option<ExtensionLimits>, LoadE
             "`limits` values are below the schema minimums".into(),
         ));
     }
+    let cancel_grace_ms = match table.get("cancel_grace_ms") {
+        None => 0,
+        Some(value) => value.as_integer().ok_or_else(|| {
+            LoadError::InvalidManifest(
+                "`limits.cancel_grace_ms` must be a whole number of milliseconds".into(),
+            )
+        })?,
+    };
+    let on_crash = match table.get("on_crash") {
+        None => OnCrash::Disable,
+        Some(value) => match value.as_str() {
+            Some("disable") => OnCrash::Disable,
+            Some("restart") => OnCrash::Restart,
+            _ => {
+                return Err(LoadError::InvalidManifest(
+                    "`limits.on_crash` must be \"disable\" or \"restart\"".into(),
+                ));
+            }
+        },
+    };
+    let exclusive = match table.get("exclusive") {
+        None => false,
+        Some(value) => value.as_bool().ok_or_else(|| {
+            LoadError::InvalidManifest("`limits.exclusive` must be true or false".into())
+        })?,
+    };
     Ok(Some(ExtensionLimits {
         // gh #287: `memory_mb` is **mebibytes** (the schema's unit, and the
         // key name); `memory_bytes` and `MAX_MEMORY_BYTES` are bytes.
@@ -802,6 +828,9 @@ fn manifest_limits(value: &toml::Value) -> Result<Option<ExtensionLimits>, LoadE
         // this field with its own value (see the per-instance limits merge),
         // so `0` here is never observed as "no log output".
         log_limit_bytes: 0,
+        cancel_grace: std::time::Duration::from_millis(cancel_grace_ms.clamp(0, 2000) as u64),
+        on_crash,
+        exclusive,
     }))
 }
 

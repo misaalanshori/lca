@@ -44,6 +44,9 @@ fn host(tag: &str) -> ExtHost {
             memory_bytes: HOST_MEMORY,
             fuel_per_call: HOST_FUEL,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         Arc::new(HostEnvironment {
             roots,

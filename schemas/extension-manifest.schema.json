@@ -175,9 +175,27 @@
         "fuel_per_call": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 1000000000,
+          "maximum": 1000000000000,
           "default": 25000000,
           "description": "Execution budget for a single call. Exceeding it cancels the call. The default is the host's `DEFAULT_FUEL_PER_CALL` (25,000,000, measured for a 32-model provider catalog); omitting the key means the host default, never the schema's `default` vocabulary."
+        },
+        "cancel_grace_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000,
+          "default": 0,
+          "description": "Time a cancelled call may finish after the user presses Esc, in milliseconds (gh #769, FR-EXT-13). Zero interrupts at once; values above 2000 are cut to 2000."
+        },
+        "on_crash": {
+          "type": "string",
+          "enum": ["disable", "restart"],
+          "default": "disable",
+          "description": "What a guest trap or memory-limit failure does: `disable` ends the extension for the session (the default), while `restart` discards the instance and keeps it enabled up to three failures in ten minutes (gh #769, FR-EXT-12)."
+        },
+        "exclusive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run at most one tool call of this extension at a time, so two sessions share one instance instead of receiving separate ones (gh #769, FR-EXT-14)."
         }
       }
     },

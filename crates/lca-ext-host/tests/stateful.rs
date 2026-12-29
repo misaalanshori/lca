@@ -65,6 +65,9 @@ fn limits() -> ExtensionLimits {
         memory_bytes: 64 * 1024 * 1024,
         fuel_per_call: 10_000_000,
         log_limit_bytes: 4096,
+        cancel_grace: std::time::Duration::ZERO,
+        on_crash: lca_ext_host::OnCrash::Disable,
+        exclusive: false,
     }
 }
 

@@ -139,6 +139,9 @@ impl Fixture {
                 memory_bytes: 512 * 1024 * 1024,
                 fuel_per_call: 1_000_000_000,
                 log_limit_bytes: 8192,
+                cancel_grace: std::time::Duration::ZERO,
+                on_crash: lca_ext_host::OnCrash::Disable,
+                exclusive: false,
             },
             env,
         );

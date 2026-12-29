@@ -237,6 +237,9 @@ fn host_limits() -> ExtensionLimits {
         memory_bytes: 256 * 1024 * 1024,
         fuel_per_call: 100_000_000,
         log_limit_bytes: 4096,
+        cancel_grace: std::time::Duration::ZERO,
+        on_crash: lca_ext_host::OnCrash::Disable,
+        exclusive: false,
     }
 }
 
@@ -306,5 +309,43 @@ fn the_host_reports_the_fuel_a_completed_call_consumed() {
     assert!(
         used < host_limits().fuel_per_call,
         "and less than the whole budget: {used}"
+    );
+}
+
+// Verifies: gh #769 - the three new manifest keys parse, clamp, and reject
+// nonsense by name.
+#[test]
+fn crash_cancel_and_exclusive_keys_parse_and_clamp() {
+    let parsed = Manifest::parse(&manifest_with(
+        "\n[limits]\nmemory_mb = 64\nfuel_per_call = 1000\ncancel_grace_ms = 5000\non_crash = \"restart\"\nexclusive = true\n",
+    ))
+    .expect("parses");
+    let limits = parsed.limits.expect("limits");
+    assert_eq!(limits.cancel_grace, std::time::Duration::from_millis(2000));
+    assert_eq!(limits.on_crash, lca_ext_host::OnCrash::Restart);
+    assert!(limits.exclusive);
+
+    let defaults = Manifest::parse(&manifest_with("\n[limits]\nmemory_mb = 64\n"))
+        .expect("parses")
+        .limits
+        .expect("limits");
+    assert_eq!(defaults.cancel_grace, std::time::Duration::ZERO);
+    assert_eq!(defaults.on_crash, lca_ext_host::OnCrash::Disable);
+    assert!(!defaults.exclusive);
+
+    let bad = Manifest::parse(&manifest_with("\n[limits]\non_crash = \"restartt\"\n"))
+        .expect_err("an unknown on_crash word is refused");
+    assert!(
+        bad.to_string()
+            .contains("`limits.on_crash` must be \"disable\" or \"restart\""),
+        "{bad}"
+    );
+    let wrong_type = Manifest::parse(&manifest_with("\n[limits]\non_crash = 7\n"))
+        .expect_err("a non-string on_crash is refused");
+    assert!(
+        wrong_type
+            .to_string()
+            .contains("`limits.on_crash` must be \"disable\" or \"restart\""),
+        "{wrong_type}"
     );
 }

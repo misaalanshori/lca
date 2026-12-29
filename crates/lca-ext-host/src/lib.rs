@@ -144,6 +144,17 @@ pub const SUPPORTED_ABI_WINDOW: &str = "0.6..=0.7, plus the 1.0 freeze line";
 /// budget still lists a 4x catalog today.
 pub const DEFAULT_FUEL_PER_CALL: u64 = 25_000_000;
 
+/// What happens when a guest traps or exceeds its memory limit (gh #769).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OnCrash {
+    /// Disable the extension for the session, as FR-EXT-3/5 have always said.
+    #[default]
+    Disable,
+    /// Discard the instance, report it, and keep the extension enabled up to
+    /// three crashes in ten minutes (FR-EXT-12).
+    Restart,
+}
+
 /// Resource limits applied to every call, resolved from the manifest and
 /// clamped to host maximums (`docs/flows.md`).
 #[derive(Debug, Clone)]
@@ -154,6 +165,12 @@ pub struct ExtensionLimits {
     pub fuel_per_call: u64,
     /// Extension log messages above this many bytes truncate (FR-EXT-10).
     pub log_limit_bytes: usize,
+    /// Time a cancelled call may finish after Esc (FR-EXT-13, gh #769).
+    pub cancel_grace: std::time::Duration,
+    /// What a trap or memory failure does to the extension (FR-EXT-12, gh #769).
+    pub on_crash: OnCrash,
+    /// Run at most one tool call at a time (FR-EXT-14, gh #769).
+    pub exclusive: bool,
 }
 
 /// What every load needs from the host: where scopes resolve, how user
@@ -381,11 +398,17 @@ impl ExtHost {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: DEFAULT_FUEL_PER_CALL,
             log_limit_bytes,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: OnCrash::Disable,
+            exclusive: false,
         };
         let ceiling = ExtensionLimits {
             memory_bytes: crate::manifest::MAX_MEMORY_BYTES,
             fuel_per_call: crate::manifest::MAX_FUEL_PER_CALL,
             log_limit_bytes,
+            cancel_grace: std::time::Duration::from_millis(2000),
+            on_crash: OnCrash::Restart,
+            exclusive: true,
         };
         ExtHost {
             limits: defaults,

@@ -42,6 +42,9 @@ fn every_first_party_component_exports_the_worlds_its_manifest_declares() {
                 memory_bytes: 64 * 1024 * 1024,
                 fuel_per_call: 100_000_000,
                 log_limit_bytes: 4096,
+                cancel_grace: std::time::Duration::ZERO,
+                on_crash: lca_ext_host::OnCrash::Disable,
+                exclusive: false,
             },
             Fixture::new(&format!("manifest-{name}")).env(),
         );
@@ -102,6 +105,9 @@ fn context_windows_are_identical_across_modes() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         fixture.env(),
     );
@@ -294,6 +300,9 @@ fn antigravity_guest_measuring(
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: fuel,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         fixture.env(),
     );
@@ -506,6 +515,9 @@ fn openai_compatible_both_modes(
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         fixture.env(),
     )

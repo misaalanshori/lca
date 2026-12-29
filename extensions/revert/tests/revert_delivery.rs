@@ -163,6 +163,9 @@ impl Sandbox {
                 memory_bytes: 64 * 1024 * 1024,
                 fuel_per_call: 400_000_000,
                 log_limit_bytes: 8192,
+                cancel_grace: std::time::Duration::ZERO,
+                on_crash: lca_ext_host::OnCrash::Disable,
+                exclusive: false,
             },
             self.env(),
         );

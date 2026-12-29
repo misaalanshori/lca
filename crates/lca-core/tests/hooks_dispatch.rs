@@ -55,6 +55,9 @@ async fn wasm_and_native_extension_tools_both_run_in_the_loop() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );
@@ -185,6 +188,9 @@ async fn a_trapping_extension_is_reported_and_the_session_survives() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );
@@ -335,6 +341,9 @@ async fn cancelling_a_turn_interrupts_a_running_extension_call() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: u64::MAX,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );
@@ -515,6 +524,9 @@ async fn a_fresh_turn_starts_clean_after_cancellation() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: u64::MAX,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         env,
     );

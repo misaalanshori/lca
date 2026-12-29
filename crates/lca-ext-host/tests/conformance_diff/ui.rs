@@ -298,6 +298,9 @@ fn the_dialog_verdict_agrees_across_modes() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         Arc::new(HostEnvironment {
             roots: fixture.roots.clone(),
@@ -407,6 +410,9 @@ fn the_questionnaire_answers_agree_across_modes() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         Arc::new(HostEnvironment {
             roots: fixture.roots.clone(),
@@ -482,6 +488,9 @@ async fn the_ambient_redraw_import_reaches_the_interface() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         fixture.env(),
     )
@@ -520,6 +529,9 @@ async fn a_headless_host_answers_the_ambient_imports_as_no_ops() {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: 100_000_000,
             log_limit_bytes: 4096,
+            cancel_grace: std::time::Duration::ZERO,
+            on_crash: lca_ext_host::OnCrash::Disable,
+            exclusive: false,
         },
         fixture.env(),
     );

@@ -1153,3 +1153,7 @@ mod four_robustness_faults;
 // Gh #755: provider adapters, lock helpers and empty command bodies exist once.
 #[path = "755-one-copy-each.rs"]
 mod one_copy_each;
+
+// Gh #769: product hosts honour manifest limits up to the host ceiling.
+#[path = "769-manifest-limits-reach-the-guest.rs"]
+mod manifest_limits_reach_the_guest;
