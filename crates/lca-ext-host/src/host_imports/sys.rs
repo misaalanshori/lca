@@ -105,9 +105,12 @@ impl lca_ext_abi::host::tool::lca::host::process::Host for HostState {
             "import.process.spawn",
             &format!("program={program} args={} scope={cwd_scope}", args.len()),
         );
-        self.cap
+        let handle = self
+            .cap
             .process_spawn(&program, &args, &cwd_scope)
-            .map_err(process_error)
+            .map_err(process_error)?;
+        self.cap.assign_handle(handle, self.call_owner());
+        Ok(handle)
     }
 
     fn read_stdout(&mut self, handle: u32, max: u64) -> Result<Option<Vec<u8>>, ProcessError> {
@@ -157,9 +160,12 @@ impl lca_ext_abi::host::tool::lca::host::pty::Host for HostState {
         rows: u16,
         cols: u16,
     ) -> Result<u32, PtyError> {
-        self.cap
+        let handle = self
+            .cap
             .pty_spawn(&program, &args, &cwd_scope, rows, cols)
-            .map_err(pty_error)
+            .map_err(pty_error)?;
+        self.cap.assign_handle(handle, self.call_owner());
+        Ok(handle)
     }
 
     fn read(&mut self, handle: u32, max: u64) -> Result<Option<Vec<u8>>, PtyError> {

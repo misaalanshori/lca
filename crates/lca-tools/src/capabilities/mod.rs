@@ -378,12 +378,6 @@ pub struct Capabilities {
     /// shutting-down runtime panics.
     cancelled_notify: Arc<tokio::sync::Notify>,
     handles: Arc<Mutex<HandleTable>>,
-    /// The call that owns handles created from now on (gh #629 §3). Set by the host
-    /// at every call's `arm` and cleared at `checkin`; `0` is the engine's own
-    /// lifetime. A guest that traps leaves live handles in the table - the store is
-    /// dropped without a checkin - so the host releases this generation's handles
-    /// instead of leaking them for the session.
-    handle_owner: std::sync::atomic::AtomicU64,
     /// The last session's drain conclusion (gh #606's diagnostic).
     last_drain: Arc<Mutex<Option<crate::pty::DrainDiagnostic>>>,
     client: HttpClient,
@@ -478,7 +472,6 @@ impl Capabilities {
             cancelled_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancelled_notify: Arc::new(tokio::sync::Notify::new()),
             handles: Arc::new(Mutex::new(HandleTable::default())),
-            handle_owner: std::sync::atomic::AtomicU64::new(0),
             last_drain: Arc::new(Mutex::new(None)),
             client: Client::builder(hyper_util::rt::TokioExecutor::new()).build(https),
             proxies,
@@ -1109,20 +1102,17 @@ impl Capabilities {
             })
     }
 
-    /// Mark which call owns handles created from now on (gh #629 §3).
-    ///
-    /// The host calls this at `arm` with the call's scope generation and at
-    /// `checkin` with `0`. Public because a **native** handle shares the seam; an
-    /// extension that spawns from several threads should set it per call, and a
-    /// caller that never sets it gets `0` - the engine's lifetime.
-    pub fn set_handle_owner(&self, owner: u64) {
-        self.handle_owner
-            .store(owner, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// The owner handles created right now would carry.
-    fn handle_owner(&self) -> u64 {
-        self.handle_owner.load(std::sync::atomic::Ordering::SeqCst)
+    /// Hand a handle to the call that created it (gh #743): the host names the owner, right after the
+    /// capability returned the handle. 0 is the engine itself. An unknown handle is ignored.
+    pub fn assign_handle(&self, handle: u32, owner: u64) {
+        let mut table = lock(&self.handles);
+        if let Some(entry) = table.entries.get_mut(&handle) {
+            match entry {
+                HandleEntry::Response { owner: slot, .. }
+                | HandleEntry::Process { owner: slot, .. }
+                | HandleEntry::Pty { owner: slot, .. } => *slot = owner,
+            }
+        }
     }
 
     /// Release every handle a call created, and only those (gh #629 §3).

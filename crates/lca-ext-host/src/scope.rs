@@ -356,4 +356,96 @@ mod tests {
             "a cancelled one traps"
         );
     }
+    /// A bare engine with process spawn granted, for the handle-ownership row.
+    #[cfg(unix)]
+    fn process_caps(name: &str) -> std::sync::Arc<lca_tools::Capabilities> {
+        use lca_permissions::{
+            Decision, FsMode, GrantStore, PermissionPrompt, ProposalDiff, ScopeGrant, ScopeRoots,
+        };
+        struct Allow;
+        impl PermissionPrompt for Allow {
+            fn ask(&mut self, _action: &lca_permissions::Action) -> Decision {
+                Decision::Always
+            }
+            fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
+                true
+            }
+        }
+        let root = lca_testkit::scratch_path(name);
+        std::fs::create_dir_all(root.join("project")).expect("mkdir");
+        let grants = lca_tools::CapabilityGrants {
+            process: true,
+            fs_declared: true,
+            fs: vec![ScopeGrant {
+                scope: "workspace",
+                mode: FsMode::ReadWrite,
+            }],
+            ..lca_tools::CapabilityGrants::default()
+        };
+        std::sync::Arc::new(lca_tools::Capabilities::new(
+            name,
+            grants,
+            ScopeRoots {
+                workspace: root.join("project"),
+                private: root.join("private"),
+                home_config: root.join("config"),
+                temp: root.join("tmp"),
+                state_dir: root.join("data"),
+            },
+            std::sync::Arc::new(std::sync::Mutex::new(Allow)),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                GrantStore::open(&root.join("grants.json")).expect("store"),
+            )),
+            root.join("project"),
+            None,
+        ))
+    }
+
+    // Verifies: gh #743 - a trapped sibling call never closes another call's
+    // handle, and a call that opens a handle after a sibling finished owns it.
+    #[cfg(unix)]
+    #[test]
+    fn a_trapped_sibling_call_does_not_close_another_calls_response() {
+        let cap = process_caps("scope-sibling");
+        let live = LiveScopes::default();
+        let a = live.begin(CallKind::Turn, false, || 1, cap.clone());
+        let a_proc = cap
+            .process_spawn("sleep", &["30".into()], "workspace")
+            .expect("spawn A");
+        cap.assign_handle(a_proc, a.generation());
+        let b = live.begin(CallKind::Turn, false, || 1, cap.clone());
+        let b_proc = cap
+            .process_spawn("sleep", &["30".into()], "workspace")
+            .expect("spawn B");
+        cap.assign_handle(b_proc, b.generation());
+        drop(b); // a crash: the scope drops without finish
+        assert!(
+            matches!(
+                cap.process_kill(b_proc),
+                Err(lca_protocol::CapabilityError::NotFound(_))
+            ),
+            "B's handle was released"
+        );
+        cap.process_kill(a_proc)
+            .expect("A's process is still addressable");
+        live.finish(&a);
+        drop(a);
+
+        let c = live.begin(CallKind::Turn, false, || 1, cap.clone());
+        let d = live.begin(CallKind::Turn, false, || 1, cap.clone());
+        live.finish(&c);
+        drop(c);
+        let d_proc = cap
+            .process_spawn("sleep", &["30".into()], "workspace")
+            .expect("spawn D");
+        cap.assign_handle(d_proc, d.generation());
+        drop(d);
+        assert!(
+            matches!(
+                cap.process_kill(d_proc),
+                Err(lca_protocol::CapabilityError::NotFound(_))
+            ),
+            "D's handle is gone after D trapped"
+        );
+    }
 }

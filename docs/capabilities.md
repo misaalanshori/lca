@@ -524,7 +524,7 @@ Grants allocation of a pseudo-terminal for an interactively spawned program, rat
 reason = "Runs an interactive session inside a terminal panel."
 ```
 
-Import interface: `lca:host/pty`. A spawn function taking a program, arguments, a working directory scope, and initial dimensions, returning a handle with a byte stream carrying the terminal's output and a function to forward keystrokes and resize events. The PTY itself is allocated host-side; the extension's code never leaves the sandbox to get it.
+Import interface: `lca:host/pty`. A spawn function taking a program, arguments, a working directory scope, and initial dimensions, returning a handle with a byte stream carrying the terminal's output and a function to forward keystrokes and resize events. `write` returns how many bytes the terminal accepted, after at most one second. It can be less than you sent, or 0: send the rest later. The PTY itself is allocated host-side; the extension's code never leaves the sandbox to get it.
 
 This is the capability that makes something tmux-shaped buildable as a genuine WASM extension: combined with `ui`'s panel region, the extension relays keystrokes in, renders output through the widget tree, and only the spawned program itself runs unsandboxed, the same as any command run through `process` already does.
 

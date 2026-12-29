@@ -250,7 +250,7 @@ pub async fn rpc(
 
     /// One of the two inputs the running loop waits on.
     enum Input {
-        Line(Option<String>),
+        Line(Option<rpc_ui::InputLine>),
         RunDone(Box<(TurnOutcome, TurnState)>),
     }
 
@@ -264,7 +264,7 @@ pub async fn rpc(
     // with stdin still open. A thread blocked in `read` dies with the
     // process; the runtime never waits for it. `None` is EOF: the branch is
     // disabled rather than spinning on a closed channel.
-    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::unbounded_channel::<rpc_ui::InputLine>();
     std::thread::spawn(move || rpc_ui::feed_lines(std::io::stdin().lock(), stdin_tx));
     let mut stdin_rx = Some(stdin_rx);
 
@@ -272,8 +272,8 @@ pub async fn rpc(
     /// future never resolves, which is unreachable because the select guards
     /// on `stdin_rx.is_some()`.
     async fn recv_line(
-        rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
-    ) -> Option<String> {
+        rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<rpc_ui::InputLine>>,
+    ) -> Option<rpc_ui::InputLine> {
         match rx {
             Some(rx) => rx.recv().await,
             None => std::future::pending().await,
@@ -456,6 +456,13 @@ pub async fn rpc(
                 lifecycle = Lifecycle::Closed;
                 continue;
             };
+            let line = match line {
+                Ok(line) => line,
+                Err(reason) => {
+                    respond_parse_error!(reason);
+                    continue;
+                }
+            };
             let value: serde_json::Value = match serde_json::from_str(&line) {
                 Ok(value) => value,
                 Err(err) => {
@@ -584,6 +591,13 @@ pub async fn rpc(
                 }
             }
             Input::Line(Some(line)) => {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(reason) => {
+                        respond_parse_error!(reason);
+                        continue;
+                    }
+                };
                 let value: serde_json::Value = match serde_json::from_str(&line) {
                     Ok(value) => value,
                     Err(err) => {

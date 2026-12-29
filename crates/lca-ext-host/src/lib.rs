@@ -303,6 +303,13 @@ struct HostState {
     notices: Arc<Mutex<NoticeLedger>>,
 }
 
+impl HostState {
+    /// The number of the call this store runs, or 0 outside a call.
+    pub(crate) fn call_owner(&self) -> u64 {
+        self.scope.as_ref().map_or(0, |scope| scope.generation())
+    }
+}
+
 impl WasiView for HostState {
     fn ctx(&mut self) -> WasiCtxView<'_> {
         WasiCtxView {
@@ -662,9 +669,6 @@ impl Inner {
         // installed, so the two cannot disagree: `set_epoch_deadline(1)` means
         // "one tick past the epoch I just read".
         store.set_epoch_deadline(1);
-        // Gh #629 §3: handles created during this call carry its generation, so a
-        // trap (which drops the store without a checkin) can release exactly them.
-        self.cap.set_handle_owner(scope.generation());
         store.data_mut().scope = Some(scope);
         // Gh #407 §4.7: the lease this call's UI deliveries carry. Read here,
         // at the call boundary, so it is the generation the guest's work started
@@ -696,10 +700,9 @@ impl Inner {
         if let Some(scope) = scope {
             self.scopes.finish(&scope);
         }
-        // The call is over: handles created by anything that follows (a host-side
-        // spawn, a native call on this engine) belong to the engine, not to a call
-        // that has already returned (gh #629 §3).
-        self.cap.set_handle_owner(0);
+        // The call is over: handles created by anything that follows are a
+        // native or host-side call's and stay the engine's (owner 0) (gh #629 §3,
+        // gh #743).
     }
 
     fn build_store(&self, kind: CallKind) -> Result<Store<HostState>, CallError> {

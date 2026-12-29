@@ -325,7 +325,7 @@ fn a_record_containing_u2028_is_not_split() {
         std::io::Cursor::new(format!("{first}\n{second}\n").into_bytes()),
         tx.clone(),
     );
-    let got = next_line(&mut rx);
+    let got = rx.try_recv().expect("first line").expect("valid UTF-8");
     assert_eq!(
         got, first,
         "the separator inside the string was not a split"
@@ -333,7 +333,7 @@ fn a_record_containing_u2028_is_not_split() {
     let parsed: serde_json::Value = serde_json::from_str(&got).expect("still valid JSON");
     assert_eq!(parsed["value"], payload, "the payload survived intact");
     assert_eq!(
-        next_line(&mut rx),
+        rx.try_recv().expect("second line").expect("valid UTF-8"),
         second,
         "the separator did not eat the record that followed"
     );
@@ -563,4 +563,30 @@ fn an_explicit_null_value_dismisses_the_question() {
         None,
         "the caller reads a dismissal"
     );
+}
+
+// Verifies: gh #743 - a line that is not UTF-8 is an error, not end of input,
+// and the next line is still read.
+#[test]
+fn an_invalid_utf8_line_is_an_error_and_the_next_line_is_read() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    feed_lines(
+        std::io::Cursor::new(b"{\"a\":\"\xff\"}\n{\"b\":1}\r\nlast".to_vec()),
+        tx,
+    );
+    let first = rx.try_recv().expect("bad line");
+    let err = first.expect_err("invalid UTF-8 is an error");
+    assert!(
+        err.contains("not valid UTF-8 at byte"),
+        "the reason names the fault: {err}"
+    );
+    assert_eq!(
+        rx.try_recv().expect("second line").expect("valid UTF-8"),
+        "{\"b\":1}"
+    );
+    assert_eq!(
+        rx.try_recv().expect("last line").expect("valid UTF-8"),
+        "last"
+    );
+    assert!(rx.try_recv().is_err(), "nothing after the last line");
 }

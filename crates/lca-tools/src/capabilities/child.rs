@@ -16,6 +16,9 @@ use super::*;
 /// returns promptly (NFR-29's neighbourhood is 50 ms).
 const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
+/// How long `pty_write` keeps trying when the terminal's buffer is full (gh #743).
+const PTY_WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Which kind of child a wait is polling.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WaitTarget {
@@ -209,7 +212,7 @@ impl Capabilities {
                 stderr: None,
                 stdin: None,
                 waiting: false,
-                owner: self.handle_owner(),
+                owner: 0,
             },
         );
         Ok(id)
@@ -469,7 +472,7 @@ impl Capabilities {
             HandleEntry::Pty {
                 pty: child,
                 waiting: false,
-                owner: self.handle_owner(),
+                owner: 0,
             },
         );
         Ok(id)
@@ -518,19 +521,36 @@ impl Capabilities {
         *lock(&self.last_drain)
     }
 
-    /// Forward keystrokes to the program.
+    /// Forward keystrokes to the program; returns how many bytes the terminal
+    /// accepted, after at most one second (gh #743).
     pub fn pty_write(&self, handle: u32, bytes: &[u8]) -> Result<u64, CapabilityError> {
-        let mut table = lock(&self.handles);
-        let entry = table
-            .entries
-            .get_mut(&handle)
-            .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
-        let HandleEntry::Pty { pty, .. } = entry else {
-            return Err(CapabilityError::Invalid(format!(
-                "handle {handle} is not a pty"
-            )));
-        };
-        Ok(pty.write(bytes)?)
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        let started = std::time::Instant::now();
+        let seen = self.cancel_generation();
+        loop {
+            let sent = {
+                let mut table = lock(&self.handles);
+                let entry = table
+                    .entries
+                    .get_mut(&handle)
+                    .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
+                let HandleEntry::Pty { pty, .. } = entry else {
+                    return Err(CapabilityError::Invalid(format!(
+                        "handle {handle} is not a pty"
+                    )));
+                };
+                pty.write(bytes)?
+            };
+            if sent > 0 {
+                return Ok(sent);
+            }
+            if started.elapsed() >= PTY_WRITE_WAIT || self.cancel_generation() != seen {
+                return Ok(0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// Resize the terminal.

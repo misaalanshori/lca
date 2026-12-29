@@ -510,6 +510,22 @@ pub fn write_all(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<u64> 
     Ok(bytes.len() as u64)
 }
 
+/// Write what the other side takes now, without waiting. `Ok(0)`: its buffer is full (gh #743).
+pub(crate) fn write_available(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<u64> {
+    let mut sent = 0;
+    while sent < bytes.len() {
+        match writer.write(&bytes[sent..]) {
+            Ok(0) => break,
+            Ok(count) => sent += count,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(err) if sent == 0 => return Err(err),
+            Err(_) => break, // report what went in; the next write meets the error again
+        }
+    }
+    Ok(sent as u64)
+}
+
 /// Read whatever is **already buffered** on a child's stderr, without waiting
 /// (gh #459).
 ///

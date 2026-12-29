@@ -67,11 +67,10 @@ fn engine(name: &str) -> Arc<Capabilities> {
 #[test]
 fn releasing_call_handles_leaves_the_engines_own() {
     let cap = engine("629-disable-sweep");
-    cap.set_handle_owner(7);
     let call_owned = cap
         .process_spawn("sh", &["-c".into(), "sleep 30".into()], "workspace")
         .expect("spawn a call-owned child");
-    cap.set_handle_owner(0);
+    cap.assign_handle(call_owned, 7);
     let engine_owned = cap
         .process_spawn("sh", &["-c".into(), "sleep 30".into()], "workspace")
         .expect("spawn an engine-owned child");

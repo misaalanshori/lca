@@ -465,7 +465,7 @@ pub(super) fn drain_diagnostic(inner: &Inner) -> DrainDiagnostic {
 
 #[cfg(unix)]
 pub(super) fn write_impl(inner: &mut Inner, bytes: &[u8]) -> std::io::Result<u64> {
-    crate::process::write_all(&mut inner.master, bytes)
+    crate::process::write_available(&mut inner.master, bytes)
 }
 
 #[cfg(unix)]

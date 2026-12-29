@@ -237,15 +237,14 @@ impl HostState {
         } else {
             self.cap.net_request(method, url, &refs, body)
         };
+        let ok = outcome.is_ok();
         lca_debug::wasm::event(
             "import.net.done",
-            &format!(
-                "ms={} ok={}",
-                started.elapsed().as_millis(),
-                outcome.is_ok()
-            ),
+            &format!("ms={} ok={ok}", started.elapsed().as_millis()),
         );
-        outcome
+        let handle = outcome?;
+        self.cap.assign_handle(handle, self.call_owner());
+        Ok(handle)
     }
 }
 

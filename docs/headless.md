@@ -198,9 +198,9 @@ gh #643).
 
 Rejections (`success: false`): unknown commands, missing `message`,
 a `prompt` with no `streamingBehavior` while streaming, `images` in
-v1 (every state), any work command while `Draining`, and malformed
-lines (`command: "parse"`, no id). A failure after acceptance surfaces
-as events, not as a second response.
+v1 (every state), any work command while `Draining`, and a line that is not
+valid JSON or not UTF-8 (`command: "parse"`, no id). A failure after acceptance
+surfaces as events, not as a second response.
 
 **Commands may arrive at any time, including mid-turn** (gh #489). A line
 written while a turn is streaming is handled without disturbing it: `steer` and

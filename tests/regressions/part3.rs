@@ -1144,3 +1144,8 @@ mod webfetch_is_published_and_keeps_its_promise;
 // legacy server never sees the new revision.
 #[path = "767-mcp-2026-07-28.rs"]
 mod mcp_2026_07_28;
+
+// Gh #743: four small robustness faults: RPC input, shared temp names,
+// extension handles, and large PTY writes.
+#[path = "743-four-robustness-faults.rs"]
+mod four_robustness_faults;

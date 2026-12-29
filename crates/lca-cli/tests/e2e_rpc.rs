@@ -70,6 +70,42 @@ fn drive_interleaved_flags(
     child.wait_with_output().expect("run lca")
 }
 
+/// Drive `--mode rpc` with raw byte lines, so a test can send a line that is
+/// not valid UTF-8 (gh #743).
+fn drive_raw_interleaved(
+    box_: &common::Sandbox,
+    mock: &common::Mock,
+    lines: &[(std::time::Duration, Vec<u8>)],
+) -> std::process::Output {
+    use std::io::Write as _;
+    use std::process::Stdio as Std;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lca"))
+        .args(["--yolo", "--model", "zen-free", "--mode", "rpc"])
+        .current_dir(box_.project())
+        .env("HOME", &box_.home)
+        .env("USERPROFILE", &box_.home)
+        .env("OPENAI_BASE_URL", mock.url())
+        .env("OPENAI_API_KEY", "test-key")
+        .env("OPENAI_MODEL", "test-model")
+        .env("LCA_UPDATE_CHECK", "false")
+        .stdin(Std::piped())
+        .stdout(Std::piped())
+        .stderr(Std::piped())
+        .spawn()
+        .expect("spawn lca");
+    {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        for (pause, line) in lines {
+            if !pause.is_zero() {
+                std::thread::sleep(*pause);
+            }
+            stdin.write_all(line).expect("write line");
+            stdin.flush().expect("flush");
+        }
+    }
+    child.wait_with_output().expect("run lca")
+}
+
 fn cmd(id: &str, command: &str, extra: &str) -> String {
     if extra.is_empty() {
         format!("{{\"id\":\"{id}\",\"type\":\"{command}\"}}\n")
@@ -401,6 +437,88 @@ fn rpc_rejects_parse_errors_and_unknown_commands() {
     assert!(
         records.iter().any(|line| line["type"] == "turn-end"),
         "the loop survives both and still runs"
+    );
+}
+
+// Verifies: gh #743 - a line that is not valid UTF-8 gets a parse error and
+// the next valid line runs the turn.
+#[test]
+fn an_invalid_utf8_line_is_answered_and_the_session_continues() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("hi"))]));
+    let box_ = sandbox("rpc-invalid-utf8-idle");
+    let output = drive_raw_interleaved(
+        &box_,
+        &mock,
+        &[
+            (std::time::Duration::ZERO, b"{\"a\":\"\xff\"}\n".to_vec()),
+            (
+                std::time::Duration::ZERO,
+                cmd("p1", "prompt", r#""message":"hi""#).into_bytes(),
+            ),
+            (
+                std::time::Duration::ZERO,
+                cmd("d1", "shutdown", "").into_bytes(),
+            ),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let records = json_lines(&output);
+    let parses: Vec<_> = records
+        .iter()
+        .filter(|line| line["command"] == "parse")
+        .collect();
+    assert_eq!(parses.len(), 1, "one parse response: {records:?}");
+    assert_eq!(parses[0]["success"], false);
+    assert!(
+        parses[0]["error"]
+            .as_str()
+            .is_some_and(|err| err.contains("not valid UTF-8")),
+        "the error names the fault: {:?}",
+        parses[0]
+    );
+    assert!(
+        records.iter().any(|line| line["type"] == "turn-end"),
+        "the next valid line ran a turn: {records:?}"
+    );
+}
+
+// Verifies: gh #743 - an invalid UTF-8 line during a running turn is answered
+// and does not end the turn.
+#[test]
+fn an_invalid_utf8_line_during_a_turn_is_answered_and_the_turn_finishes() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::SseAfter(500, sse_text("hi"))]));
+    let box_ = sandbox("rpc-invalid-utf8-midturn");
+    let output = drive_raw_interleaved(
+        &box_,
+        &mock,
+        &[
+            (
+                std::time::Duration::ZERO,
+                cmd("p1", "prompt", r#""message":"hi""#).into_bytes(),
+            ),
+            (
+                std::time::Duration::from_millis(100),
+                b"{\"a\":\"\xff\"}\n".to_vec(),
+            ),
+            (
+                std::time::Duration::from_millis(100),
+                cmd("d1", "shutdown", "").into_bytes(),
+            ),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let records = json_lines(&output);
+    assert!(
+        records
+            .iter()
+            .any(|line| line["command"] == "parse" && line["success"] == false),
+        "the bad line got a parse error mid-turn: {records:?}"
+    );
+    assert!(
+        records.iter().any(|line| line["type"] == "turn-end"),
+        "the running turn finished: {records:?}"
     );
 }
 

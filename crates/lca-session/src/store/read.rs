@@ -535,14 +535,21 @@ impl SessionStore {
             version: 1,
             sessions: sessions.clone(),
         };
-        // The project directory may not exist yet - a first `lca resume` on
-        // a project with no sessions must list an empty set, not fail with
-        // ENOENT while writing the index cache (FR-SESS-2).
-        lca_permissions::ensure_private_dir(project_dir)?;
-        write_atomic(
-            &project_dir.join("index.json"),
-            &serde_json::to_vec_pretty(&index)?,
-        )?;
+        // A cache that no code reads back: failing to write it must not fail a fork or a listing (gh #743).
+        if let Err(err) = write_index(project_dir, &index) {
+            tracing::warn!(%err, project = %project_dir.display(), "could not write the session index");
+        }
         Ok(sessions)
     }
+}
+
+/// Write the project's `index.json` cache. The project directory may not exist
+/// yet - a first `lca resume` on a project with no sessions must list an empty
+/// set, not fail with ENOENT while writing the cache (FR-SESS-2).
+fn write_index(project_dir: &Path, index: &IndexFile) -> Result<()> {
+    lca_permissions::ensure_private_dir(project_dir)?;
+    write_atomic(
+        &project_dir.join("index.json"),
+        &serde_json::to_vec_pretty(index)?,
+    )
 }

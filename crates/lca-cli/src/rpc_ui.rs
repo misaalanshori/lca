@@ -523,19 +523,37 @@ fn value_of(response: &serde_json::Value) -> Option<Option<String>> {
     }
 }
 
+/// One stdin record, or why it cannot be read as text.
+pub(crate) type InputLine = Result<String, String>;
+
 /// One stdin line reader, and the **only** place a byte stream becomes records
 /// (gh #407 §4.8's framing rule).
 ///
 /// Framing is LF (`0x0A`) and nothing else. A generic "line" reader splits on
 /// Unicode separators too - U+2028 and U+2029 are valid inside a JSON string -
 /// and would cut a perfectly good record in half at the first paragraph
-/// separator an LLM wrote into a title. `BufRead::lines` is LF-only, and a
-/// trailing `\r` is stripped (pi's reader does the same, for a CRLF client).
+/// separator an LLM wrote into a title. LF only, one trailing `\r` is removed
+/// (pi's reader does the same, for a CRLF client), and a line that is not valid
+/// UTF-8 is reported rather than ending the session (gh #743).
 ///
 /// Taking the reader as an argument rather than reading stdin inline is what
 /// makes the framing a row instead of a comment.
-pub(crate) fn feed_lines(reader: impl BufRead, tx: tokio::sync::mpsc::UnboundedSender<String>) {
-    for line in reader.lines().map_while(Result::ok) {
+pub(crate) fn feed_lines(reader: impl BufRead, tx: tokio::sync::mpsc::UnboundedSender<InputLine>) {
+    let mut reader = reader;
+    loop {
+        let mut bytes = Vec::new();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => break, // end of input, or a broken pipe
+            Ok(_) => {}
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        }
+        let line = String::from_utf8(bytes)
+            .map_err(|err| format!("not valid UTF-8 at byte {}", err.utf8_error().valid_up_to()));
         if tx.send(line).is_err() {
             break;
         }

@@ -279,6 +279,17 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **An RPC line that is not valid UTF-8 gets a parse error instead of ending
+  the session** (gh #743): the next valid line runs, idle or during a turn.
+- **Concurrent session listings and forks no longer collide on one temporary
+  `index.tmp` name** (gh #743): each write uses its own temp name, and a
+  listing or fork still succeeds when `index.json` cannot be replaced.
+- **Extension handles belong to the call that created them** (gh #743): an
+  overlapping call's crash no longer closes another call's response, and a
+  handle opened after a sibling finished still belongs to its own call.
+- **A large PTY write returns how many bytes the terminal accepted** (gh #743),
+  after at most one second, instead of failing after sending part; a kill
+  during the wait lands at once, and sending the rest delivers every byte once.
 - **`webfetch` reads pages up to 1 MiB again, and no longer uses a GPL library**
   (gh #776). It converts with Apache-2.0 `htmd` (custom table handler keeps
   every `th`/`td` cell, code blocks stay code, nesting capped before the
