@@ -831,6 +831,18 @@ impl HttpSession {
         params: serde_json::Value,
         idempotent: bool,
     ) -> Result<serde_json::Value, String> {
+        match self.post_reply(method, params, idempotent)? {
+            crate::wire::Reply::Result(value) => Ok(value),
+            crate::wire::Reply::Error(text) => Err(text),
+        }
+    }
+
+    fn post_reply(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        idempotent: bool,
+    ) -> Result<crate::wire::Reply, String> {
         let attempts = if idempotent { READ_ATTEMPTS } else { 1 };
         let mut refreshed = false;
         // One re-initialization per call, never a loop (MCP streamable HTTP): a
@@ -1016,14 +1028,14 @@ impl HttpSession {
                     {
                         self.session_id = Some(session.to_string());
                     }
-                    return self.decode(&exchange, id);
+                    return self.decode_reply(&exchange, id);
                 }
             }
         }
     }
 
     /// Decode one answered envelope by its content type.
-    fn decode(&self, exchange: &Attempt, id: u64) -> Result<serde_json::Value, String> {
+    fn decode_reply(&self, exchange: &Attempt, id: u64) -> Result<crate::wire::Reply, String> {
         let text = std::str::from_utf8(&exchange.body)
             .map_err(|_| "MCP server answered non-UTF-8".to_string())?;
         let streamed = exchange
@@ -1032,11 +1044,11 @@ impl HttpSession {
             .filter(|(key, _)| key.eq_ignore_ascii_case("content-type"))
             .any(|(_, value)| value.contains("text/event-stream"));
         if streamed {
-            return crate::wire::select_response(&crate::wire::parse_sse_messages(text), id);
+            return crate::wire::select_reply(&crate::wire::parse_sse_messages(text), id);
         }
         let message: serde_json::Value = serde_json::from_str(text)
             .map_err(|err| format!("MCP server answered bad JSON: {err}"))?;
-        crate::wire::select_response(std::slice::from_ref(&message), id)
+        crate::wire::select_reply(std::slice::from_ref(&message), id)
     }
 
     /// The request headers: declared headers, the bearer token when
@@ -1137,22 +1149,17 @@ impl HttpSession {
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
             }
-            match self.ask("resources/templates/list", params, true) {
-                Ok(result) => {
-                    first = false;
-                    Ok(result)
-                }
-                // A JSON-RPC error on the first page means "no templates";
-                // a transport error still fails (gh #734).
-                Err(err) if first && err.starts_with("MCP server errored:") => {
-                    first = false;
-                    Ok(serde_json::json!({"resourceTemplates": []}))
-                }
-                Err(err) => {
-                    first = false;
-                    Err(err)
-                }
+            if first {
+                first = false;
+                return match self.post_reply("resources/templates/list", params, true) {
+                    Ok(crate::wire::Reply::Result(result)) => Ok(result),
+                    Ok(crate::wire::Reply::Error(_)) => {
+                        Ok(serde_json::json!({"resourceTemplates": []}))
+                    }
+                    Err(err) => Err(err),
+                };
             }
+            self.ask("resources/templates/list", params, true)
         })?;
         let mut templates = Vec::new();
         for page in &pages.pages {

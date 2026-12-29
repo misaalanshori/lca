@@ -9,7 +9,9 @@
 use lca_protocol::{
     CompletionRequest, LoginAnswer, LoginOption, OauthCap, ProviderCap, StreamEvent, Usage,
 };
-use lca_subscription::{IdentityFailure, device_code_url, poll_device_code, request_device_code};
+use lca_subscription::{
+    DeviceCodeError, IdentityFailure, device_code_url, poll_device_code, request_device_code,
+};
 use lca_wire_openai::StreamFailure;
 
 /// pi's public OAuth client id (its source carries it base64-encoded;
@@ -458,17 +460,17 @@ pub fn enterprise_hosts(domain: &str) -> Vec<String> {
 /// Everything that is not a grant refusal passes through untouched; a 404
 /// from a live enterprise host, a DNS failure and a malformed answer are
 /// all real answers and must read as themselves.
-fn enterprise_grant_failure(err: IdentityFailure, domain: &str) -> IdentityFailure {
+fn enterprise_grant_failure(err: DeviceCodeError, domain: &str) -> IdentityFailure {
     if domain == GITHUB_DOMAIN_DEFAULT {
-        return err;
+        return err.into();
     }
-    let denied = err.0.contains("permission denied") || err.0.contains("not granted");
-    if !denied {
-        return err;
-    }
+    let failure = match err {
+        DeviceCodeError::NotGranted(failure) => failure,
+        DeviceCodeError::Failed(failure) => return failure,
+    };
     let hosts = enterprise_hosts(domain);
     if hosts.is_empty() {
-        return err;
+        return failure;
     }
     let allow = hosts
         .iter()
@@ -479,7 +481,7 @@ fn enterprise_grant_failure(err: IdentityFailure, domain: &str) -> IdentityFailu
         "{} - this account's enterprise hosts are not granted. Sign in from an \
          interactive `lca` (it offers them for consent), or grant them for one run \
          with `{allow}`; `lca /grants` lists what is stored.",
-        err.0
+        failure.0
     ))
 }
 
@@ -944,7 +946,7 @@ mod wasm_mode;
 #[cfg(test)]
 mod enterprise_grant_failure_tests {
     use super::{ENTERPRISE_HOSTNAME_HELP, enterprise_grant_failure, enterprise_hosts};
-    use lca_subscription::IdentityFailure;
+    use lca_subscription::{DeviceCodeError, IdentityFailure};
 
     // Verifies: gh #282 - grant advice is only for grant refusals. A live
     // enterprise host that answers 404, or fails DNS, must read as its own
@@ -962,8 +964,10 @@ mod enterprise_grant_failure_tests {
             "tls: certificate error",
             "invalid device code response",
         ] {
-            let out =
-                enterprise_grant_failure(IdentityFailure(message.to_string()), "ghe.corp.com");
+            let out = enterprise_grant_failure(
+                DeviceCodeError::Failed(IdentityFailure(message.to_string())),
+                "ghe.corp.com",
+            );
             assert_eq!(
                 out.0, message,
                 "`{message}` is not a consent failure and must pass through"
@@ -975,9 +979,9 @@ mod enterprise_grant_failure_tests {
     // every derived host and the command that grants it.
     #[test]
     fn a_grant_refusal_on_an_enterprise_domain_names_the_fix() {
-        let err = IdentityFailure(
+        let err = DeviceCodeError::NotGranted(IdentityFailure(
             "permission denied: ghe.corp.com:443 matches no granted pattern".to_string(),
-        );
+        ));
         let out = enterprise_grant_failure(err, "ghe.corp.com");
         for host in enterprise_hosts("ghe.corp.com") {
             assert!(
@@ -1005,7 +1009,7 @@ mod enterprise_grant_failure_tests {
         let err = IdentityFailure(
             "permission denied: github.com:443 matches no granted pattern".to_string(),
         );
-        let out = enterprise_grant_failure(err.clone(), "github.com");
+        let out = enterprise_grant_failure(DeviceCodeError::NotGranted(err.clone()), "github.com");
         assert_eq!(out.0, err.0, "github.com behaves exactly as before");
         assert!(!out.0.contains("--allow-host"));
     }

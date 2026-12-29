@@ -137,13 +137,9 @@ pub fn parse_sse_messages(body: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Pick our response out of one envelope: the message carrying our
-/// id. A JSON-RPC error for our id is the server's answer, not
-/// transport noise: it returns as an error.
-pub fn select_response(
-    messages: &[serde_json::Value],
-    id: u64,
-) -> Result<serde_json::Value, String> {
+/// Our reply out of one envelope. `Err` is a transport problem; an error the server
+/// sent for our id is `Ok(Reply::Error(…))`.
+pub fn select_reply(messages: &[serde_json::Value], id: u64) -> Result<Reply, String> {
     // gh #336: remembered rather than returned, so a reply we can attribute wins
     // over an error we cannot.
     let mut unattributed: Option<String> = None;
@@ -157,8 +153,12 @@ pub fn select_response(
             // precedence; taking it inline would let a server's parse-error
             // chatter shadow the result we actually asked for.
             Dispatch::UnattributedError(error) => unattributed = Some(error),
-            Dispatch::Answer(got, Reply::Result(result)) if got == id => return Ok(result),
-            Dispatch::Answer(got, Reply::Error(error)) if got == id => return Err(error),
+            Dispatch::Answer(got, Reply::Result(result)) if got == id => {
+                return Ok(Reply::Result(result));
+            }
+            Dispatch::Answer(got, Reply::Error(error)) if got == id => {
+                return Ok(Reply::Error(error));
+            }
             // gh #291: in a batch, another id is just another conversation on
             // the same envelope; the stdio demultiplexer is where it is
             // dropped (gh #632).
@@ -174,6 +174,17 @@ pub fn select_response(
     Err(format!(
         "MCP server answered without our response (id {id})"
     ))
+}
+
+/// Pick our response out of one envelope: a result is `Ok`, a JSON-RPC error is `Err`.
+pub fn select_response(
+    messages: &[serde_json::Value],
+    id: u64,
+) -> Result<serde_json::Value, String> {
+    match select_reply(messages, id)? {
+        Reply::Result(result) => Ok(result),
+        Reply::Error(error) => Err(error),
+    }
 }
 
 /// Whether a JSON-RPC message is a server notification (an ordinary
@@ -623,5 +634,18 @@ mod tests {
             repeated.cut.as_deref(),
             Some("the server repeated a page marker")
         );
+    }
+    // Verifies: gh #755 - an error for our id is a reply, not a transport problem.
+    #[test]
+    fn an_error_for_our_id_is_a_reply_not_a_transport_problem() {
+        let envelope = vec![parse(
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32601,"message":"no such method"}}"#,
+        )];
+        match select_reply(&envelope, 7).expect("an answered error is not transport") {
+            Reply::Error(text) => assert!(text.contains("-32601"), "{text}"),
+            other => panic!("expected Reply::Error, got {other:?}"),
+        }
+        let missing = select_reply(&envelope, 8).expect_err("no reply for our id");
+        assert!(missing.contains("without our response"), "{missing}");
     }
 }

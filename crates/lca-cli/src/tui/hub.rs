@@ -226,17 +226,18 @@ pub fn spawn_install(
 ) {
     std::thread::spawn(move || {
         let registry = lca_registry::InstallTree::new(data_dir.join("extensions"));
-        let notice = install_row(
+        let lines = match install_row(
             registry,
             &oci_ref,
             &row_name,
             &row_version,
             &row_capabilities,
-        );
-        let mut lines = vec![notice.clone()];
-        if notice.starts_with("installed ") {
-            lines.extend(activate(&row_name));
-        }
+        ) {
+            Ok(installed) => std::iter::once(installed)
+                .chain(activate(&row_name))
+                .collect(),
+            Err(why) => vec![why],
+        };
         *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = InstallSlot {
             finished: Some(lines.join("\n")),
         };
@@ -249,14 +250,14 @@ fn install_row(
     row_name: &str,
     row_version: &str,
     row_capabilities: &[String],
-) -> String {
+) -> Result<String, String> {
     let resolved = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime.block_on(lca_registry::resolve_oci(oci_ref)),
         Err(err) => {
-            return format!("could not start the install: {err}");
+            return Err(format!("could not start the install: {err}"));
         }
     };
     let resolved = match resolved {
@@ -267,12 +268,12 @@ fn install_row(
         Err(
             err @ (lca_registry::Error::MissingArtifact { .. }
             | lca_registry::Error::PullRefused { .. }),
-        ) => return err.to_string(),
-        Err(err) => return format!("could not fetch {oci_ref}: {err}"),
+        ) => return Err(err.to_string()),
+        Err(err) => return Err(format!("could not fetch {oci_ref}: {err}")),
     };
     let manifest = match lca_ext_host::Manifest::parse(&resolved.manifest) {
         Ok(manifest) => manifest,
-        Err(err) => return format!("the artifact failed validation: {err}"),
+        Err(err) => return Err(format!("the artifact failed validation: {err}")),
     };
     if let Err(stale) = verify_against_row(
         &manifest,
@@ -281,15 +282,15 @@ fn install_row(
         row_capabilities,
         lca_registry::Channel::current(),
     ) {
-        return stale;
+        return Err(stale);
     }
     match registry.install(resolved) {
-        Ok(entry) => format!(
+        Ok(entry) => Ok(format!(
             "installed {row_name} {} ({})",
             manifest.version,
             entry.digest.chars().take(12).collect::<String>()
-        ),
-        Err(err) => format!("could not install {row_name}: {err}"),
+        )),
+        Err(err) => Err(format!("could not install {row_name}: {err}")),
     }
 }
 
@@ -473,6 +474,7 @@ impl super::Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     /// A loopback catalog spy: counts connections and answers a valid catalog
     /// naming `name`.
@@ -483,6 +485,45 @@ mod tests {
         lca_testkit::LoopbackServer::start(move |_| {
             lca_testkit::LoopbackResponse::text(body.clone())
         })
+    }
+
+    // Verifies: gh #755 - a failed install does not activate the extension.
+    #[test]
+    fn a_failed_install_does_not_activate_the_extension() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let data = scratch_hub("failed-install");
+        let slot = Arc::new(Mutex::new(InstallSlot::default()));
+        let activated = Arc::new(AtomicBool::new(false));
+        let seen = activated.clone();
+        let activate: InstalledActivation = Arc::new(move |_name: &str| {
+            seen.store(true, Ordering::SeqCst);
+            Vec::new()
+        });
+        spawn_install(
+            data,
+            "127.0.0.1:1/nope:abi-0.7".to_string(),
+            "nope".to_string(),
+            "1.0.0".to_string(),
+            Vec::new(),
+            slot.clone(),
+            activate,
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(notice) = crate::lock(&slot).finished.clone() {
+                assert!(
+                    notice.contains("could not") || notice.contains("failed"),
+                    "a failed install explains itself: {notice}"
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "install worker finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !activated.load(Ordering::SeqCst),
+            "the activation callback is not called"
+        );
     }
 
     fn scratch_hub(tag: &str) -> std::path::PathBuf {

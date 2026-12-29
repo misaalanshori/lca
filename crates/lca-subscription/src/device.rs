@@ -1,11 +1,34 @@
 //! The RFC 8628 device-authorization flow (gh #567: split out of `lib.rs` by
 //! OAuth concern).
 
-use lca_protocol::{ProviderCap, StreamFailure};
+use lca_protocol::{CapabilityError, ProviderCap, StreamFailure};
 
 use crate::IdentityFailure;
 use crate::json_error_message;
-use crate::transport::post_form_accept;
+use crate::transport::{post_form_accept, post_form_with_accept};
+
+/// Why a device authorization did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceCodeError {
+    /// LCA's own grant check refused the host. Nothing was sent.
+    NotGranted(IdentityFailure),
+    /// Anything else: the network, the server's answer.
+    Failed(IdentityFailure),
+}
+
+impl From<IdentityFailure> for DeviceCodeError {
+    fn from(err: IdentityFailure) -> Self {
+        DeviceCodeError::Failed(err)
+    }
+}
+
+impl From<DeviceCodeError> for IdentityFailure {
+    fn from(err: DeviceCodeError) -> Self {
+        match err {
+            DeviceCodeError::NotGranted(failure) | DeviceCodeError::Failed(failure) => failure,
+        }
+    }
+}
 
 /// One RFC 8628 device authorization (gh #184, #186, #187): the
 /// code the user types at the verification page, and the knobs the
@@ -61,17 +84,26 @@ pub fn request_device_code(
     url: &str,
     client_id: &str,
     scope: Option<&str>,
-) -> Result<DeviceAuthorization, IdentityFailure> {
+) -> Result<DeviceAuthorization, DeviceCodeError> {
     let mut pairs = vec![("client_id", client_id)];
     if let Some(scope) = scope {
         pairs.push(("scope", scope));
     }
-    let (status, text) = post_form_accept(cap, url, &pairs, "application/json")?;
+    let (status, text) = post_form_with_accept(cap, url, &pairs, Some("application/json"))
+        .map_err(|err| {
+            let failure = IdentityFailure(err.to_string());
+            match err {
+                CapabilityError::Permission(_) | CapabilityError::NotGranted(_) => {
+                    DeviceCodeError::NotGranted(failure)
+                }
+                _ => DeviceCodeError::Failed(failure),
+            }
+        })?;
     if !(200..300).contains(&status) {
-        return Err(IdentityFailure(format!(
+        return Err(DeviceCodeError::from(IdentityFailure(format!(
             "device authorization failed: {}",
             json_error_message(&text)
-        )));
+        ))));
     }
     let json: serde_json::Value = serde_json::from_str(&text)
         .map_err(|_| IdentityFailure("invalid device code response".to_string()))?;
@@ -84,9 +116,9 @@ pub fn request_device_code(
     let device_code = get("device_code");
     let user_code = get("user_code");
     if device_code.is_empty() || user_code.is_empty() {
-        return Err(IdentityFailure(
+        return Err(DeviceCodeError::from(IdentityFailure(
             "invalid device code response fields".to_string(),
-        ));
+        )));
     }
     let complete = get("verification_uri_complete");
     let plain = get("verification_uri");
@@ -95,9 +127,9 @@ pub fn request_device_code(
     } else if is_http_url(&plain) {
         plain
     } else {
-        return Err(IdentityFailure(
+        return Err(DeviceCodeError::from(IdentityFailure(
             "untrusted verification_uri in device code response".to_string(),
-        ));
+        )));
     };
     Ok(DeviceAuthorization::new(
         device_code,

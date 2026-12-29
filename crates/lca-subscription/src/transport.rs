@@ -1,7 +1,7 @@
 //! The bounded request/response transport these flows use, and the clock
 //! (gh #567: split out of `lib.rs` by OAuth concern).
 
-use lca_protocol::ProviderCap;
+use lca_protocol::{CapabilityError, ProviderCap};
 
 use crate::IdentityFailure;
 use crate::crypto::percent;
@@ -18,7 +18,7 @@ pub(crate) fn post_form(
     url: &str,
     pairs: &[(&str, &str)],
 ) -> Result<(u16, String), IdentityFailure> {
-    post_form_with_accept(cap, url, pairs, None)
+    post_form_with_accept(cap, url, pairs, None).map_err(|err| IdentityFailure(err.to_string()))
 }
 
 /// POST one JSON object over capabilities and read the bounded
@@ -77,6 +77,7 @@ pub fn post_form_accept(
     accept: &str,
 ) -> Result<(u16, String), IdentityFailure> {
     post_form_with_accept(cap, url, pairs, Some(accept))
+        .map_err(|err| IdentityFailure(err.to_string()))
 }
 
 /// The one form POST (gh #339 finding 2): `accept` is `None` for the callers that
@@ -87,7 +88,7 @@ pub(crate) fn post_form_with_accept(
     url: &str,
     pairs: &[(&str, &str)],
     accept: Option<&str>,
-) -> Result<(u16, String), IdentityFailure> {
+) -> Result<(u16, String), CapabilityError> {
     let body: String = pairs
         .iter()
         .map(|(key, value)| format!("{}={}", percent(key), percent(value)))
@@ -100,17 +101,10 @@ pub(crate) fn post_form_with_accept(
     if let Some(accept) = accept {
         headers.push(("accept", accept));
     }
-    let handle = cap
-        .net_request("POST", url, &headers, Some(body.as_bytes()))
-        .map_err(|err| IdentityFailure(err.to_string()))?;
-    let status = cap
-        .net_response_status(handle)
-        .map_err(|err| IdentityFailure(err.to_string()))?;
+    let handle = cap.net_request("POST", url, &headers, Some(body.as_bytes()))?;
+    let status = cap.net_response_status(handle)?;
     let mut text = Vec::new();
-    while let Some(chunk) = cap
-        .net_read_body(handle, 64 * 1024)
-        .map_err(|err| IdentityFailure(err.to_string()))?
-    {
+    while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
         text.extend_from_slice(&chunk);
         if text.len() > 1024 * 1024 {
             break;

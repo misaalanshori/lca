@@ -25,6 +25,8 @@ struct FakeCap {
     /// shape a DNS blip or a closed socket has, before any status exists.
     /// Behind a `Mutex` because `net_request` takes `&self` and decrements it.
     request_errors: Mutex<usize>,
+    /// One scripted capability error for the next `net_request`.
+    request_failure: Mutex<Option<CapabilityError>>,
 }
 
 impl FakeCap {
@@ -36,7 +38,14 @@ impl FakeCap {
             probes: Mutex::new(0),
             abort_after_probes: None,
             request_errors: Mutex::new(0),
+            request_failure: Mutex::new(None),
         }
+    }
+
+    /// Fail the next request with this capability error.
+    fn with_request_failure(self, err: CapabilityError) -> Self {
+        *self.request_failure.lock().unwrap() = Some(err);
+        self
     }
 
     /// Fail the first `n` requests at the transport (no status is produced).
@@ -87,6 +96,9 @@ impl ProviderCap for FakeCap {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
+        if let Some(err) = self.request_failure.lock().unwrap().take() {
+            return Err(err);
+        }
         {
             let mut remaining = self.request_errors.lock().unwrap();
             if *remaining > 0 {
@@ -812,5 +824,37 @@ fn many_slow_downs_do_not_abort_a_still_valid_login() {
         waits,
         vec![1, 6, 11, 16, 21, 26, 31],
         "one five-second step per slow_down, never a reset to the hint"
+    );
+}
+
+/// Verifies: gh #755 - a refused host is told apart from a failed device request.
+#[test]
+fn a_refused_host_is_told_apart_from_a_failed_device_request() {
+    use lca_subscription::{DeviceCodeError, IdentityFailure, request_device_code};
+
+    for refused in [
+        CapabilityError::Permission("the user declined".to_string()),
+        CapabilityError::NotGranted("the manifest does not declare net".to_string()),
+    ] {
+        let cap = FakeCap::new(vec![]).with_request_failure(refused);
+        let err = request_device_code(&cap, "https://x.test/auth", "c", None)
+            .expect_err("a refused host does not start");
+        assert!(
+            matches!(err, DeviceCodeError::NotGranted(_)),
+            "a refusal is NotGranted: {err:?}"
+        );
+    }
+    let cap = FakeCap::new(vec![])
+        .with_request_failure(CapabilityError::Io("connection refused".to_string()));
+    let err = request_device_code(&cap, "https://x.test/auth", "c", None)
+        .expect_err("a failed request does not start");
+    assert!(
+        matches!(err, DeviceCodeError::Failed(_)),
+        "a network failure is Failed: {err:?}"
+    );
+    let failure = IdentityFailure::from(err);
+    assert!(
+        failure.0.contains("connection refused"),
+        "the text is unchanged: {failure:?}"
     );
 }

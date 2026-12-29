@@ -41,8 +41,8 @@ pub use chat_driver::{ChatDriver, ResponsesParams, responses_open};
 pub use credentials::{CredentialKind, Credentials, REFRESH_SKEW_SECS, RotationNotStored};
 pub use crypto::{percent_encode, pkce_pair};
 pub use device::{
-    DeviceAuthorization, DevicePollOutcome, device_code_url, open_failure_event, poll_device_code,
-    poll_device_code_with, poll_device_once, request_device_code,
+    DeviceAuthorization, DeviceCodeError, DevicePollOutcome, device_code_url, open_failure_event,
+    poll_device_code, poll_device_code_with, poll_device_once, request_device_code,
 };
 pub use lca_protocol::oauth::RefreshClaim;
 pub use lca_protocol::oauth::{refresh_grant_is_dead, refresh_rejection_ends_the_login};
