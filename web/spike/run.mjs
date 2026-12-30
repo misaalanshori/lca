@@ -207,25 +207,35 @@ function wirePage(page) {
   page.on('crash', () => console.error('[page crash]'));
 }
 
-async function measureIdleWindow(port, mode) {
+async function measureIdleInBrowser(port) {
+  // The risk table's remedy: the no-component baseline is taken in the same
+  // browser process as the idle runs, so browser background work cancels out.
   const handle = await launchBrowser();
   try {
-    const page = await handle.browser.newPage();
-    wirePage(page);
-    page.setDefaultTimeout(0);
-    const query = mode === null ? 'baseline=1' : `mode=${mode}`;
-    await page.goto(`http://127.0.0.1:${port}/page/index.html?${query}`, { waitUntil: 'load' });
-    await page.waitForFunction(() => window.__spikeResult !== undefined);
-    await sleep(15000);
-    const start = processTree(handle.pid);
-    await sleep(60000);
-    const end = processTree(handle.pid);
-    const seconds = end.seconds - start.seconds;
-    let result = null;
-    if (mode !== null) {
-      result = await page.evaluate(() => window.__spikeResult);
+    const measurePage = async (query, waitResult) => {
+      const page = await handle.browser.newPage();
+      wirePage(page);
+      page.setDefaultTimeout(0);
+      await page.goto(`http://127.0.0.1:${port}/page/index.html?${query}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__spikeResult !== undefined);
+      await sleep(15000);
+      const start = processTree(handle.pid);
+      await sleep(60000);
+      const end = processTree(handle.pid);
+      const seconds = end.seconds - start.seconds;
+      let result = null;
+      if (waitResult) {
+        result = await page.evaluate(() => window.__spikeResult);
+      }
+      await page.close().catch(() => {});
+      return { seconds, result, processes: end.count };
+    };
+    const baseline = await measurePage('baseline=1', false);
+    const modes = {};
+    for (const mode of ['idle-50', 'idle-1000']) {
+      modes[mode] = await measurePage(`mode=${mode}`, true);
     }
-    return { seconds, result, processes: end.count };
+    return { baseline, modes };
   } finally {
     await closeBrowser(handle);
   }
@@ -322,12 +332,12 @@ async function main() {
   let strictFailure = false;
   try {
     if (modeArg === 'idle') {
-      const baseline = await measureIdleWindow(port, null);
+      const { baseline, modes } = await measureIdleInBrowser(port);
       console.error(
         `# baseline ${engineName}: ${baseline.seconds.toFixed(3)} cpu-s over 60 s (${baseline.processes} processes)`,
       );
       for (const mode of ['idle-50', 'idle-1000']) {
-        const { seconds, result, processes } = await measureIdleWindow(port, mode);
+        const { seconds, result, processes } = modes[mode];
         const check = checkReport(result, mode);
         const netSeconds = seconds - baseline.seconds;
         const cpuPercent = (netSeconds / 60) * 100;
