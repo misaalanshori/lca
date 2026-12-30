@@ -1,0 +1,12 @@
+{
+  "name": "lca-web-spike-683",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bytecodealliance/jco": "1.44.0",
+    "@bytecodealliance/preview2-shim": "0.32.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

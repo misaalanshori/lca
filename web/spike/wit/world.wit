@@ -1,0 +1,13 @@
+package spike:wait;
+
+interface io {
+  variant event { chunk(u32), input(tuple<u32, f64>), control(u32) }
+  wait: func(timeout-ms: option<u32>) -> list<event>;
+  handled: func(id: u32, sent-at: f64);
+  report: func(json: string);
+}
+
+world spike {
+  import io;
+  export run: func(mode: string);
+}
