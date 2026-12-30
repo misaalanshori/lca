@@ -1464,10 +1464,7 @@ name = "lca-registry"
 version = "0.7.0"
 dependencies = [
  "flate2",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
+ "http",
  "lca-debug",
  "lca-ext-abi",
  "lca-protocol",
@@ -1478,7 +1475,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
- "tower-service",
  "zip",
 ]
 
@@ -1527,6 +1523,7 @@ version = "0.7.0"
 dependencies = [
  "getrandom 0.3.4",
  "globset",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-rustls",
