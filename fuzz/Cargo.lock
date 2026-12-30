@@ -1470,6 +1470,7 @@ dependencies = [
  "hyper-util",
  "lca-debug",
  "lca-ext-abi",
+ "lca-protocol",
  "lca-tools",
  "serde",
  "serde_json",
