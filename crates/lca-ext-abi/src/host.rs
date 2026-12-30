@@ -139,3 +139,8 @@ pub mod hooks_trust {
 pub mod serve_http {
     wasmtime::component::bindgen!({ path: "../../wit", world: "serve-http" });
 }
+
+/// The `browse` world (gh #771): user-approved page visits.
+pub mod browse {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "browse" });
+}

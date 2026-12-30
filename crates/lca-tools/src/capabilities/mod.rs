@@ -29,6 +29,7 @@ use tower_service::Service;
 
 // Gh #629: the cancellation rule (gh #627's generation/notify), split out for
 // gate 11's ceiling when this file reached it.
+mod browse;
 mod cancel;
 mod child;
 mod errors;
@@ -88,6 +89,7 @@ pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
     lca_permissions::set_owner_only(path)
 }
 
+pub use browse::{BrowseError, BrowseRequest, BrowseResponse};
 pub use errors::{BrowserError, CompletionError};
 pub use model::{
     BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS,
@@ -212,6 +214,9 @@ pub trait CompletionBackend: Send + Sync {
 /// The runtime capability calls fall back to when no ambient runtime
 /// exists (see [`Capabilities::drive`]).
 static SHARED_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+
+mod record;
+use record::{record_denial, shared_runtime};
 
 enum HandleEntry {
     Response {
@@ -414,6 +419,8 @@ pub struct Capabilities {
     /// A test-only hostname resolver (gh #771's `set_test_resolver`): `None`
     /// uses the platform lookup, `Some` replaces it for this engine.
     test_resolver: Arc<Mutex<Option<TestResolver>>>,
+    /// Visits, in-flight requests and finished bodies for `browse` (gh #771).
+    browse: Arc<browse::Browse>,
 }
 
 /// A completion backend behind a type-free boundary (#49): the
@@ -485,6 +492,7 @@ impl Capabilities {
             screen: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
             test_resolver: Arc::new(Mutex::new(None)),
+            browse: Arc::new(browse::Browse::new()),
         }
     }
 
@@ -570,16 +578,7 @@ impl Capabilities {
                 tokio::task::block_in_place(|| handle.block_on(future))
             }
             Ok(handle) => handle.block_on(future),
-            Err(_) => SHARED_RUNTIME
-                .get_or_init(|| {
-                    tokio::runtime::Builder::new_multi_thread()
-                        .worker_threads(1)
-                        .enable_all()
-                        .build()
-                        .expect("capability runtime")
-                })
-                .handle()
-                .block_on(future),
+            Err(_) => shared_runtime().handle().block_on(future),
         }
     }
 
@@ -1018,49 +1017,14 @@ impl Capabilities {
     }
 
     pub(super) fn record(&self, capability: &str, parameter: &str, reason: &str) {
-        lock(&self.denials).push(Denial {
-            capability: capability.to_string(),
-            parameter: parameter.to_string(),
-            reason: reason.to_string(),
-        });
-        // FR-EXT-9: `lca ext info` counts these when nothing from this
-        // session is running, so each one also lands in the extension's
-        // journal - the same path lca-registry::InstallTree::denials_path
-        // reads. Best effort: a denial that cannot be journaled is still
-        // recorded in memory and still refused.
-        let path = self
-            .roots
-            .state_dir
-            .join("extensions")
-            .join(&self.name)
-            .join("denials.jsonl");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|since| since.as_millis() as u64)
-            .unwrap_or(0);
-        // Built with serde, not string concatenation: a guest-supplied path or
-        // host can contain quotes, backslashes, or newlines, and this journal is
-        // counted line by line by `ext info`.
-        let line = format!(
-            "{}\n",
-            serde_json::json!({
-                "capability": capability,
-                "parameter": parameter,
-                "reason": reason,
-                "ts": now,
-            })
+        record_denial(
+            &self.denials,
+            &self.roots.state_dir,
+            &self.name,
+            capability,
+            parameter,
+            reason,
         );
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-        {
-            use std::io::Write as _;
-            let _ = file.write_all(line.as_bytes());
-        }
     }
 
     /// The `tools` gate (gh #77): one tool calling another needs the
@@ -1186,5 +1150,11 @@ impl Capabilities {
             .entries
             .get(&handle)
             .is_some_and(HandleEntry::waiting)
+    }
+}
+
+impl Drop for Capabilities {
+    fn drop(&mut self) {
+        self.browse_reset();
     }
 }

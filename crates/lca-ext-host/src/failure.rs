@@ -214,6 +214,8 @@ impl Inner {
         // fresh, which is what keeps ADR-0014's trap isolation true
         // under the cache.
         lock(&self.cache).clear();
+        // Gh #771: a trapped or crashe guest leaves no page request running.
+        self.cap.browse_reset();
         // Gh #769 part 2: the memory gate's refusal flag is read once, before
         // the trap kind is inspected, so a guest that aborted after a refused
         // growth is named as out of memory instead of as an anonymous trap.

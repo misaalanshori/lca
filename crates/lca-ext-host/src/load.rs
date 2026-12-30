@@ -139,6 +139,17 @@ impl ExtHost {
                     .to_string(),
             ));
         }
+        // Gh #771: the browse world can load web pages and files from other
+        // public sites, so a manifest that declares the world without granting
+        // `[capabilities.browse]` is refused at link time, naming the fix.
+        if declared.contains(&lca_ext_abi::World::Browse) && !manifest.browse {
+            return Err(LoadError::Link(
+                "the `browse` world is refused: the manifest does not grant the \
+                 `browse` capability. Add `[capabilities.browse]` with a `reason` to let \
+                 this extension open web pages you approve."
+                    .to_string(),
+            ));
+        }
         // Gh #408: the autocomplete-trigger world can read the token typed after
         // its prefix and complete it, so a manifest that declares the world
         // without granting `[capabilities."autocomplete.trigger"]` is refused at
@@ -267,6 +278,16 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("session-control imports: {err}")))?;
+        // Gh #771: the browse import. Linked unconditionally in a denied state
+        // until the manifest grants `browse` (FR-PERM-3), so a guest that
+        // imports it links and an ungranted call returns a recorded
+        // `not-granted` error; the world-level link gate above refuses a
+        // manifest that declares the world without the grant.
+        lca_ext_abi::host::browse::lca::host::browse::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("browse imports: {err}")))?;
         // Gh #168: the screen/keys import. Linked unconditionally in a denied
         // state until the manifest grants `screen` (FR-PERM-3), so a guest
         // that imports it links and an ungranted call returns a recorded

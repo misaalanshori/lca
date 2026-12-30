@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **A `browse` capability approves a page, not each of its files** (gh #771,
+  ADR-0062). New `lca:host/browse` interface and opt-in `browse` world:
+  `open-visit` asks once for the page's host (reusing saved answers,
+  `--allow-host` and "all public sites"), then the page may load files from any
+  public host over HTTPS without more questions; plain HTTP is local-only, a
+  public page cannot reach local addresses, rebinding and `.local` resolution
+  out are refused, deny rules always win, and `seal-visit` asks before a new
+  host after the page's own load. Requests run concurrently (32 at a time,
+  256 total, 128 MiB untaken bodies, 64 visits), headers cross byte-exact,
+  redirects are not followed, and every refusal is recorded under `browse`.
+  Additive on the 0.7 line: no existing world or guest changed. Pinned by
+  `crates/lca-tools/tests/browse.rs`, `crates/lca-ext-host/tests/browse.rs`,
+  `the_browse_line_says_what_a_page_may_do`, and
+  `tests/regressions/771-browse-capability.rs`; docs `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/security.md`, `docs/threat-model.md`,
+  `docs/usage.md`, `docs/lca-srdd.md`, `wit/CHANGELOG.md` and ADR-0062.
 - **Extension host manifest controls** (gh #769 parts 2–5): a refused memory
   growth is reported with its MiB ceiling rather than a plain trap;
   `on_crash = "restart"` discards the instance and keeps the extension enabled

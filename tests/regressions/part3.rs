@@ -1161,3 +1161,7 @@ mod manifest_limits_reach_the_guest;
 // Gh #770: an installed component changed after install is refused by digest.
 #[path = "770-installed-components-are-checked.rs"]
 mod installed_components_are_checked;
+
+// Gh #771: the browse capability is additive on the 0.7 line and needs a reason.
+#[path = "771-browse-capability.rs"]
+mod browse_capability_771;

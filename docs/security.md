@@ -48,6 +48,18 @@ resolved-address check still refuses a public name that resolves locally, the
 provider's own endpoint and `/login` still ask, a project's `.lca/config.toml`
 cannot set it, and `/grants` removes it in one row.
 
+**The `browse` capability** (gh #771, ADR-0062) approves a page, not each file
+it loads. One question covers the page's own host and the public files it
+loads over HTTPS from other sites; the host makes every connection, refuses a
+public page's request to any local address, refuses a public name that resolves
+locally as rebinding, refuses `.local`/`localhost` that resolves public, and
+always obeys deny rules. `seal-visit` makes a new host ask again before a
+script the page did not bring contacts it, and every refusal is recorded under
+`browse`. The host sees the extension's claims and not the page itself: a
+dishonest extension with `browse` could reach any public site after one page
+approval, and the install consent says so in plain words. It is still bounded
+by the local-network, rebinding, `.local` and deny-rule checks above.
+
 ## The platform's own names are still names (gh #630)
 
 Every gate below was written for POSIX and then trusted on Windows and macOS, where the same

@@ -52,6 +52,7 @@ The host import table is the enumerable surface. Every function in it is an entr
 |---|---|---|
 | `lca:host/net` request | Extension with `net` | Data exfiltration to an attacker-controlled host; DNS rebinding to a local address |
 | `lca:host/net` request (local) | Extension with `net-local` | Reaching another device on the user's network, not just the user's own machine |
+| `lca:host/browse` visit and request | Extension with `browse` | A public page reaching the local network; a sealed visit asking for a new host; a dishonest extension loading any public site after one page approval |
 | `lca:host/fs` read, write | Extension with `fs` | Reading secrets, writing a backdoor into source |
 | `lca:host/credentials` get, set | Extension with `credentials` | Token theft |
 | `lca:host/oauth` begin, await | Extension with `oauth` | Phishing a sign-in, capturing a code |
@@ -110,6 +111,35 @@ Stopped by resolving the hostname host-side and checking the resolved address, n
 An extension holding `net-local` is granted a private-use CIDR range broader than the single device the user had in mind, for example the whole `192.168.0.0/16` block to reach one local model server, and the user is on a network, such as a shared office or public wifi with local routing enabled, where other devices sit in that same range.
 
 Not fully stopped. `net-local`'s consent text says plainly that the grant reaches other devices on the network, not just the user's own machine, but a range grant is inherently coarser than the one device the user actually intended. This is a residual risk, noted below, and the design accepts it in the same spirit that `process` accepts the risk of an overly broad pre-approved shell pattern: consent clarity is the primary defense, not enforcement narrower than what the user actually asked to grant.
+
+### A page tries to reach the local network, or the model is told to send data away
+
+A page the user approved loads a script that calls `http://192.168.1.1/`, or
+injected content tells the model to run its own script that contacts a new
+public host with project data in the query string.
+
+Stopped, in the host and by name. A request of a visit to a public site that
+targets a local address is refused before any connection with the message
+`a page on SITE may not reach HOST on your network` and recorded under
+`browse`; another name of this computer is allowed only from a visit whose own
+host is this computer, a public name that resolves to a local address is
+refused as rebinding, `.local`/`localhost` resolving public is refused, and a
+deny rule always refuses. `seal-visit` separates the page's own loading from
+code the page did not bring: after sealing, a host the visit has not contacted
+needs the user's approval first, with the request's timeout as the question's
+deadline (FR-PERM-30, FR-PERM-31). The browser extension (#772) seals after its
+page load and before it runs page script.
+
+Partly stopped, and named rather than implied: the host sees the guest's
+claims and not the page. An approved page may load files from any public host
+over HTTPS without another question (FR-PERM-29), and a **dishonest extension**
+holding `browse` could contact any public site after one page approval because
+the host cannot tell the page's own request from a request the extension made
+up. The install consent says exactly that, deny rules and `browse`'s local
+checks still bound it, and the extension never gets a raw socket. With "allow
+all public sites" on (gh #777), public hosts need no question at all, so a
+sealed visit only bounds local targets and new static grants; the choice is off
+by default.
 
 ### An extension reads environment variables it was not granted
 

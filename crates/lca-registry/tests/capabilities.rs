@@ -408,3 +408,50 @@ fn the_screen_capability_is_in_the_schema_and_has_a_consent_line() {
         "the screen grant is one authority fact: {facts:?}"
     );
 }
+
+/// Gh #771: the browse capability is in the schema, the worlds enum carries
+/// its opt-in world, its consent line leads with the author's reason and
+/// states what a page may load, and it is one authority fact.
+#[test]
+fn the_browse_line_says_what_a_page_may_do() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas/extension-manifest.schema.json"),
+        )
+        .expect("read schema"),
+    )
+    .expect("schema parses");
+    assert!(
+        schema["properties"]["capabilities"]["properties"]
+            .get("browse")
+            .is_some(),
+        "browse is a capability property in the manifest schema"
+    );
+    assert!(
+        schema["$defs"].get("browseCapability").is_some(),
+        "and has its own $defs shape"
+    );
+    assert!(
+        schema["properties"]["worlds"]["items"]["enum"]
+            .as_array()
+            .expect("worlds enum")
+            .iter()
+            .any(|world| world.as_str() == Some("browse")),
+        "and the browse world is in the worlds enum"
+    );
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool-catalog\", \"browse\"]\ndescription = \"x\"\n\n[capabilities.browse]\nreason = \"Opens documentation pages for the model.\"\n";
+    let lines = lca_registry::consent_lines(manifest).expect("browse has a consent line");
+    assert_eq!(
+        lines,
+        vec![
+            "Opens documentation pages for the model. It opens web pages you approve. A page you approve can load files from any other public website. HTTPS only, except on your own computer and network."
+                .to_string()
+        ]
+    );
+    let facts = lca_registry::authority(manifest).expect("authority");
+    assert!(
+        facts.contains("capability:browse"),
+        "the browse grant is one authority fact: {facts:?}"
+    );
+}

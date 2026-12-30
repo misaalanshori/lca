@@ -26,7 +26,7 @@ pub(super) fn past(deadline: Option<std::time::Instant>) -> bool {
 /// canonical local ranges cover, `localhost`, or a name under `.localhost` /
 /// `.local`. Shared by the consent question's pattern and its `public_site`
 /// flag so a local host can never be treated as a public website (gh #777).
-fn is_local_name(host: &str) -> bool {
+pub(super) fn is_local_name(host: &str) -> bool {
     let lower = host
         .trim_start_matches('[')
         .trim_end_matches(']')
@@ -47,14 +47,14 @@ fn is_local_name(host: &str) -> bool {
 /// deadline is by definition one that bounds its work and therefore one whose
 /// ask a human is expected to answer.
 #[derive(Clone, Copy, Default)]
-struct Ask<'a> {
+pub(super) struct Ask<'a> {
     /// Whether an ungranted host may be offered for consent.
-    may_ask: bool,
+    pub(super) may_ask: bool,
     /// When the caller gives up asking (gh #634).
-    deadline: Option<std::time::Instant>,
+    pub(super) deadline: Option<std::time::Instant>,
     /// A per-request stop flag: when it fires the in-flight exchange is
     /// dropped, closing the connection (gh #767).
-    stop: Option<&'a crate::CancelFlag>,
+    pub(super) stop: Option<&'a crate::CancelFlag>,
 }
 
 impl Ask<'static> {
@@ -67,7 +67,7 @@ impl Ask<'static> {
     };
 
     /// A user-initiated call, with an optional deadline.
-    fn asking(deadline: Option<std::time::Instant>) -> Ask<'static> {
+    pub(super) fn asking(deadline: Option<std::time::Instant>) -> Ask<'static> {
         Ask {
             may_ask: true,
             deadline,
@@ -532,8 +532,20 @@ impl Capabilities {
     ///
     /// The pattern the user (or the countdown) just approved, or `None` when
     /// the request stays refused.
-    fn consent_to_host(
+    pub(super) fn consent_to_host(
         &self,
+        host: &str,
+        port: u16,
+        ask: Ask<'_>,
+    ) -> Option<lca_permissions::NetPattern> {
+        self.consent_to_host_as("net", host, port, ask)
+    }
+
+    /// [`Self::consent_to_host`] recording refusals under `capability`, so
+    /// `browse`'s questions land in its own denial journal (gh #771).
+    pub(super) fn consent_to_host_as(
+        &self,
+        capability: &str,
         host: &str,
         port: u16,
         ask: Ask<'_>,
@@ -543,7 +555,7 @@ impl Capabilities {
         // deadline - the ask would be waiting on a human for a fetch nobody is
         // waiting for, which is the orphan this deadline exists to remove.
         if past(ask.deadline) {
-            self.record("net", host, ABANDONED_CONSENT);
+            self.record(capability, host, ABANDONED_CONSENT);
             return None;
         }
         let pattern = self.consent_pattern(host, port);
@@ -557,7 +569,7 @@ impl Capabilities {
         // covering the prompt. The answer is an immediate refusal, recorded like
         // every other one.
         if crate::dialogs::dialogs_forbidden() {
-            self.record("net", host, crate::dialogs::LOOP_THREAD_DENIAL);
+            self.record(capability, host, crate::dialogs::LOOP_THREAD_DENIAL);
             return None;
         }
         let decision = {
@@ -795,7 +807,12 @@ fn truncate_chars(s: &str, max_chars: usize) -> (&str, usize) {
     }
 }
 
-fn log_http_request(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&[u8]>) {
+pub(super) fn log_http_request(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) {
     #[cfg(feature = "debug-trace")]
     {
         let redacted_url = lca_debug::redact::redact_url(url);
@@ -834,7 +851,7 @@ fn log_http_request(method: &str, url: &str, headers: &[(&str, &str)], body: Opt
     }
 }
 
-fn log_http_response(status: u16, elapsed_ms: u128, headers: &[(String, String)]) {
+pub(super) fn log_http_response(status: u16, elapsed_ms: u128, headers: &[(String, String)]) {
     #[cfg(feature = "debug-trace")]
     {
         let resp_header_lines = headers

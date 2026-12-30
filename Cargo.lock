@@ -237,6 +237,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "browse-probe"
+version = "0.7.0"
+dependencies = [
+ "serde_json",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "bstr"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

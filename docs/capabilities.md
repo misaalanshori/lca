@@ -23,8 +23,8 @@ records a hash over it, not over the manifest text. Authority is the set of
 atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
 `net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
 plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
-`completion`, `cli`, `session-control`, `screen`, `editor-component`,
-`autocomplete.trigger`, `serve-http`, `stream-guard`).
+`completion`, `cli`, `session-control`, `screen`, `browse`,
+`editor-component`, `autocomplete.trigger`, `serve-http`, `stream-guard`).
 
 Prose is not authority. Fixing a `reason` sentence, adding a comment, or
 reordering the file keeps the approval it already earned. `[limits]` is not
@@ -687,6 +687,87 @@ Consent line: the author's reason, followed by "This lets it read the rendered s
 On denial: the grant is checked on every call; an ungranted `snapshot` or `send-keys` is refused with `not-granted` and recorded in the extension's denial journal, and no screen data or key reaches the host source. A guest declaring the `serve-http` world keeps loading whether or not it maps the additive `screen` import; a rebuilt guest maps `"lca:host/screen@0.7.0": generate` in its `wit_bindgen::generate!` block.
 
 Scope: this slice is a flag capability (no view-only or separate read/inject sub-grants); a guest's own view-only setting is enforced by the guest (as `extensions/webcontrol` does server-side on `POST /key`). The host snapshot is the visible frame the interface paints, not the raw scrollback log; the extension-facing browser mirror built on it (`extensions/webcontrol`) still uses polling because `serve-http` answers one request per response.
+
+### browse
+
+Grants the right to load web pages the user approves and the files those pages
+need from other public sites (gh #771, ADR-0062). A **visit** is one approved
+page; the host makes every connection and the guest never sees a socket.
+Redirects are not followed: each hop is a request. The world is opt-in
+(`worlds = ["tool-catalog", "browse"]`, or alongside whichever world invokes
+the guest); a manifest that declares the `browse` world without this grant is
+refused at link time naming the capability and `[capabilities.browse]`.
+
+```toml
+[capabilities.browse]
+reason = "Loads documentation pages and their files in the built-in browser."
+```
+
+Import interface: `lca:host/browse` (`wit/deps/lca-host/browse.wit`). Visits:
+
+- `open-visit(url, timeout-ms) -> result<u32, error>` - approve the page's host
+  and return a visit id. Checks, in order: the manifest grant, the scheme
+  (`http` or `https`), plain `http` refused for non-local hosts, deny rules,
+  an already approved host (`live_adhoc_net`, with `www.HOST` and `HOST` one
+  site; port 443 or a named port for public hosts, any port for local ones),
+  and otherwise the same per-host question, saved answers, `--allow-host` and
+  "all public sites" answer as `webfetch`. Local means `localhost`, a name
+  under `.localhost` or `.local`, or an address in the canonical local ranges.
+- `seal-visit(visit) -> result<_, error>` - from now on a host this visit has
+  not contacted asks before its first contact. Call it before the page runs
+  code the page itself did not bring.
+- `close-visit(visit)` - end the visit and stop its requests.
+- `start(visit, request) -> result<u32, error>` - start a request and return at
+  once. `request` carries `method`, `url`, `headers` (one character per byte),
+  optional `body`, `timeout-ms` (1 to 60000, resolve through last body byte)
+  and `max-body-bytes` (at most 32 MiB). On a sealed visit a new host asks
+  first, for at most the request's timeout.
+- `wait(timeout-ms) -> result<list<u32>, error>` - finished request ids since
+  the last wait; returns early when one is ready, empty after `timeout-ms` (at
+  most 1000). With nothing running this is a sleep Esc can end, returning
+  `cancelled`.
+- `take(request) -> result<response, error>` - `{ status, headers, body }`
+  once. Header values are byte-exact in both directions (one character per
+  received/sent byte); `content-encoding` is not undone. The host drops
+  `host`, `connection`, `content-length`, `transfer-encoding`, `keep-alive`,
+  `upgrade`, `te`, `trailer`, `proxy-authorization` and `proxy-connection`
+  from requests and adds LCA's `User-Agent` only when the guest sets none.
+- `cancel(request)` - stop a request and forget it.
+
+What a visit may reach:
+
+| Target | Visit to a public site | Visit to a local host |
+|---|---|---|
+| visited host, another public host, HTTPS | allowed | allowed |
+| public host, plain HTTP | refused | refused |
+| same local host, any port, HTTP or HTTPS | - | allowed |
+| another name of this computer (`localhost`, `127.0.0.0/8`, `::1`) | refused | allowed when the visited host is this computer too |
+| any other local address | refused | refused |
+| public name resolving to a local address | refused as rebinding | refused as rebinding |
+| `.local` or `localhost` resolving to a public address | - | refused |
+| host with a deny rule | refused | refused |
+| uncontacted host after `seal-visit` | asks | asks |
+
+Every refusal is recorded under `browse` in the extension's denial journal.
+Local-target refusals use the text `a page on SITE may not reach HOST on your
+network`; a public plain-http refusal says `plain http is refused for HOST;
+use https`; an unapproved visit says `visiting HOST was not approved. Without
+an interface, pass --allow-host HOST`. The host resolves and pins checked
+addresses exactly as `net` does, and the debug log uses the same masked
+`http.request`/`http.response` events.
+
+Limits: 32 requests in flight, 256 unfinished or not-yet-taken requests,
+128 MiB of finished bodies not yet taken, 64 open visits, 32 MiB per response
+body (`limit`); timeouts must be 1..=60000 (`invalid`). Closing a visit stops
+its requests, and the engine resets the table on a crash, disable or drop so no
+page request outlives its guest. Ids are never reused.
+
+Consent line: the author's reason, followed by "It opens web pages you approve.
+A page you approve can load files from any other public website. HTTPS only,
+except on your own computer and network." The host sees the guest's claims and
+not the page; a dishonest extension with `browse` could reach any public site
+after one approval, which is why the consent says so and why local addresses,
+rebinding, `.local` and deny rules are still refused host-side.
 
 ### completion
 

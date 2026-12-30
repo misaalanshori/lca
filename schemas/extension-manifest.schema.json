@@ -56,7 +56,8 @@
           "tool-renderer",
           "serve-http",
           "editor-component",
-          "autocomplete-trigger"
+          "autocomplete-trigger",
+          "browse"
         ]
       },
       "minItems": 0,
@@ -142,6 +143,9 @@
         },
         "stream-guard": {
           "$ref": "#/$defs/streamGuardCapability"
+        },
+        "browse": {
+          "$ref": "#/$defs/browseCapability"
         }
       }
     },
@@ -595,6 +599,22 @@
     "screenCapability": {
       "type": "object",
       "description": "The right to read the rendered session screen and send raw keys into the active interface (gh #168). The screen import exposes the rows the live renderer paints, ANSI SGR kept so colour survives; send-keys injects raw terminal key bytes into the same input path physical keystrokes take. Both calls are gated by this grant and recorded on refusal; a host with no live interface answers none/io by name, never a panic.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        }
+      }
+    },
+    "browseCapability": {
+      "type": "object",
+      "description": "The right to load user-approved web pages and the files those pages need from other public sites (gh #771, ADR-0062). One approval covers the page's own host and the public files it loads; local and private targets are refused from a public page, rebinding is refused, deny rules still win, and a sealed visit asks before contacting a new host. The host makes every connection and the guest never sees a socket.",
       "required": [
         "reason"
       ],

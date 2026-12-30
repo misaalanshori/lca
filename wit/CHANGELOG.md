@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #192 P3 (below) adds the
+The interface changes on this line, newest first: gh #771 (below) adds the
+`browse` interface and opt-in world, gh #192 P3 (below) adds the
 always-granted `trust` import to the `tool`, `tool-catalog`, `command` and
 `hooks` worlds and the `log` import to `command`, gh #192 P2 (below) adds
 rich nested results, tool descriptions, `tool-result.images`, and the tool
@@ -35,6 +36,35 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #771: the `browse` interface and opt-in `browse` world
+
+A new host-import interface, `lca:host/browse` (`wit/deps/lca-host/browse.wit`),
+and a new opt-in world, `browse` (`wit/world-browse.wit`), for loading
+user-approved web pages and their files. A manifest declares
+`worlds = ["tool-catalog", "browse"]` (or alongside whichever world invokes
+the guest) and grants `[capabilities.browse]` with a required `reason`:
+
+```wit
+world browse {
+  import lca:host/browse@0.7.0;
+}
+```
+
+```toml
+[capabilities.browse]
+reason = "Loads documentation pages and their files in the built-in browser."
+```
+
+The interface has `open-visit`, `seal-visit`, `close-visit`, `start`, `wait`,
+`take` and `cancel`, with `request` and `response` records and the `error`
+variant `not-granted`, `permission`, `invalid`, `dns`, `tls`, `timeout`,
+`limit`, `io`, `cancelled`. Header characters are bytes in both directions,
+redirects are not followed, and bodies are at most 32 MiB. No existing world
+changes and no existing guest is rebuilt: a new world is additive on the open
+0.7 line. A manifest that declares the world without the capability is refused
+at link time naming `[capabilities.browse]`; a runtime call without the grant
+is a recorded `not-granted`. `lca 0.7.x` still ships `abi 0.7`.
 
 ### gh #752: the comments of `hooks-cache` say that it is not called yet
 

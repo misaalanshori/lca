@@ -146,7 +146,8 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                 | "session-control"
                 | "screen"
                 | "autocomplete.trigger"
-                | "stream-guard" => {
+                | "stream-guard"
+                | "browse" => {
                     facts.insert(format!("capability:{name}"));
                 }
                 // An unknown capability keeps its canonical value, so any
@@ -420,6 +421,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             )),
             "stream-guard" => lines.push(format!(
                 "{} This lets it inspect the live model stream and cancel it with a corrective reminder when one of its rules matches.",
+                reason(value, "reason")
+            )),
+            "browse" => lines.push(format!(
+                "{} It opens web pages you approve. A page you approve can load files from any other public website. HTTPS only, except on your own computer and network.",
                 reason(value, "reason")
             )),
             other => {

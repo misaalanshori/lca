@@ -1488,6 +1488,40 @@ Then ask: "Read https://docs.rs/tokio and tell me how to start a runtime." The m
 
 **Limits.** It reads up to 1 MiB of a page and returns up to 50 KiB, and says so when something was cut. It returns text only, no images or PDFs. It does not run JavaScript, so a page that is built by scripts comes back almost empty. It has no cookies and no logins.
 
+## Load web pages in an extension (`browse`)
+
+An extension that declares the `browse` capability can open a web page you
+approve and load the files that page needs from other public sites. The
+install screen prints the author's reason and then says what it gives up: "It
+opens web pages you approve. A page you approve can load files from any other
+public website. HTTPS only, except on your own computer and network."
+
+- **One question per page.** The first visit to a host asks with the same
+  question and saved answers `webfetch` uses; `--allow-host HOST` and "allow
+  all public sites" work there too. A host already approved in the project
+  asks nothing. The page's files from other public hosts load over HTTPS
+  without more questions; a redirect is a new request, and a page on a local
+  host can reach the same host on any port and another name of this computer
+  (`localhost`, `127.0.0.0/8`, `::1`).
+- **The local network stays closed to public pages.** A public page's request
+  to a local address is refused and recorded; a public name resolving to a
+  local address is refused as rebinding, a `.local` or `localhost` name that
+  resolves public is refused, and a deny rule for a host always wins.
+- **Sealing.** A browser extension seals a visit after the page has loaded its
+  own files and before it runs page script, so a script the page did not bring
+  asks before contacting a new host.
+- **Limits and control.** 32 requests run at once, 256 may be unfinished,
+  128 MiB of finished bodies may wait untaken, and 64 visits may be open; a
+  body is capped at 32 MiB (`max-body-bytes`) and a request timeout is 1 to
+  60000 ms. `Esc` ends a `wait` with `cancelled`, closing a visit stops its
+  requests, and a crash or disable stops them all. Headers cross byte-exact;
+  redirects are not followed; content encoding is left as received.
+
+The browser extension itself is a separate piece (#768/#772); this capability
+is what it uses. The full rule table and import interface are in
+[capabilities](capabilities.md#browse) and
+[ADR-0062](adr/0062-browse-capability.md).
+
 ## Mirror the session in a browser
 
 Install the `webcontrol` extension (`lca ext install webcontrol`, or a

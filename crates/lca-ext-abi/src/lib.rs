@@ -134,6 +134,8 @@ pub enum World {
     /// Own trigger prefixes in the prompt editor and answer completion queries
     /// (`autocomplete-trigger` world, gh #408).
     AutocompleteTrigger,
+    /// Load user-approved web pages and their files (`browse` world, gh #771).
+    Browse,
 }
 
 /// One nested tool request (gh #77): a tool calling another through
@@ -259,6 +261,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("serve-http", World::ServeHttp),
     ("editor-component", World::EditorComponent),
     ("autocomplete-trigger", World::AutocompleteTrigger),
+    ("browse", World::Browse),
 ];
 
 /// The manifest spelling of `world`.

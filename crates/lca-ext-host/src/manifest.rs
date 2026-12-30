@@ -113,6 +113,12 @@ pub struct Manifest {
     /// text deltas and trip a rule. The world is opt-in too; a manifest that
     /// declares the world without this grant is refused at link time.
     pub stream_guard: bool,
+    /// The `browse` capability was declared (`capabilities.browse`, gh #771):
+    /// the extension's `browse` world may load pages the user approves and
+    /// files those pages need from other public sites. The world is opt-in
+    /// too; a manifest that declares it without this grant is refused at link
+    /// time.
+    pub browse: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -263,6 +269,7 @@ impl Manifest {
             autocomplete_trigger: self.autocomplete_trigger,
             stream_guard: self.stream_guard,
             serve_http: self.serve_http.clone(),
+            browse: self.browse,
         }
     }
 
@@ -335,6 +342,7 @@ impl Manifest {
         let mut screen = false;
         let mut autocomplete_trigger = false;
         let mut stream_guard = false;
+        let mut browse = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -343,7 +351,8 @@ impl Manifest {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "screen"
-                    | "tool-renderer" | "editor-component" | "cli" | "session-control" => {}
+                    | "tool-renderer" | "editor-component" | "cli" | "session-control"
+                    | "browse" => {}
                     "autocomplete.trigger" | "stream-guard" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
@@ -700,6 +709,13 @@ impl Manifest {
                 reason_of(cap, "capabilities.stream-guard")?;
                 stream_guard = true;
             }
+            // Gh #771: the browse capability. A flag with a required reason
+            // like `screen`: the consent line leads with the author's reason
+            // and then states what a page may load.
+            if let Some(cap) = table.get("browse") {
+                reason_of(cap, "capabilities.browse")?;
+                browse = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -749,6 +765,7 @@ impl Manifest {
             screen,
             autocomplete_trigger,
             stream_guard,
+            browse,
             limits: parsed_limits,
             login_env_base_url,
         })

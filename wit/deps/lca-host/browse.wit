@@ -1,0 +1,63 @@
+package lca:host@0.7.0;
+
+/// The `browse` capability: load web pages the user approved, together with the
+/// files those pages need from other sites.
+///
+/// A **visit** is one approved page. Every request belongs to a visit, and the
+/// visit decides what the request may reach. The host makes the connections; the
+/// guest never sees a socket. Redirects are not followed: each hop is a request.
+interface browse {
+  variant error {
+    /// The manifest does not declare `browse`.
+    not-granted(string),
+    /// The user said no, a deny rule matched, or the visit may not reach this host.
+    permission(string),
+    invalid(string),
+    dns(string),
+    tls(string),
+    timeout(string),
+    /// Too large, or too many at once.
+    limit(string),
+    io(string),
+    /// The user stopped the turn. Return as soon as possible.
+    cancelled,
+  }
+
+  record request {
+    method: string,
+    url: string,
+    /// Each character of a value is one byte (0 to 255), in both directions.
+    headers: list<tuple<string, string>>,
+    body: option<list<u8>>,
+    /// 1 to 60000, from `start` to the last byte.
+    timeout-ms: u64,
+    /// At most 32 MiB.
+    max-body-bytes: u64,
+  }
+  record response {
+    status: u16,
+    headers: list<tuple<string, string>>,
+    /// As received. `content-encoding` is not undone.
+    body: list<u8>,
+  }
+
+  /// Ask to visit the page at `url`. Returns at once for a host that is already
+  /// approved in this project. `timeout-ms` limits how long the question stays open.
+  open-visit: func(url: string, timeout-ms: u64) -> result<u32, error>;
+  /// From now on, a host this visit has not contacted yet needs the user's approval.
+  /// Call this before the page runs code that the page itself did not bring.
+  seal-visit: func(visit: u32) -> result<_, error>;
+  /// End a visit and stop its requests.
+  close-visit: func(visit: u32);
+
+  /// Start a request and return at once. On a sealed visit it can ask first.
+  start: func(visit: u32, request: request) -> result<u32, error>;
+  /// Requests that finished since the last `wait`. Returns early when there is one,
+  /// and an empty list after `timeout-ms` (at most 1000). With nothing running this
+  /// is a sleep that Esc can end.
+  wait: func(timeout-ms: u64) -> result<list<u32>, error>;
+  /// The result of a finished request, once.
+  take: func(request: u32) -> result<response, error>;
+  /// Stop a request and forget it.
+  cancel: func(request: u32);
+}

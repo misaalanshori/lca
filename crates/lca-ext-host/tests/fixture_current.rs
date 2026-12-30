@@ -537,6 +537,19 @@ const PROBES: &[Probe] = &[
         fuel: 2256,
     },
     Probe {
+        // Gh #771: the browse probe's committed component. The canonical call
+        // is the inert `info` mode, which touches neither the host import nor
+        // the network.
+        extension: "browse-probe",
+        fixture: "component.wasm",
+        world: "tool-catalog",
+        call: "run_tool(\"probe\") mode=info - the inert readiness answer",
+        settings: &[],
+        // Measured 2026-12-30 on this 4-core x86_64 box, first pin.
+        digest: "88dc51d781857ad31c9b52a4244c9d6cfdb196b2af682024c740cc35d5a5c6c8",
+        fuel: 4853,
+    },
+    Probe {
         // Gh #776: the webfetch tool's committed component. The canonical call
         // omits `url`, so the argument parser refuses deterministically before
         // any network capability is touched.
@@ -877,8 +890,10 @@ fn call_once(
                 .collect::<Vec<_>>()
                 .join("\n")
         }
-        "tool" => {
-            let arguments = if probe.extension == "conformance" {
+        "tool" | "tool-catalog" => {
+            let arguments = if probe.extension == "browse-probe" {
+                r#"{"mode":"info"}"#.to_string()
+            } else if probe.extension == "conformance" {
                 r#"{"mode":"structured-ok"}"#.to_string()
             } else if probe.extension == "patch" {
                 serde_json::json!({

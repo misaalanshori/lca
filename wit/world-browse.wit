@@ -1,0 +1,13 @@
+package lca:ext@0.7.0;
+
+/// The `browse` world: a guest that wants to load user-approved web pages
+/// opts into this world alongside the world it is invoked through (for example
+/// `worlds = ["tool-catalog", "browse"]`) and grants
+/// `[capabilities.browse]` with a required `reason`.
+///
+/// A manifest that declares this world without the grant is refused at link
+/// time, naming the capability, before any store or instantiation. No existing
+/// world changes, so no existing guest is rebuilt.
+world browse {
+  import lca:host/browse@0.7.0;
+}

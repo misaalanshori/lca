@@ -144,6 +144,22 @@ ADR for interface decisions).
 **Annotated 2026-10-07 (0.6 train, cycle 2a: #189):** still no label bump.
 **Annotated 2026-10-07 (0.6 train, cycle 2b: #177):** still no label bump. The unified catalog and provider switching are host behavior over existing shapes (`list-models`, `model-change` with its `provider` field, `login` + a host-side confirmation) - no `wit/`, manifest-schema, or `ABI_VERSION` change. The wire-kit extraction is Rust-internal: no `wit/` file changed, no manifest-schema key added, no `ABI_VERSION` change. Extensions rebuild against the kits (same-line rebuild, the named limitation above), but the interface bytes are untouched. Cycle 1 is WIT-compatible by construction: #188 travels over the existing `login-options`/`login-submit` shape (the custom preset is extension data, not interface), and #157's manifest `[login]` table is an optional additive key (old manifests parse on new hosts; new manifests parse on old hosts, which ignore it). The train takes a new line only if a later cycle breaks interface.
 
+**Annotated 2026-12-29 (0.7 line, gh #771):** no label bump. A new host-import
+interface, `lca:host/browse` (`wit/deps/lca-host/browse.wit`), and a new opt-in
+world, `browse` (`wit/world-browse.wit`), expose user-approved page visits
+(`open-visit`, `seal-visit`, `close-visit`, `start`, `wait`, `take`, `cancel`).
+A **new interface and world are additive**: no existing world gains an import
+(a scan row asserts it), every component built against `@0.7.0` keeps loading
+unchanged, and no existing guest or committed fixture is rebuilt. The manifest
+schema gains `browse` in the `worlds` enum and the opt-in
+`[capabilities.browse]` with a required `reason`; a manifest declaring the
+world without the grant is refused at link time naming the capability, and an
+ungranted runtime call is a recorded `not-granted`. A new committed fixture
+(`extensions/browse-probe`) exercises the world; the line stays 0.7, so
+`lca 0.7.x` keeps shipping `abi 0.7`. `wit/CHANGELOG.md`, `docs/capabilities.md`,
+`docs/extension-authoring.md`, `docs/usage.md`, `docs/security.md`,
+`docs/threat-model.md` and ADR-0062 carry the contract.
+
 ## Compatibility reads
 
 Three shims exist so a guest built against an earlier `@0.7.0` keeps working after

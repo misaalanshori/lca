@@ -112,6 +112,11 @@ pub struct CapabilityGrants {
     /// declared. The listener is the host's; this is what the extension
     /// claimed, and its `Some(..)` is also "may be mounted on the port".
     pub serve_http: Option<lca_permissions::ServeHttpSettings>,
+    /// The `browse` capability was declared (gh #771, ADR-0062): load web
+    /// pages the user approved and the files those pages need from other
+    /// public sites. The world is opt-in too; the loader refuses the world
+    /// without this grant at link time.
+    pub browse: bool,
 }
 
 /// A browser launcher override for `Capabilities::set_browser_opener`.

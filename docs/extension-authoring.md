@@ -303,6 +303,7 @@ fix. The vocabulary is:
 | `serve-http` | answer HTTP requests on the host's own loopback listener (gh #363) |
 | `editor-component` | draw the composer's body rows, keeping every host key (gh #407 §4.4) |
 | `autocomplete-trigger` | own trigger prefixes and answer completion queries in the prompt editor (gh #408) |
+| `browse` | opt into the capability-gated page-visit interface (gh #771) |
 
 The `hooks-*` names are a **fixed set**, not a `hooks-` prefix: `hooks-tpyo` is
 refused exactly like any other typo, because a prefix rule would accept it.
@@ -1026,6 +1027,57 @@ deadlocks on the loop; `get-session-info` reads the snapshot the loop publishes
 each iteration. Scoped sub-grants (`submit`/`abort`/`inspect`/`navigate`),
 a separate steer/fork call, and a guest-side session-event subscription are not
 part of this slice.
+
+**The `browse` world: load approved pages and their files (gh #771,
+ADR-0062).** A browser or page-loading extension declares the opt-in `browse`
+world alongside the world it is invoked through and grants the capability with
+a required reason:
+
+```toml
+worlds = ["tool-catalog", "browse"]
+
+[capabilities.browse]
+reason = "Loads documentation pages and their files in the built-in browser."
+```
+
+A manifest that declares the `browse` world without `[capabilities.browse]` is
+refused at link time naming the capability and the grant; an ungranted call at
+runtime returns a recorded `not-granted`. Generate the bindings with the world
+the guest is invoked through plus the `browse` world (or map
+`"lca:host/browse@0.7.0": generate` in a `wit_bindgen::generate!` block for the
+`browse` world). The import is `lca:host/browse`:
+
+```rust
+let visit = lca::host::browse::open_visit("https://react.dev/", 5_000)?;
+let request = lca::host::browse::Request {
+    method: "GET".to_string(),
+    url: "https://react.dev/app.js".to_string(),
+    headers: vec![("accept".to_string(), "text/javascript".to_string())],
+    body: None,
+    timeout_ms: 5_000,
+    max_body_bytes: 4 * 1024 * 1024,
+};
+let id = lca::host::browse::start(visit, &request)?;
+// wait() returns finished request ids; take() returns the response once.
+```
+
+`open-visit` asks once for the page's host (or reuses a host already approved
+in this project, `--allow-host`, or "all public sites") and returns a visit id;
+after that the page may load its files from any public host over HTTPS without
+more questions. Plain HTTP is allowed only for local hosts. A visit to a local
+host may reach the same host on any port, and another name of this computer
+(`localhost`, `127.0.0.0/8`, `::1`) only when the visited host is also this
+computer; every other local address is refused, a public name resolving to a
+local address is refused as rebinding, `.local`/`localhost` resolving public is
+refused, and a host with a deny rule is always refused. Call `seal-visit`
+before the page runs code the page itself did not bring: from then on a host
+the visit has not contacted asks before its first request. `close-visit` ends
+the visit and stops its requests. `wait`/`take`/`cancel` are the async pump:
+`start` returns at once, requests run concurrently (32 at a time, 256 total,
+128 MiB of untaken bodies, 64 visits; 32 MiB body cap, timeouts 1..=60000 ms),
+headers cross byte-exact, redirects are not followed, and every refusal is
+recorded under `browse`. All limits and the full rule table are in
+[capabilities.md](capabilities.md#browse).
 
 The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. It imports `ui-dialogs` and, since gh #224 (additively), `log`, `fs` and `session-turns` - so a hook can snapshot the workspace into its own `private` scope and read the active session id (`session-turns.session-id()`) without a separate consent; the `revert` extension's snapshot lifecycle is the worked example. Since gh #4 it also imports the always-granted `clock` and `state` bag - `hooks` needs both to record a tool call's start timestamp where its separate `hooks-tool-result` instance can read it back. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
 

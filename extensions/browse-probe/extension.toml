@@ -1,0 +1,9 @@
+name = "browse-probe"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool-catalog", "browse"]
+description = "Browse capability probe: loads a page through the host and reports what came back."
+license = "Apache-2.0"
+
+[capabilities.browse]
+reason = "Exercises the browse calls for the host conformance probe."

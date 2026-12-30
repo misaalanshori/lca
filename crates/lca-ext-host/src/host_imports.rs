@@ -17,6 +17,7 @@
 //! * `wit` - the ABI crossing: WIT records <-> protocol types.
 //! * `ui_tools` - `ui-dialogs` and the shared `tools` import.
 //! * `session_control` - the session-control capability (gh #135).
+//! * `browse` - the page-visit capability (gh #771).
 //!
 //! A domain file imports what it uses by name. The previous file began with
 //! `use super::*;`, which is exactly what makes a security surface hard to
@@ -30,6 +31,7 @@
 //! Split from `lib.rs` (cycle 7, P3). Behaviour unchanged.
 
 mod bags;
+mod browse;
 mod net_oauth;
 mod screen;
 mod session_control;

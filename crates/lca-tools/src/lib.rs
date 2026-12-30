@@ -56,7 +56,8 @@ pub use capabilities::serve_http::{
 #[cfg(windows)]
 pub use capabilities::set_owner_only;
 pub use capabilities::{
-    BrowserError, CompletionError, FlowId, MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
+    BrowseError, BrowseRequest, BrowseResponse, BrowserError, CompletionError, FlowId,
+    MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
 };
 pub use capabilities::{
     BrowserOpener, Capabilities, CapabilityGrants, Denial, Proxies, ProxyEndpoint, ProxyError,

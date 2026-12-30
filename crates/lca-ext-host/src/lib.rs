@@ -667,6 +667,13 @@ struct Inner {
     driver: driver::Driver,
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Gh #771: dropping the extension stops every page request it started.
+        self.cap.browse_reset();
+    }
+}
+
 /// [`WasmExtension::last_call_fuel`]'s "no call has completed" value.
 const NO_CALL_YET: u64 = u64::MAX;
 
@@ -707,6 +714,8 @@ impl Inner {
         self.enabled.store(false, Ordering::SeqCst);
         // #103: a disabled extension never serves from a stale guest.
         lock(&self.cache).clear();
+        // Gh #771: disabling stops every page request the guest started.
+        self.cap.browse_reset();
     }
 
     /// Reset a store for another call: a fresh scope, full fuel, an epoch
