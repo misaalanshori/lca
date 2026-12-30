@@ -151,8 +151,15 @@ fn read_head(stream: &mut TcpStream) -> Vec<u8> {
     let mut buf = [0u8; 4096];
     while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
         match stream.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
             Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(_) => break,
         }
     }
     bytes
@@ -212,6 +219,9 @@ impl LoopbackServer {
             while !stop_thread.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // Some platforms (macOS/Windows) inherit the listener's
+                        // non-blocking flag on accept; handlers need blocking I/O.
+                        let _ = stream.set_nonblocking(false);
                         index += 1;
                         let handler = handler.clone();
                         std::thread::spawn(move || handler(index, stream));

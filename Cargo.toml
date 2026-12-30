@@ -395,6 +395,22 @@ opt-level = "z"
 # profile ever disagrees.
 [profile.release.package.lca-ext-host]
 opt-level = "z"
+# Gh #771: the browse world's typed Wasmtime bindings pushed the release
+# binary 14,368 bytes over NFR-1; the ABI glue is plumbing, compile for size.
+[profile.release.package.lca-ext-abi]
+opt-level = "z"
+# Gh #771: the bundled extensions ride the same size diet; their code is hot
+# only per call and the gate is a hard 25 MB ceiling.
+[profile.release.package.lca-ext-native]
+opt-level = "z"
+[profile.release.package.openai-compatible]
+opt-level = "z"
+[profile.release.package.compaction-default]
+opt-level = "z"
+[profile.release.package.hooks-example]
+opt-level = "z"
+[profile.release.package.native-cli-example]
+opt-level = "z"
 # Gh #1 size diet: `lca-tools` joins the plumbing list so the ACP surface stays
 # under NFR-1's 25 MB ceiling. Tools are dominated by their I/O and child
 # processes, not by instruction count; revisit with a measurement if a tool
