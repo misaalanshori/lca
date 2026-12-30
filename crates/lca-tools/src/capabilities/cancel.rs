@@ -95,11 +95,12 @@ impl Capabilities {
         // stays for the native callers that poll `is_cancelled`.
         self.cancelled_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        // Wake a `net` wait blocked on the notify (the flag alone is
-        // polled only by waits that slice their own timeouts). `notify_one`
-        // stores a permit when no waiter is registered yet, so a cancel
-        // that lands just before the wait registers is not lost.
-        self.cancelled_notify.notify_one();
+        // Wake every wait blocked on the notify (gh #686): one engine can
+        // have several network waits running (two MCP servers, for example),
+        // and `notify_one` woke only one of them, leaving the rest to sit out
+        // their timeout. The waiter registers its `Notified` before re-reading
+        // the generation, and tokio promises that waiter sees `notify_waiters`.
+        self.cancelled_notify.notify_waiters();
     }
 
     /// The cancellation generation (gh #627): bumped by every `cancel()`, read

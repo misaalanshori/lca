@@ -51,3 +51,19 @@ fn a_table_with_one_hole_does_not_reuse_a_live_id() {
     );
     assert_eq!(table.entries.get(&0).map(HandleEntry::owner), Some(7));
 }
+
+// Verifies: gh #686 - allocating a response handle after the counter wraps
+// skips a live entry instead of overwriting another call's response.
+#[test]
+fn a_response_handle_never_replaces_a_live_entry() {
+    let mut table = HandleTable::default();
+    table.entries.insert(5, live(9));
+    table.next = 5;
+    let id = table.allocate().expect("the next id is vacant");
+    assert_eq!(id, 6, "the live id 5 was skipped");
+    assert_eq!(
+        table.entries.get(&5).map(HandleEntry::owner),
+        Some(9),
+        "the live response kept its owner"
+    );
+}

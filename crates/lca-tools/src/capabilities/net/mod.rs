@@ -738,8 +738,7 @@ impl Capabilities {
         // here, the reader pulls frames as the server sends them
         // (capability catalog: streaming body reader).
         let mut table = lock(&self.handles);
-        let id = table.next;
-        table.next += 1;
+        let id = table.allocate()?;
         table.entries.insert(
             id,
             HandleEntry::Response {
