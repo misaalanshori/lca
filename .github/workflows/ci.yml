@@ -454,7 +454,7 @@ jobs:
   web-check:
     name: web target checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain and the web target
@@ -468,6 +468,12 @@ jobs:
       - name: The portable crates check for wasm32-wasip2
         shell: bash
         run: bash scripts/web-check.sh
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: wasmtime@50.0.5
+      - name: The portable crates pass their tests on wasm32-wasip2
+        shell: bash
+        run: bash scripts/web-test.sh
 
   # Verifies: docs/release-policy.md (the artifact matrix), NFR-8, NFR-9,
   # NFR-10; docs/testing-plan.md section 13. The six release targets were

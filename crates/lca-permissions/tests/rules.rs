@@ -8,8 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lca-rules-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = lca_testkit::scratch_path(&format!("lca-rules-{name}"));
     std::fs::create_dir_all(&dir).expect("create scratch");
     dir
 }

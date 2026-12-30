@@ -810,6 +810,7 @@ mod ui_host_tests {
     // is refused, and the loop exits so no timer is left behind (asserted by the
     // thread joining and the redraw count staying put afterwards).
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs a thread")]
     fn a_revoked_lease_callback_does_nothing_and_releases_its_timer() {
         let slot = SharedUiHost::default();
         let redraws = Arc::new(AtomicUsize::new(0));

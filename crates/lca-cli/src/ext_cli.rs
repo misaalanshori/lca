@@ -310,7 +310,7 @@ pub(crate) fn assemble_for_cli(
         lca_protocol::ui::SharedUiHost::default(),
         &grants,
         stats,
-        &std::env::temp_dir(),
+        &lca_protocol::temp_root(),
         flags,
         None,
     );

@@ -209,7 +209,7 @@ fn default_snapshot_path() -> PathBuf {
             .join(".lca")
             .join("logs")
             .join("tui-state.json"),
-        None => std::env::temp_dir().join("lca-tui-state.json"),
+        None => lca_protocol::temp_root().join("lca-tui-state.json"),
     }
 }
 

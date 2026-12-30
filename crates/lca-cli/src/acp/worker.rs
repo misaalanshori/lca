@@ -298,7 +298,11 @@ fn open_session(
     let _ = crate::apply_permission_mode(&config, &mut grants);
     let grants = Arc::new(Mutex::new(grants));
 
-    let temp_id = format!("acp-{}-{}", std::process::id(), lca_session::now_ms());
+    let temp_id = format!(
+        "acp-{}-{}",
+        lca_protocol::instance_id(),
+        lca_session::now_ms()
+    );
     let temp_path = crate::ensure_session_temp(&data, &temp_id)
         .map_err(|err| format!("cannot create a session temp directory: {err}"))?;
     let temp_guard = crate::SessionTempGuard(temp_path.clone());

@@ -107,7 +107,7 @@ pub(super) fn write_crash_log(context: &CrashContext, info: &std::panic::PanicHo
     }
     let name = format!(
         "crash-{}-{}.log",
-        std::process::id(),
+        lca_protocol::instance_id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|age| age.as_secs())

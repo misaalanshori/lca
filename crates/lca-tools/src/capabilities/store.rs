@@ -372,15 +372,18 @@ fn lock_path(path: &Path) -> PathBuf {
 /// Two writers sharing one temp name interleave their bytes, and the loser's
 /// rename publishes a mixture - a credential document that parses but is missing
 /// a key. The name is dot-prefixed and `.tmp`-suffixed so `state_list`/`is_state_temp`
-/// and `load_credentials` still ignore it, and it carries the pid and a counter so
-/// two writers in this process (and two processes) cannot meet.
+/// and `load_credentials` still ignore it, and it carries the instance number
+/// and a counter so two writers in this process (and two instances) cannot meet.
 fn unique_temp(path: &Path, suffix: &str) -> PathBuf {
     let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}.{}.{seq}.{suffix}", std::process::id()))
+    path.with_file_name(format!(
+        ".{name}.{}.{seq}.{suffix}",
+        lca_protocol::instance_id()
+    ))
 }
 
 /// The exclusive write lock for one namespace (gh #629 §2).

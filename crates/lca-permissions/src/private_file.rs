@@ -71,7 +71,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut temp = None;
     for _ in 0..100 {
         let sequence = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate_name = format!(".{name}.{}.{sequence}.tmp", std::process::id());
+        let candidate_name = format!(".{name}.{}.{sequence}.tmp", lca_protocol::instance_id());
         let candidate = match parent {
             Some(parent) => parent.join(candidate_name),
             None => Path::new(&candidate_name).to_path_buf(),

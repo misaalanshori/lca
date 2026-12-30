@@ -609,9 +609,9 @@ pub fn discard(plan: &Plan) {
 fn staging_dir() -> Result<PathBuf, String> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let base = std::env::temp_dir().join(format!(
+    let base = lca_protocol::temp_root().join(format!(
         "lca-bug-stage-{}-{}-{seq}",
-        std::process::id(),
+        lca_protocol::instance_id(),
         lca_session::now_ms()
     ));
     std::fs::create_dir_all(&base)

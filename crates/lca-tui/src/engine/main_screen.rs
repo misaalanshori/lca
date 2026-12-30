@@ -91,7 +91,7 @@ fn default_redraw_log() -> RedrawLog {
         .map(std::path::PathBuf::from);
     let path = match home {
         Some(home) => home.join(".lca").join("logs").join("tui-redraw.log"),
-        None => std::env::temp_dir().join("lca-tui-redraw.log"),
+        None => lca_protocol::temp_root().join("lca-tui-redraw.log"),
     };
     Arc::new(move |record: &str| {
         if let Some(parent) = path.parent() {

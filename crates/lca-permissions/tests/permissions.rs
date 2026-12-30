@@ -1116,3 +1116,20 @@ fn a_broken_store_file_leaves_the_store_as_it_was() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Verifies: gh #685 - a file system without advisory locks (wasm, some
+// network mounts) still saves a grant instead of failing every save.
+#[cfg(target_arch = "wasm32")]
+#[test]
+fn a_grant_saves_where_the_file_system_has_no_locks() {
+    let root = scratch("wasm-no-locks");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let path = store_path(&root);
+    let mut store = GrantStore::open(&path).expect("open");
+    store
+        .set_trusted(&project, true)
+        .expect("a save without file locks succeeds");
+    let reloaded = GrantStore::open(&path).expect("reopen");
+    assert!(reloaded.is_trusted_here(&project), "the grant persisted");
+}

@@ -305,6 +305,7 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Changed
+- **The portable crates run their own tests on `wasm32-wasip2`** (gh #685): `lca-protocol` exposes `instance_id()` (the process id natively, one drawn fixed value on wasm) and `temp_root()` (`$TMPDIR`, then `$HOME/.lca/tmp`, then `/tmp`), and every production call that named a temp file or hashed a process id uses them instead of the std calls that trap on wasm. `scripts/web-test.sh` runs the portable suites under wasmtime in the `web-check` CI job, and `ci/web/clippy.toml` refuses new calls that compile and then trap. `GrantStore` saves without a lock when the filesystem answers `Unsupported`.
 - **The portable crates keep type-checking for `wasm32-wasip2`** (gh #684):
   the workspace `tokio` base is the wasm-safe feature set (`sync`, `macros`,
   `io-util`, `rt`, `time`), native crates add extra features and native-only
@@ -342,6 +343,7 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **A permission grant is saved on a file system without file locks, such as some network mounts. Before, every save there failed (gh #685).**
 - **An RPC line that is not valid UTF-8 gets a parse error instead of ending
   the session** (gh #743): the next valid line runs, idle or during a turn.
 - **Concurrent session listings and forks no longer collide on one temporary

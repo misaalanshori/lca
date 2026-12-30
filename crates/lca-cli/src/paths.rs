@@ -197,7 +197,7 @@ pub(crate) fn claim_acp_temp(data_dir: &Path) -> Option<AcpTempOwner> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
     }
-    let lock_path = root.join(format!("acp-{}.lock", std::process::id()));
+    let lock_path = root.join(format!("acp-{}.lock", lca_protocol::instance_id()));
     let mut lock_options = std::fs::OpenOptions::new();
     lock_options
         .read(true)
@@ -217,7 +217,7 @@ pub(crate) fn claim_acp_temp(data_dir: &Path) -> Option<AcpTempOwner> {
         file: lock_file,
         path: lock_path,
     };
-    let our_pid = std::process::id();
+    let our_pid = lca_protocol::instance_id();
     let now = std::time::SystemTime::now();
     let mut stale_locks: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&root) {

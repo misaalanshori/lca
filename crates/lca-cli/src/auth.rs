@@ -241,7 +241,7 @@ pub(super) fn run(cmd: &AuthCmd, allow_host: &[String]) -> i32 {
         lca_protocol::ui::SharedUiHost::default(),
         &grants,
         stats,
-        &std::env::temp_dir(),
+        &lca_protocol::temp_root(),
         &flags,
         None,
     );

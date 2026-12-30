@@ -1747,6 +1747,7 @@ dependencies = [
  "hyper-util",
  "lca-debug",
  "lca-ext-abi",
+ "lca-protocol",
  "lca-testkit",
  "lca-tools",
  "serde",

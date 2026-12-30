@@ -1080,7 +1080,7 @@ fn fresh_session_id() -> String {
         .map(|since| since.as_millis() as u64)
         .unwrap_or(0);
     let seq = DELEGATE_SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("delegate-{}-{millis}-{seq}", std::process::id())
+    format!("delegate-{}-{millis}-{seq}", lca_protocol::instance_id())
 }
 
 #[cfg(test)]

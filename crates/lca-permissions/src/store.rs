@@ -922,6 +922,11 @@ impl GrantStore {
     }
 
     /// Take the cross-process lock, waiting at most [`LOCK_WAIT`].
+    ///
+    /// Natively this is a real advisory lock. On wasm (and on some network
+    /// mounts) `try_lock` answers `Unsupported`; the store then saves without
+    /// the lock instead of failing every save.
+    #[allow(clippy::disallowed_methods)] // Unsupported is handled below; the guard bans the call on wasm
     fn lock_store(&self) -> Result<std::fs::File, Error> {
         let path = self.lock_path();
         let mut options = std::fs::OpenOptions::new();
@@ -946,6 +951,13 @@ impl GrantStore {
                         });
                     }
                     std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                // No advisory locks here (wasm, some network mounts). The credential store
+                // makes the same choice: losing an update is bad, losing every save is worse.
+                Err(std::fs::TryLockError::Error(source))
+                    if source.kind() == std::io::ErrorKind::Unsupported =>
+                {
+                    return Ok(file);
                 }
                 Err(std::fs::TryLockError::Error(source)) => {
                     return Err(Error::Save { path, source });

@@ -50,6 +50,18 @@ fn is_usable_git_value(value: &str) -> bool {
     !value.is_empty() && !value.trim_start().starts_with('-')
 }
 
+/// Whether git can be started on this target: the web build has no process
+/// table, so a git source is refused by name instead of failing in spawn.
+fn require_processes(can_run: bool) -> Result<(), Error> {
+    if can_run {
+        Ok(())
+    } else {
+        Err(Error::Fetch(
+            "git sources need the git program, which the web build cannot run".to_string(),
+        ))
+    }
+}
+
 /// Run `git` with `args`, in `dir` when given (the clone inherits the
 /// process cwd; the in-scratch commands run in the checkout), returning
 /// stdout on success **within `timeout`** (gh #631's ceiling; the tests pass
@@ -154,9 +166,10 @@ pub fn resolve_git(source: &str) -> Result<Resolved, Error> {
 pub fn resolve_git_within(source: &str, timeout: Duration) -> Result<Resolved, Error> {
     let (url, rev) = parse_git_source(source)
         .ok_or_else(|| Error::Invalid(format!("not a git source: {source}")))?;
-    let scratch = std::env::temp_dir().join(format!(
+    require_processes(cfg!(any(unix, windows)))?;
+    let scratch = lca_protocol::temp_root().join(format!(
         "lca-git-{}-{}",
-        std::process::id(),
+        lca_protocol::instance_id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -263,6 +276,19 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn a_git_source_is_refused_by_name_where_processes_cannot_start() {
+        assert!(
+            require_processes(true).is_ok(),
+            "a native build can spawn git"
+        );
+        let err = require_processes(false).expect_err("no processes on wasm");
+        assert_eq!(
+            err.to_string(),
+            "fetch failed: git sources need the git program, which the web build cannot run"
+        );
+    }
 
     // gh #349: the parse gate rejects anything git would read as an
     // option (or an empty positional), and keeps the ordinary grammar.

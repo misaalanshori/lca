@@ -15,14 +15,28 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Cheap process-local entropy without a `rand` dependency: hashes the
-/// clock, the pid, and a counter through the standard hasher's random seed.
+/// clock, the instance number, and a counter through the standard hasher's
+/// random seed.
 fn entropy() -> u64 {
-    use std::collections::hash_map::RandomState;
+    entropy_from(
+        &std::collections::hash_map::RandomState::new(),
+        now_ms(),
+        lca_protocol::instance_id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed),
+    )
+}
+
+/// The hash behind [`entropy`], split out so a row can drive it directly.
+fn entropy_from(
+    state: &std::collections::hash_map::RandomState,
+    now: u64,
+    instance: u32,
+    counter: u32,
+) -> u64 {
     use std::hash::{BuildHasher, Hasher};
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u64(now_ms());
-    hasher.write_u32(std::process::id());
+    let mut hasher = state.build_hasher();
+    hasher.write_u64(now);
+    hasher.write_u32(instance);
     hasher.write_u32(counter);
     hasher.finish()
 }
@@ -54,4 +68,27 @@ pub(crate) fn project_key(canonical_path: &str) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{dir_name}-{:06x}", (hash >> 16) as u32 & 0xff_ffff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_instances_in_one_millisecond_get_different_session_ids() {
+        use std::collections::hash_map::RandomState;
+        use std::hash::BuildHasher as _;
+        for _ in 0..10_000 {
+            let left_state = RandomState::new();
+            let right_state = RandomState::new();
+            let left_instance = left_state.hash_one(0u8) as u32;
+            let right_instance = right_state.hash_one(0u8) as u32;
+            let left = entropy_from(&left_state, 1_700_000_000_000, left_instance, 0) as u32;
+            let right = entropy_from(&right_state, 1_700_000_000_000, right_instance, 0) as u32;
+            assert_ne!(
+                left, right,
+                "two instances in one millisecond must not share a suffix"
+            );
+        }
+    }
 }

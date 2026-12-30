@@ -31,7 +31,10 @@ impl TestEnv {
     /// Create a fresh sandbox for `name`.
     pub fn new(name: &str) -> TestEnv {
         let guard = env_lock();
-        let root = std::env::temp_dir().join(format!("lca-testkit-{name}-{}", std::process::id()));
+        let root = lca_protocol::temp_root().join(format!(
+            "lca-testkit-{name}-{}",
+            lca_protocol::instance_id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
         std::fs::create_dir_all(home.join(".config")).expect("mkdir");

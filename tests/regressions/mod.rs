@@ -465,3 +465,8 @@ mod web_target_status_682;
 // Gh #684: the wasm-safe workspace dependency base, proptest features, and the web-check gate.
 #[path = "684-native-deps-and-web-check.rs"]
 mod native_deps_and_web_check_684;
+
+// Gh #685: no production std calls that trap on wasm, lockless grant saves,
+// the wasip2 test runner, and the clippy guard.
+#[path = "685-wasm-traps-and-lockless-saves.rs"]
+mod wasm_traps_and_lockless_saves_685;

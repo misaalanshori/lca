@@ -189,9 +189,10 @@ impl SessionStore {
         // the real display and audit views (that is the only way to see what a
         // reader will see), and every failure restores the backup before
         // reporting.
-        let staged = session
-            .dir()
-            .join(format!(".log.jsonl.migrate-{}", std::process::id()));
+        let staged = session.dir().join(format!(
+            ".log.jsonl.migrate-{}",
+            lca_protocol::instance_id()
+        ));
         super::store::write_atomic(&staged, out.as_bytes())?;
         if let Err(err) = std::fs::rename(&staged, session.log_path()) {
             let _ = std::fs::remove_file(&staged);

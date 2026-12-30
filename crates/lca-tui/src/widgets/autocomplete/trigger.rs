@@ -256,6 +256,7 @@ impl TriggerChain {
     /// A registered `origin` is the extension's *bare* name - `Origin::Extension`
     /// spells its own `extension: ` prefix, so a caller that pre-formats the tag
     /// would render it twice (gh #386 gap 1b).
+    #[allow(clippy::disallowed_methods)] // the bounded budget is the point; wasm has no threads to wait on
     fn run(&self, trigger: &RegisteredTrigger, token: &str, body: &str) -> Option<Suggestions> {
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let signal = AbortSignal {

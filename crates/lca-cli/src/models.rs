@@ -749,7 +749,7 @@ pub(super) fn list_models_command(
         lca_protocol::ui::SharedUiHost::default(),
         &grants,
         stats,
-        &std::env::temp_dir(),
+        &lca_protocol::temp_root(),
         cli,
         None,
     );

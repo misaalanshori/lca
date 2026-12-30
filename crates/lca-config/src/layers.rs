@@ -96,9 +96,7 @@ mod tests {
     use super::*;
 
     fn layer(tag: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("lca-layer-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = lca_testkit::scratch_path(&format!("lca-layer-{tag}"));
         let path = dir.join("config.toml");
         std::fs::write(&path, body).expect("write");
         path
@@ -161,8 +159,8 @@ mod tests {
     // one: the writer uses the difference to decide whether it created it.
     #[test]
     fn a_missing_file_is_none() {
-        let path = std::env::temp_dir().join("lca-layer-does-not-exist-397.toml");
-        let _ = std::fs::remove_file(&path);
+        let dir = lca_testkit::scratch_path("lca-layer-missing-397");
+        let path = dir.join("lca-layer-does-not-exist-397.toml");
         assert!(read_layer(&path).is_none());
     }
 

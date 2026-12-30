@@ -38,6 +38,8 @@ tokio.workspace = true
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 lca-ext-abi = { path = "../lca-ext-abi" }
+# Gh #685: the wasm-safe instance number and scratch root.
+lca-protocol = { path = "../lca-protocol" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Gh #684: the native tokio and HTTP client edges; wasm keeps the base.

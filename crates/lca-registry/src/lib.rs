@@ -437,7 +437,7 @@ pub(crate) fn next_seq() -> String {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
         "{}-{}",
-        std::process::id(),
+        lca_protocol::instance_id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     )
 }

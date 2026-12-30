@@ -507,8 +507,10 @@ impl VolatileStore {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0);
-        let root =
-            std::env::temp_dir().join(format!("lca-no-session-{}-{nanos}", std::process::id()));
+        let root = lca_protocol::temp_root().join(format!(
+            "lca-no-session-{}-{nanos}",
+            lca_protocol::instance_id()
+        ));
         std::fs::create_dir_all(&root)?;
         Ok(VolatileStore { root })
     }

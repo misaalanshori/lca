@@ -24,4 +24,6 @@ done < <(sed 's/#.*//' scripts/web-crates.txt)
 export LCA_MODELS_CATALOG_OFFLINE=1
 export RUSTFLAGS="-D warnings"
 cargo check --locked --target "$TARGET" "${args[@]}"
+CLIPPY_CONF_DIR="$PWD/ci/web" cargo clippy --locked --no-deps --target "$TARGET" "${args[@]}" \
+    -- -A clippy::all -D clippy::disallowed_methods
 echo "web-check: $count crates check clean for $TARGET"

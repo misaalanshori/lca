@@ -31,7 +31,7 @@ fn host_roots(cwd: &std::path::Path) -> lca_permissions::ScopeRoots {
         home_config: crate::config_dir(),
         // Install context: no session exists, so the system temp dir,
         // explicitly (gh #160) - never a process-global.
-        temp: std::env::temp_dir(),
+        temp: lca_protocol::temp_root(),
         state_dir: data,
     }
 }

@@ -17,6 +17,7 @@ mod tests {
 
     // Verifies: gh #755 - a poisoned lock still opens and its data stays usable.
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs a thread")]
     fn a_poisoned_lock_still_opens() {
         let shared = Arc::new(Mutex::new(7u32));
         let held = shared.clone();

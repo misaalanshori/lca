@@ -119,7 +119,7 @@ fn write_crash_records(data_dir: &std::path::Path, records: &[CrashRecord]) {
         return;
     }
     let path = records_path(data_dir);
-    let temp = data_dir.join(format!(".crashes-{}.tmp", std::process::id()));
+    let temp = data_dir.join(format!(".crashes-{}.tmp", lca_protocol::instance_id()));
     if std::fs::write(&temp, text.as_bytes()).is_err() {
         return;
     }

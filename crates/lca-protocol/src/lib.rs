@@ -13,6 +13,8 @@ pub mod fleet;
 pub mod format;
 /// The inbound HTTP capability's contract (gh #363, ADR-0049).
 pub mod http;
+/// Per-instance numbers and scratch roots that do not trap on wasm (gh #685).
+pub mod instance;
 pub mod login;
 /// The MCP wire kit (gh #645 phase 2): envelope, selector, framing.
 pub mod mcp;
@@ -52,6 +54,7 @@ pub use dispatch::{
 };
 pub use fleet::{Fleet, FleetStatus, FleetToolCall, FleetTotals, FleetWorker, SharedFleet};
 pub use format::format_cost;
+pub use instance::{instance_id, temp_root};
 pub use login::{
     CREDENTIAL_CONFIGURED, CREDENTIAL_ENV, CREDENTIAL_NOT_CONFIGURED, CREDENTIAL_NOT_REQUIRED,
     CREDENTIAL_UNRESOLVED, EXTRA_CREDENTIAL_ENV, EXTRA_CREDENTIAL_STATE, LoginAnswer, LoginOption,

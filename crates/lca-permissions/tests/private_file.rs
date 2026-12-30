@@ -6,6 +6,7 @@
 use std::sync::{Arc, Barrier};
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs a thread")]
 fn two_writers_never_share_a_temp_file() {
     let dir = lca_testkit::scratch_path("private-replace-race");
     let _ = std::fs::remove_dir_all(&dir);

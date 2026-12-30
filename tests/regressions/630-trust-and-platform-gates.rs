@@ -987,7 +987,7 @@ fn a_second_save_in_one_process_writes_a_different_temp_file() {
             .expect("private_file.rs");
     assert!(
         source.contains("TEMP_SEQ.fetch_add")
-            && source.contains("std::process::id()")
+            && source.contains("lca_protocol::instance_id()")
             && source.contains(".tmp")
             && source.contains("create_new(true)"),
         "the shared helper names temp files uniquely and creates them exclusively"

@@ -512,6 +512,7 @@ impl ProcessTerminal {
 }
 
 impl Terminal for ProcessTerminal {
+    #[allow(clippy::disallowed_methods)] // the reader thread is the native terminal's whole model; wasm has no tty
     fn start(&mut self, on_input: InputHandler, on_resize: ResizeHandler) {
         if let Ok(mut h) = self.shared.input.lock() {
             *h = on_input;
@@ -879,7 +880,7 @@ fn resolve_write_log() -> Option<PathBuf> {
     }
     let path = PathBuf::from(env);
     if path.is_dir() {
-        let pid = std::process::id();
+        let pid = lca_protocol::instance_id();
         Some(path.join(format!("lca-tui-{pid}.log")))
     } else {
         Some(path)

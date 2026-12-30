@@ -12,7 +12,7 @@ pub(super) fn external_editor(text: &str) -> Option<String> {
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("EDITOR").ok().filter(|s| !s.is_empty()))?;
-    external_editor_with(&editor, text, &std::env::temp_dir())
+    external_editor_with(&editor, text, &lca_protocol::temp_root())
 }
 
 /// The testable core of [`external_editor`]: split the editor command on

@@ -94,8 +94,10 @@ impl ScratchDir {
     pub fn new(name: &str) -> ScratchDir {
         use std::sync::atomic::Ordering;
         let seq = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("lca-test-{name}-{}-{seq}", std::process::id()));
+        let dir = lca_protocol::temp_root().join(format!(
+            "lca-test-{name}-{}-{seq}",
+            lca_protocol::instance_id()
+        ));
         // Idempotent re-run safety: a counter that restarted (a fresh process
         // with the same pid is implausible, but a leftover directory from a
         // killed run is not) must not inherit stale content.

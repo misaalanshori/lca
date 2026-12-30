@@ -87,7 +87,7 @@ fn secret_capabilities(
         workspace: cwd.to_path_buf(),
         private: data.join("private"),
         home_config: config_dir(),
-        temp: std::env::temp_dir(),
+        temp: lca_protocol::temp_root(),
         state_dir: data.to_path_buf(),
     };
     lca_tools::Capabilities::new(

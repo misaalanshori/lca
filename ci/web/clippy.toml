@@ -1,0 +1,25 @@
+# Calls that compile on wasm32-wasip2 and then trap, spin or lie (gh #685).
+# Run with CLIPPY_CONF_DIR=ci/web; see scripts/web-check.sh.
+disallowed-methods = [
+    { path = "std::process::id", reason = "traps on wasm; use lca_protocol::instance_id" },
+    { path = "std::env::temp_dir", reason = "traps on wasm; use lca_protocol::temp_root" },
+    { path = "std::thread::spawn", reason = "traps on wasm" },
+    { path = "std::thread::scope", reason = "its spawn traps on wasm" },
+    { path = "std::thread::Builder::spawn", reason = "always fails on wasm" },
+    { path = "std::sync::Condvar::wait", reason = "traps on wasm" },
+    { path = "std::sync::Condvar::wait_while", reason = "traps on wasm" },
+    { path = "std::sync::mpsc::Receiver::recv", reason = "spins forever on wasm" },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "busy-waits on wasm" },
+    { path = "std::fs::File::lock", reason = "answers Unsupported on wasm" },
+    { path = "std::fs::File::try_lock", reason = "answers Unsupported on wasm" },
+    # There is no tokio runtime on wasm (#688).
+    { path = "tokio::spawn", reason = "traps on wasm; use rt::spawn_local", allow-invalid = true },
+    { path = "tokio::task::spawn_blocking", reason = "traps on wasm; use rt::blocking", allow-invalid = true },
+    { path = "tokio::time::sleep", reason = "traps on wasm; use rt::sleep", allow-invalid = true },
+    { path = "tokio::time::sleep_until", reason = "traps on wasm; use rt::sleep", allow-invalid = true },
+    { path = "tokio::time::timeout", reason = "traps on wasm; use rt::timeout", allow-invalid = true },
+    { path = "tokio::time::timeout_at", reason = "traps on wasm; use rt::timeout", allow-invalid = true },
+    { path = "tokio::time::interval", reason = "traps on wasm", allow-invalid = true },
+    { path = "tokio::runtime::Builder::build", reason = "no runtime on wasm; use rt::block_on", allow-invalid = true },
+    { path = "tokio::runtime::Handle::current", reason = "traps on wasm", allow-invalid = true },
+]
