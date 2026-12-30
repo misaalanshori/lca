@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 
 use bindings::spike::wait::io::{self, Event};
 
-const MAX_WAIT: Duration = Duration::from_millis(50);
 const IDLE_TOTAL: Duration = Duration::from_secs(90);
 const STALL_LIMIT: Duration = Duration::from_secs(5);
 const SLEEP_MS: u64 = 5;
@@ -453,10 +452,11 @@ fn block_on<F: Future>(future: F) -> F::Output {
         run_ready_tasks(&rt);
         fire_due_timers(&rt);
         let busy = flag.is_set() || any_task_ready(&rt);
+        let tick_cap = rt.state.borrow().tick;
         let max = if busy {
             Duration::ZERO
         } else {
-            next_deadline(&rt).map_or(MAX_WAIT, |left| left.min(MAX_WAIT))
+            next_deadline(&rt).map_or(tick_cap, |left| left.min(tick_cap))
         };
         idle_wait(&rt, max);
         fire_due_timers(&rt);
