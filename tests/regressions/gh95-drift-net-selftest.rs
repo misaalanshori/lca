@@ -90,6 +90,8 @@ fn fixture_tree(name: &str) -> PathBuf {
     link("extensions/openai-compatible/resources/provider-presets.toml");
     link("AGENTS.md");
     link("README.md");
+    // Gh #682: the net pins the crate count and ABI line in CONTRIBUTING.md.
+    link("CONTRIBUTING.md");
     // Gh #340's checks read these too: the SRDD's crate/ADR prose, the ADR
     // index, the crate tree itself, and every shipped manifest.
     link("docs/lca-srdd.md");
@@ -544,5 +546,40 @@ fn a_stale_abi_line_with_no_token_beside_it_fails_the_net() {
     );
     let output = run_net(&tree);
     assert_net_failed_saying(&output, "versioned as the ABI line");
+    let _ = std::fs::remove_dir_all(&tree);
+}
+
+// ---------------------------------------------------------------------------
+// Gh #682: CONTRIBUTING.md's crate count and ABI line drifted while unchecked.
+// ---------------------------------------------------------------------------
+
+#[test]
+#[cfg(unix)]
+fn a_wrong_crate_count_in_contributing_fails_the_net() {
+    let tree = fixture_tree("lca-drift-contributing-crates");
+    drift_file(
+        &tree,
+        "CONTRIBUTING.md",
+        "Twenty-one crates in one Cargo workspace",
+        "Twenty crates in one Cargo workspace",
+    );
+    let output = run_net(&tree);
+    assert_net_failed_saying(&output, "CONTRIBUTING.md says");
+    let _ = std::fs::remove_dir_all(&tree);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_stale_abi_line_in_contributing_fails_the_net() {
+    let tree = fixture_tree("lca-drift-contributing-abi");
+    let (current, stale) = abi_lines();
+    drift_file(
+        &tree,
+        "CONTRIBUTING.md",
+        &format!("currently ABI `{current}`"),
+        &format!("currently ABI `{stale}`"),
+    );
+    let output = run_net(&tree);
+    assert_net_failed_saying(&output, "CONTRIBUTING.md");
     let _ = std::fs::remove_dir_all(&tree);
 }

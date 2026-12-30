@@ -517,6 +517,8 @@ What is **not** modelled, and will not be by a lexical analyzer:
 
 ## The web target
 
+*Annotation (2026-12-30, gh #681):* the web target is in active development. This section predates its execution model; gh #683 and gh #687 revise it.
+
 The `wasm32-wasip2` build, per FR-WEB-1, has no real filesystem, no real process table, and no raw sockets, because it's running inside whatever sandbox the browser or Node's WASM engine provides, not on an operating system of its own. Three capabilities behave differently here as a direct consequence, not as an oversight:
 
 `fs` and `net` are entirely host-delegated, per FR-WEB-3: the embedding JavaScript application supplies the actual filesystem and network implementations, and the agent's own I/O backend trait, per ADR-0013, calls through to whatever the embedder wired up rather than making a real syscall. What an extension sees as `fs.read` or `net.request` in the web build is only as capable as the embedding application chose to make it.

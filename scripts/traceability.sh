@@ -18,10 +18,9 @@ pi_anchors=$(mktemp)
 markers_without_test=$(mktemp)
 trap 'rm -f "$requirements" "$markers" "$deferred_ids" "$pi_anchors" "$markers_without_test"' EXIT
 
-# Deferred by the sanctioned cut (see the file: the web target, under
-# the SRDD risk table's lever). Printed as deferred, never silently
-# dropped - NFR-30's "zero untagged" holds over the requirements in
-# force for this release.
+# Listed in the file with a reason: today the web target, in development
+# under gh #681. Printed as deferred, never silently dropped - NFR-30's
+# "zero untagged" holds over the requirements in force for this release.
 grep -E '^(NFR|FR)-' scripts/deferred-requirements.txt | sort -u > "$deferred_ids" || true
 
 # Every requirement id the SRDD defines, minus the explicitly deferred

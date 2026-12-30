@@ -44,7 +44,7 @@ The changelog says plainly which minor releases break what. A user pinning a ver
 
 `main` is always releasable. Every merge to `main` passes the full pipeline on all three operating systems.
 
-Work happens on short-lived branches off `main` and merges back through a pull request. Long-lived feature branches are avoided, because the workspace has twenty crates under `crates/` plus the `extensions/` provider tree, and a long branch turns into a rebase problem.
+Work happens on short-lived branches off `main` and merges back through a pull request. Long-lived feature branches are avoided, because the workspace has twenty-one crates under `crates/` plus the `extensions/` provider tree, and a long branch turns into a rebase problem.
 
 Release branches are cut only for a patch release against an older minor version, which happens for a security fix. Otherwise a release is a tag on `main`.
 
@@ -124,7 +124,7 @@ notes say so. A tag ruleset now blocks it.
 
 ## Artifact matrix
 
-Every release builds six native targets. The seventh row is deferred with NFR-11 (`scripts/deferred-requirements.txt`): until the web target ships, a release publishes no npm package.
+Every release builds six native targets. The seventh row is in development with NFR-11 (gh #681): until the web target ships, a release publishes no npm package.
 
 | Target | Notes |
 |---|---|
@@ -134,7 +134,7 @@ Every release builds six native targets. The seventh row is deferred with NFR-11
 | `aarch64-apple-darwin` | Unsigned; provenance-attested |
 | `x86_64-pc-windows-msvc` | Unsigned; provenance-attested |
 | `aarch64-pc-windows-msvc` | Unsigned; provenance-attested |
-| `wasm32-wasip2` | Deferred with NFR-11: no npm package exists until the web target ships |
+| `wasm32-wasip2` | In development with NFR-11 (gh #681): no npm package exists until the web target ships |
 
 Linux and Windows targets cross-compile from Linux runners, using `cargo-zigbuild` and `cargo-xwin`. macOS targets build natively on macOS runners, because Apple's toolchain wants a real macOS host. Nothing is code-signed or notarized in 0.1: trust rests on reproducibility plus the provenance attestation below.
 

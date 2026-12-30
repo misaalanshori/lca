@@ -264,6 +264,8 @@ The project file is trusted only after the user marks the project as trusted. An
 
 For JavaScript hosts, the build produces an ES module through jco transpilation. The module exposes the same session and event API in JavaScript, plus a registration function so the JS layer can supply transpiled extension modules.
 
+*Annotation (2026-12-30, gh #681):* the JavaScript build is in active development and not released. gh #681 tracks it.
+
 ### User interface
 
 The interactive screen has three parts. The transcript shows the conversation: user messages in a distinct band, markdown assistant text with aligned tables and framed code blocks and links, tool calls as status-coded cards, and images inline or as named placeholders. The status area shows the working directory and its git branch, the model and thinking level, the context use and the session cost, any extension-provided segments, and the queued-message count. The input editor sits at the bottom with multi-line editing, history, a kill ring and undo, paste markers for large pastes, and tab completion over slash commands, command arguments, and file paths with a menu. Built-in slash commands include `/login`, `/logout`, `/usage`, `/model`, `/thinking`, `/theme`, `/compact`, `/stats`, `/tree`, `/session`, and `/grants`; an extension's own commands are namespaced under its extension name, and the provider identity commands also appear there automatically.
@@ -994,6 +996,8 @@ The table lists the risks that can change the design. Each row names the trigger
 | The core grows past the minimalism goal | The project becomes the thing it replaced | Write the scope guard into the review checklist. A new core feature needs a written argument for why it cannot be an extension. | Split the extra behavior into a separate optional binary |
 | Effort is larger than planned | Release slips or ships incomplete | Phase gates with exit criteria. Cut the web target and the UI world before cutting the sandbox. | Ship the native binary with tools, hooks, and providers only, and defer the rest |
 
+*Annotation (2026-12-30, gh #681):* the lever "Cut the web target" was used for 0.1 and is withdrawn. The web target is in active development.
+
 Two alternatives sit outside the table because they are whole-design choices rather than risks. Zig with a Zig-native WASM runtime gives easier cross-compilation and a smaller binary, and costs the Component Model tooling and compile-time memory safety. Extism gives a working plugin system sooner and costs the typed ABI. Neither is the plan. Both are real options if Phase 0 shows that Wasmtime and the Component Model cannot meet the size and streaming targets together.
 
 ## Implementation plan
@@ -1065,6 +1069,8 @@ Six to eight weeks. Tier 2. Cut this first if the schedule slips.
 Build the `wasm32-wasip2` target for the agent. Transpile with jco. Write the JS orchestrator that instantiates the agent module and the extension modules as peers and wires the imports, per ADR-0018, rather than embedding a second WASM runtime inside the agent's own module. Supply browser implementations for file system and network through the host application. Confirm, per `docs/platform-notes.md`, that a `process`- or `pty`-holding extension fails with an ordinary permission error in this build rather than a crash, and that `net-local` is documented as not expected to function inside a browser's own private-network restrictions.
 
 Exit test: a browser page runs a session with one extension loaded, and the same extension binary also runs in the native build without a rebuild.
+
+*Annotation (2026-12-30, gh #681):* this phase was cut from 0.1 and is active again. gh #681 holds its plan. The exit test above stands.
 
 ### Phase 8: hardening and ABI freeze
 

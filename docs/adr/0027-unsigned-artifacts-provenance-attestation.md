@@ -55,3 +55,8 @@ produces it is part of the trusted computing base and its pinned actions are
 reviewed like any other dependency. A future release policy edit may restore
 signing rows; it does not require touching this record's text (annotate +
 supersede per `docs/abi-versioning.md`'s amendment habit).
+
+## Annotation, 2026-12-30 (gh #681)
+
+The web target is in development again, so its row is no longer deferred. It
+still ships unsigned, like every other artifact.

@@ -457,3 +457,7 @@ mod timing_gate_by_file_753;
 // Gh #754: checks fail when the thing they check is broken.
 #[path = "754-checks-that-check.rs"]
 mod checks_that_check_754;
+
+// Gh #682: the web target is in development, and its four ids stay deferred.
+#[path = "682-web-target-status.rs"]
+mod web_target_status_682;

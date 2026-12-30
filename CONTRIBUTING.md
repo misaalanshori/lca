@@ -36,7 +36,7 @@ terse working-rules companion; the `docs/` tree is normative.
 
 ## Architecture (one paragraph per layer)
 
-Sixteen crates in one Cargo workspace (`crates/`), plus first-party
+Twenty-one crates in one Cargo workspace (`crates/`), plus first-party
 extensions under `extensions/` (same tree third-party authors use).
 Dependencies flow downward only; only `lca-cli` depends on everything:
 
@@ -53,11 +53,14 @@ Dependencies flow downward only; only `lca-cli` depends on everything:
 - `lca-registry` — OCI/HTTPS resolvers + lockfile.
 - `lca-config`, `lca-sdk` (embedding API), `lca-testkit` (the scripted
   fake provider every test uses).
+- `lca-mcp` — MCP servers. `lca-subscription`, `lca-wire-openai`,
+  `lca-wire-anthropic` — kits the provider extensions share. `lca-debug`
+  — tracing and redaction.
 - `lca-tui` — terminal engine + widgets (zero agent imports).
   `lca-ui` — the agent interface on top.
 
 The extension contract lives in `wit/` (WIT package `lca:ext`,
-currently ABI `0.6`); the crates are internal structure.
+currently ABI `0.7`); the crates are internal structure.
 
 ## Build instructions
 

@@ -206,6 +206,12 @@ else
     echo "docs-consistency: README says '$readme_crates crates', the tree has $crate_count"
     fail=1
   fi
+  contributing_crates=$(grep -oE '^[A-Za-z-]+ crates in one Cargo workspace' CONTRIBUTING.md \
+    | sed 's/ crates in one Cargo workspace$//' | tr '[:upper:]' '[:lower:]')
+  if [ "$contributing_crates" != "$want" ]; then
+    echo "docs-consistency: CONTRIBUTING.md says '${contributing_crates:-nothing about} crates', the tree has $crate_count"
+    fail=1
+  fi
 fi
 for dir in crates/*/; do
   name=$(basename "$dir")
@@ -323,6 +329,7 @@ pin_line README.md 'versioned as the ABI line (currently `X`)' 'versioned as the
 pin_line README.md 'extension ABI **X**' 'extension ABI \*\*[0-9]+\.[0-9]+\*\*'
 pin_line README.md 'WIT ABI `X`' 'WIT ABI `[0-9]+\.[0-9]+`'
 pin_line README.md 'ABI-line tag (`abi-X`)' 'ABI-line tag \(`abi-[0-9]+\.[0-9]+`\)'
+pin_line CONTRIBUTING.md 'currently ABI `X`' 'currently ABI `[0-9]+\.[0-9]+`'
 pin_line docs/lca-srdd.md 'abi = "X" in the manifest examples' '^abi = "[0-9]+\.[0-9]+"'
 pin_line docs/release-policy.md 'ships `abi X`' 'ships `abi [0-9]+\.[0-9]+`'
 pin_line docs/abi-versioning.md 'the live train (`X` at this release)' 'the live train \(`[0-9]+\.[0-9]+` at this release\)'

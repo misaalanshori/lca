@@ -385,7 +385,7 @@ Implemented, gated, and released — currently **0.7.0**, extension ABI **0.7**
 | Providers: 21 presets (19 keyed endpoints plus Ollama and LM Studio) + any OpenAI-compatible endpoint, login/usage, Codex + Grok subscription extensions | shipped |
 | Built-in tools: `read` `write` `edit` `list` `glob` `grep` `shell` | shipped |
 | Windows: first-class, real CI runners and dedicated tests | shipped |
-| Web/browser target | designed, deferred (`FR-WEB-1/2/3`, `NFR-11`) |
+| Web/browser target | in development ([#681](https://github.com/misaalanshori/lca/issues/681)); not released |
 | LM Studio, Ollama profiles | specification only — nothing under `extensions/` builds them |
 | Telemetry, hosted service, package-manager channel | none (`FR-CFG-3`) |
 

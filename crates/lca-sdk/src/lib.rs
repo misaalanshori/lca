@@ -3,8 +3,8 @@
 //! creates a session, subscribes to events, and sends input).
 //!
 //! The native half ships here. The same API's WASM build and the
-//! JavaScript module story ride the web target this release deferred
-//! (`scripts/deferred-requirements.txt`: NFR-11 with FR-WEB-1/2/3).
+//! JavaScript module around it are in development (gh #681) and not
+//! released.
 //!
 //! Hosts hand in a provider directly - instantiate a provider
 //! extension with `lca-ext-host` and wrap it in
