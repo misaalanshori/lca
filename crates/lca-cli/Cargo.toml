@@ -46,7 +46,6 @@ lca-registry = { path = "../lca-registry" }
 # gh #53, gh #418: the MCP subsystem (config format, bridge, OAuth) - a hard
 # dep like the skills merge (#92): the host owns files and prompts.
 lca-mcp = { path = "../lca-mcp" }
-lca-ext-host = { path = "../lca-ext-host" }
 toml.workspace = true
 # E2: comment-preserving edits to the user config file (theme, thinking).
 toml_edit.workspace = true
@@ -77,8 +76,14 @@ serde_json.workspace = true
 serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-arboard = "3.6.1"
 zip.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Gh #684: the shipped binary keeps its full runtime feature set, and the
+# Wasmtime host and native clipboard do not build on wasm.
+tokio = { workspace = true, features = ["full"] }
+lca-ext-host = { path = "../lca-ext-host" }
+arboard = "3.6.1"
 
 # gh #19: `signal(SIGPIPE, SIG_DFL)` - std installs Rust's ignore handler
 # and exposes no way to undo it, and hand-rolling the syscall would be more

@@ -131,6 +131,10 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# Regression rows 308 and 355 bind loopback TCP through tokio (gh #684).
+tokio = { workspace = true, features = ["net"] }
+
 [[test]]
 name = "regressions"
 path = "tests/regressions/mod.rs"
@@ -187,7 +191,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"
-tokio = { version = "1", features = ["full"] }
+# Gh #684: the workspace base is the feature set wasm32-wasip2 accepts.
+# Native crates add fs/net/process/rt-multi-thread/full in their
+# target-gated table; inherited features only add up.
+tokio = { version = "1", default-features = false, features = ["sync", "macros", "io-util", "rt", "time"] }
 # HTTP/1.1 only, deliberately (gh #642): nothing in production speaks h2 -
 # every client endpoint (registries, providers, OAuth, MCP) negotiates 1.1,
 # and the inbound `serve-http` capability is its own TcpListener. Leaving
@@ -287,7 +294,9 @@ wasmtime = { version = "50.0.5", default-features = false, features = [
     "runtime",
     "parallel-compilation",
 ] }
-proptest = "1"
+# Gh #684: the default fork/timeout features pull wait-timeout, which has no
+# wasm build. No test config in the tree sets fork or timeout.
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

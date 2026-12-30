@@ -189,6 +189,8 @@ pub(crate) enum WaitOutcome {
     /// Nothing arrived in the window.
     Timeout,
     /// A `KEY_EVENT` is pending: a `read_stdin` call will return promptly.
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
+    // built only by the unix and Windows backends
     Key,
     /// The console's buffer changed size; the terminal should re-query and
     /// repaint now rather than on its next tick.

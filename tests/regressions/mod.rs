@@ -461,3 +461,7 @@ mod checks_that_check_754;
 // Gh #682: the web target is in development, and its four ids stay deferred.
 #[path = "682-web-target-status.rs"]
 mod web_target_status_682;
+
+// Gh #684: the wasm-safe workspace dependency base, proptest features, and the web-check gate.
+#[path = "684-native-deps-and-web-check.rs"]
+mod native_deps_and_web_check_684;

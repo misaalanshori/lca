@@ -449,6 +449,26 @@ jobs:
           LCA_REQUIRE_WASM: "1"
         run: cargo nextest run -p lca-cli --test e2e_webfetch --failure-output immediate
 
+  # Verifies: docs/testing-plan.md section 13. The portable crates must keep
+  # type-checking for the browser build's target.
+  web-check:
+    name: web target checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain and the web target
+        run: |
+          rustup set profile minimal
+          rustup target add wasm32-wasip2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          key: web-check
+      - name: The portable crates check for wasm32-wasip2
+        shell: bash
+        run: bash scripts/web-check.sh
+
   # Verifies: docs/release-policy.md (the artifact matrix), NFR-8, NFR-9,
   # NFR-10; docs/testing-plan.md section 13. The six release targets were
   # the last surface nothing built until release time - the same class as

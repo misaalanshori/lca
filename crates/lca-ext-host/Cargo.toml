@@ -41,8 +41,11 @@ openai-compatible = { path = "../../extensions/openai-compatible" }
 compaction-default = { path = "../../extensions/compaction-default" }
 lca-ext-native = { path = "../lca-ext-native" }
 lca-testkit = { path = "../lca-testkit" }
-tokio.workspace = true
 tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# tests/provider/identity.rs runs a multi-thread runtime (gh #684).
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

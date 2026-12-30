@@ -1,0 +1,13 @@
+# The portable crates the web target checks for wasm32-wasip2 (gh #684).
+# One crate per line, followed by any features to turn on. `#` starts a
+# comment. The list only grows: a crate joins it in the change that ports it.
+lca-config
+lca-debug
+lca-protocol
+lca-ext-abi
+lca-permissions
+lca-provider
+lca-session
+lca-tui
+lca-wire-openai
+lca-wire-anthropic

@@ -29,13 +29,16 @@ serde_json.workspace = true
 toml.workspace = true
 similar.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Gh #684: attachments and instructions use tokio::fs; wasm keeps the base.
+tokio = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 toml.workspace = true
 proptest.workspace = true
 compaction-default = { path = "../../extensions/compaction-default" }
 lca-testkit = { path = "../lca-testkit" }
 tracing-subscriber.workspace = true
-lca-ext-host = { path = "../lca-ext-host" }
 lca-ext-native = { path = "../lca-ext-native" }
 conformance = { path = "../../extensions/conformance" }
 # Gh #194: the live stream-guard rows drive the real `stream-guard` handle.
@@ -47,6 +50,11 @@ time-aware = { path = "../../extensions/time-aware" }
 # no MCP dependency at run time, which is the decoupling the phase pins.
 lca-mcp = { path = "../lca-mcp" }
 serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# lca-ext-host carries Wasmtime's tokio features, which do not build on wasm
+# (gh #684).
+lca-ext-host = { path = "../lca-ext-host" }
 
 [lints]
 workspace = true

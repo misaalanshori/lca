@@ -305,6 +305,21 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Changed
+- **The portable crates keep type-checking for `wasm32-wasip2`** (gh #684):
+  the workspace `tokio` base is the wasm-safe feature set (`sync`, `macros`,
+  `io-util`, `rt`, `time`), native crates add extra features and native-only
+  dependencies (`hyper`, `rustls`, `arboard`, `lca-ext-host`, `tokio-rustls`)
+  in `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`, and
+  `proptest` drops its default `fork`/`timeout` features. The architecture test
+  now sees target-gated and renamed dependencies, and the new `web-check` CI
+  job runs `scripts/web-check.sh` over the ten portable crates in
+  `scripts/web-crates.txt`. Pinned by
+  `a_dependency_in_a_target_table_is_still_an_edge`,
+  `a_renamed_dependency_is_reported_by_its_real_name`,
+  `the_workspace_tokio_base_is_the_wasm_safe_feature_set`,
+  `the_workspace_proptest_dependency_has_no_fork_or_timeout`, and
+  `the_web_check_job_exists_and_checks_the_portable_crates`; docs
+  `docs/platform-notes.md`, `docs/testing-plan.md`, `CONTRIBUTING.md`.
 - **A proxy variable set to a value LCA cannot use now stops the request and
   names the variable instead of silently connecting directly** (gh #733). This
   covers `https://` and SOCKS proxies, unknown schemes, malformed addresses and

@@ -80,6 +80,11 @@ currently ABI `0.7`); the crates are internal structure.
 - New dependencies need a written justification (what it does, why
   writing it is worse, transitive footprint) plus a row in the SRDD
   dependency table.
+- Native-only dependencies (and `tokio` features beyond the workspace
+  base) go in `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]`
+  (or the matching `dev-dependencies` table), never in a Cargo feature;
+  `scripts/web-check.sh` checks the portable crates in
+  `scripts/web-crates.txt` for `wasm32-wasip2`.
 
 ## Issues and pull requests
 

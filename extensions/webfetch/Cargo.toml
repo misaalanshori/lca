@@ -33,5 +33,9 @@ lca-permissions = { path = "../../crates/lca-permissions" }
 lca-tools = { path = "../../crates/lca-tools" }
 lca-testkit = { path = "../../crates/lca-testkit" }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# tests/consent.rs runs a multi-thread runtime (gh #684).
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
 [lints]
 workspace = true

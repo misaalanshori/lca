@@ -33,13 +33,34 @@ fn workspace_crates() -> Vec<(String, PathBuf)> {
     found
 }
 
-fn dependency_names(manifest: &Path) -> Vec<String> {
-    let doc: toml::Table =
-        toml::from_str(&std::fs::read_to_string(manifest).expect("read")).expect("manifest parses");
-    doc.get("dependencies")
-        .and_then(toml::Value::as_table)
-        .map(|table| table.keys().cloned().collect())
-        .unwrap_or_default()
+fn manifest_doc(manifest: &Path) -> toml::Table {
+    toml::from_str(&std::fs::read_to_string(manifest).expect("read")).expect("manifest parses")
+}
+
+/// Every dependency a manifest declares in `kinds`, in plain and
+/// `[target.'cfg(..)']` tables alike, by real package name.
+fn declared(doc: &toml::Table, kinds: &[&str]) -> Vec<(String, toml::Value)> {
+    let targets = doc.get("target").and_then(toml::Value::as_table);
+    let per_target = targets
+        .into_iter()
+        .flat_map(|t| t.values())
+        .filter_map(toml::Value::as_table);
+    std::iter::once(doc)
+        .chain(per_target)
+        .flat_map(|table| {
+            kinds
+                .iter()
+                .filter_map(move |kind| table.get(*kind)?.as_table())
+        })
+        .flat_map(|deps| deps.iter())
+        .map(|(key, spec)| {
+            let real = spec
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(key);
+            (real.to_string(), spec.clone())
+        })
+        .collect()
 }
 
 #[test]
@@ -48,9 +69,10 @@ fn only_the_sdk_and_the_binary_depend_on_the_core() {
         if name == "lca-core" {
             continue;
         }
-        if dependency_names(&manifest)
+        let doc = manifest_doc(&manifest);
+        if declared(&doc, &["dependencies"])
             .iter()
-            .any(|dep| dep == "lca-core")
+            .any(|(dep, _)| dep == "lca-core")
         {
             assert!(
                 matches!(name.as_str(), "lca-cli" | "lca-sdk" | "lca-ui"),
@@ -66,10 +88,11 @@ fn nothing_depends_on_the_binary() {
         if name == "lca-cli" {
             continue;
         }
+        let doc = manifest_doc(&manifest);
         assert!(
-            !dependency_names(&manifest)
+            !declared(&doc, &["dependencies"])
                 .iter()
-                .any(|dep| dep == "lca-cli"),
+                .any(|(dep, _)| dep == "lca-cli"),
             "{name} depends on lca-cli; nothing may"
         );
     }
@@ -87,25 +110,24 @@ fn the_mcp_subsystem_does_not_depend_on_the_core_or_the_binary() {
         .into_iter()
         .find(|(name, _)| name == "lca-mcp")
         .expect("lca-mcp exists");
-    let doc: toml::Table =
-        toml::from_str(&std::fs::read_to_string(&manifest).expect("read")).expect("parse");
+    let doc = manifest_doc(&manifest);
     // Runtime AND dev edges: a test-only `lca-core` edge would mean the
     // subsystem's tests reach into the agent loop, which is the same
     // inversion one layer down.
-    for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        let deps = doc.get(table).and_then(toml::Value::as_table);
-        let Some(deps) = deps else { continue };
-        // `lca-ui` and `lca-tui` join the list at gh #418 Phase B: the manager
-        // moved into this crate, and it must stay renderable-free - it answers
-        // with a notice string and the host decides how to show it. A UI edge
-        // would also make `lca-ui -> ... -> lca-mcp` a cycle in waiting.
-        for forbidden in ["lca-core", "lca-cli", "lca-ui", "lca-tui"] {
-            assert!(
-                !deps.contains_key(forbidden),
-                "lca-mcp carries `{forbidden}` in [{table}]; the MCP subsystem must sit below \
-                 the agent loop and stay UI-free (gh #418 Phases A/B)"
-            );
-        }
+    let deps = declared(
+        &doc,
+        &["dependencies", "dev-dependencies", "build-dependencies"],
+    );
+    // `lca-ui` and `lca-tui` join the list at gh #418 Phase B: the manager
+    // moved into this crate, and it must stay renderable-free - it answers
+    // with a notice string and the host decides how to show it. A UI edge
+    // would also make `lca-ui -> ... -> lca-mcp` a cycle in waiting.
+    for forbidden in ["lca-core", "lca-cli", "lca-ui", "lca-tui"] {
+        assert!(
+            !deps.iter().any(|(dep, _)| dep == forbidden),
+            "lca-mcp carries `{forbidden}` in its manifest; the MCP subsystem must sit below \
+             the agent loop and stay UI-free (gh #418 Phases A/B)"
+        );
     }
 }
 
@@ -116,18 +138,48 @@ fn the_bottom_layer_has_no_workspace_dependencies() {
             .into_iter()
             .find(|(name, _)| name == bottom)
             .unwrap_or_else(|| panic!("{bottom} exists"));
-        let doc: toml::Table =
-            toml::from_str(&std::fs::read_to_string(&manifest).expect("read")).expect("parse");
-        let deps = doc
-            .get("dependencies")
-            .and_then(toml::Value::as_table)
-            .cloned()
-            .unwrap_or_default();
-        for (dep, spec) in deps {
+        let doc = manifest_doc(&manifest);
+        for (dep, spec) in declared(&doc, &["dependencies"]) {
             assert!(
                 spec.get("path").is_none(),
                 "{bottom} depends on the workspace path {dep}; the bottom layer must not"
             );
         }
     }
+}
+
+#[test]
+fn a_dependency_in_a_target_table_is_still_an_edge() {
+    let doc: toml::Table = toml::from_str(
+        r#"
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lca-core = { path = "../lca-core" }
+"#,
+    )
+    .expect("fixture manifest parses");
+    let deps = declared(&doc, &["dependencies"]);
+    assert!(
+        deps.iter().any(|(dep, _)| dep == "lca-core"),
+        "a dependency gated by a target table is still an edge: {deps:?}"
+    );
+}
+
+#[test]
+fn a_renamed_dependency_is_reported_by_its_real_name() {
+    let doc: toml::Table = toml::from_str(
+        r#"
+[dependencies]
+not-the-name = { package = "lca-core", path = "../lca-core" }
+"#,
+    )
+    .expect("fixture manifest parses");
+    let deps = declared(&doc, &["dependencies"]);
+    assert!(
+        deps.iter().any(|(dep, _)| dep == "lca-core"),
+        "a renamed dependency is reported by its package name: {deps:?}"
+    );
+    assert!(
+        !deps.iter().any(|(dep, _)| dep == "not-the-name"),
+        "a renamed dependency must not hide behind its key: {deps:?}"
+    );
 }
