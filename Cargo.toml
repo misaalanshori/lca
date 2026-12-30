@@ -208,6 +208,8 @@ hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", 
 # pins the address it already checked so hyper cannot re-resolve to a local
 # address between the check and the connect; see capabilities.rs and ADR-0025.
 tower-service = "0.3"
+# http - method, URL and header types of the transport trait; hyper re-exports the same ones.
+http = "1"
 http-body-util = "0.1"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-roots", "logging", "tls12"] }
 # rustls + webpki-roots direct (gh #94): the engine's additive trust-anchor

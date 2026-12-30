@@ -5,7 +5,7 @@
 //! user-visible half (a `net` hostname resolving into a local range is
 //! refused and recorded as a rebinding case); the pinning itself is guarded
 //! by the unit test `a_pinned_host_resolves_to_the_checked_address` beside
-//! the resolver in `crates/lca-tools/src/capabilities.rs`, which cannot move
+//! the resolver in `crates/lca-tools/src/transport/native/pins.rs`, which cannot move
 //! here because the resolver is private.
 //!
 //! Verifies: FR-PERM-13, ADR-0025 (defect 7).

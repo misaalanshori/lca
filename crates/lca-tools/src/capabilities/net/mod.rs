@@ -1,6 +1,8 @@
 //! The net capability's routing, consent and exchange (gh #629 split this
 //! file by subject when it reached gate 11's ceiling: `body.rs` owns the
-//! streaming read and its checkout guard, `oauth.rs` owns the loopback flow).
+//! streaming read and its checkout guard, `oauth.rs` owns the loopback flow,
+//! `admit.rs` owns the decision and exchange and `hostname.rs` the name-only
+//! check a browser transport needs; gh #686).
 //!
 //! Behaviour unchanged by the split: every public path is
 //! `lca_tools::Capabilities::<name>` as before, and the module is the same
@@ -40,6 +42,15 @@ pub(super) fn is_local_name(host: &str) -> bool {
         || lower.ends_with(".local")
 }
 
+/// `None` when `limit` passed first. The only timer in the network path;
+/// #688 changes this line to `rt::timeout`.
+pub(super) async fn within<F: std::future::Future>(
+    limit: std::time::Duration,
+    future: F,
+) -> Option<F::Output> {
+    tokio::time::timeout(limit, future).await.ok()
+}
+
 /// How one request may ask for consent: the two facts that travel together.
 ///
 /// `may_ask` is a property of the *call* (gh #302) and `deadline` is the caller's
@@ -60,7 +71,7 @@ pub(super) struct Ask<'a> {
 impl Ask<'static> {
     /// Never ask: a provider probe or a retry after an approval, where a second
     /// modal cannot fix the refusal it just got.
-    const DENY: Ask<'static> = Ask {
+    pub(super) const DENY: Ask<'static> = Ask {
         may_ask: false,
         deadline: None,
         stop: None,
@@ -76,7 +87,9 @@ impl Ask<'static> {
     }
 }
 
+mod admit;
 mod body;
+mod hostname;
 mod oauth;
 pub(crate) use body::{DEFAULT_BODY_READ_TIMEOUT, DEFAULT_HEADER_TIMEOUT};
 pub(crate) use oauth::OAuthFlow;
@@ -100,7 +113,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_once(method, url, headers, body, Ask::DENY, None)
+        self.request(method, url, headers, body, Ask::DENY, None, None)
     }
 
     /// [`Self::net_request`] with a stop flag: cancelling it drops the
@@ -117,7 +130,7 @@ impl Capabilities {
             stop: Some(stop),
             ..Ask::DENY
         };
-        self.net_request_once(method, url, headers, body, ask, None)
+        self.request(method, url, headers, body, ask, None, None)
     }
 
     /// Reach one host **for one OAuth flow only** (gh #418 Phase D, gh #632).
@@ -147,7 +160,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, Ask::DENY, Some(flow), None)
+        self.request(method, url, headers, body, Ask::DENY, Some(flow), None)
     }
 
     /// The host patterns reachable for one flow (empty outside one).
@@ -238,7 +251,7 @@ impl Capabilities {
         // dispatch, so a refusal consent cannot fix (a port pin, a
         // rebinding address) still ends in the honest denial instead of
         // looping.
-        self.net_request_once(method, url, headers, body, Ask::asking(None), None)
+        self.request(method, url, headers, body, Ask::asking(None), None, None)
     }
 
     /// [`Self::net_request_asking`] with the caller's **deadline** (gh #634).
@@ -259,270 +272,15 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_once(method, url, headers, body, Ask::asking(deadline), None)
-    }
-
-    /// [`Self::net_request`] with the consent budget made explicit: the
-    /// retry after an approval passes `false` and can only ever deny.
-    fn net_request_once(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<&[u8]>,
-        ask: Ask<'_>,
-        flow: Option<FlowId>,
-    ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, ask, flow, None)
-    }
-
-    /// The real dispatch. `flow` names the one flow whose host set is admitted
-    /// (gh #418 Phase D); every other caller passes `None`, which is what keeps a
-    /// discovered host out of ordinary traffic - and what keeps one flow's hosts
-    /// out of another's (gh #632).
-    #[allow(clippy::too_many_arguments)] // one dispatch seam: the approved pattern rides the retry (gh #717).
-    fn net_request_with(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<&[u8]>,
-        ask: Ask<'_>,
-        flow: Option<FlowId>,
-        approved: Option<&lca_permissions::NetPattern>,
-    ) -> Result<u32, CapabilityError> {
-        // Gh #302: "declared with no hosts" is the consent-first shape
-        // (webfetch ships exactly that), so declaration is the gate here,
-        // not a non-empty host list. A sandbox that never declared `net`
-        // or `net-local` still gets the flat NotGranted refusal.
-        if !self.grants.net_declared
-            && self.grants.net.is_empty()
-            && self.grants.net_local.is_empty()
-            && self.live_adhoc_net().is_empty()
-        {
-            return Err(self.refused(
-                "net",
-                url,
-                CapabilityError::NotGranted("no network capability declared".to_string()),
-            ));
-        }
-        let uri: hyper::Uri = url.parse().map_err(|err| {
-            self.refused(
-                "net",
-                url,
-                CapabilityError::Invalid(format!("bad url: {err}")),
-            )
-        })?;
-        let scheme = uri.scheme_str().unwrap_or("").to_string();
-        let host = uri
-            .host()
-            .ok_or_else(|| {
-                self.refused(
-                    "net",
-                    url,
-                    CapabilityError::Invalid("url has no host".into()),
-                )
-            })?
-            .to_ascii_lowercase();
-        let port = match uri.port_u16() {
-            Some(port) => port,
-            None if scheme == "https" => 443,
-            None if scheme == "http" => 80,
-            None => {
-                return Err(self.refused(
-                    "net",
-                    url,
-                    CapabilityError::Invalid("url scheme needs an explicit port".into()),
-                ));
-            }
-        };
-        // Gh #733: an unusable proxy stops the request before any DNS check or
-        // consent question. `Invalid` is not retried by providers.
-        self.proxies
-            .endpoint_for(&scheme, &host, port)
-            .map_err(|err| CapabilityError::Invalid(err.to_string()))?;
-
-        // Tier1: named hosts (`net` grants plus ad hoc attachments, plus the
-        // OAuth flow's own discovered hosts when this *is* the flow).
-        let declared_hit = self.grants.net.iter().find(|p| p.matches_host(&host));
-        let mut adhoc = self.live_adhoc_net();
-        if let Some(flow) = flow {
-            for pattern in self.oauth_flow_hosts(flow) {
-                if !adhoc.contains(&pattern) {
-                    adhoc.push(pattern);
-                }
-            }
-        }
-        if let Some(approved) = approved
-            && !adhoc.contains(approved)
-        {
-            adhoc.push(approved.clone());
-        }
-        let adhoc_hit = adhoc.iter().find(|p| p.matches_host(&host));
-        if let Some(pattern) = declared_hit.or(adhoc_hit) {
-            let is_adhoc = adhoc_hit.is_some();
-            // A bracketed IPv6 literal (`[::1]`, how a URL spells one) has to
-            // lose its brackets before it can be parsed as an address; without
-            // that, a loopback IdP reached as `http://[::1]:PORT` was refused
-            // plain http even though `localhost` was granted (gh #418 Phase D,
-            // found by the portable-host fallback in the two-host test).
-            let local_named = is_local_name(&host);
-            let adhoc_local = is_adhoc && local_named;
-            if scheme != "https" && !adhoc_local {
-                return Err(self.refused(
-                    "net",
-                    url,
-                    CapabilityError::Permission(format!(
-                        "`net` grants HTTPS only (refused {scheme} to {host})"
-                    )),
-                ));
-            }
-            if !adhoc_local && !pattern.matches(&host, port) {
-                // The hostname matched but the port did not: FR-PERM-5's
-                // deny-and-record for a mismatched target.
-                return Err(self.refused(
-                    "net",
-                    url,
-                    CapabilityError::Permission(format!(
-                        "port {port} on {host} is not granted by `{}`",
-                        // reconstruct the pattern text for the record
-                        host
-                    )),
-                ));
-            }
-            if !adhoc_local {
-                // An ad hoc grant naming a literal local address consented
-                // to that address (FR-PERM-16); a hostname grant gets the
-                // rebinding check (FR-PERM-13), recorded distinctly.
-                let addrs = self.resolve_addrs(&host, port)?;
-                if addrs.iter().any(|addr| is_local_address(*addr)) {
-                    return Err(self.refused(
-                        "net",
-                        url,
-                        CapabilityError::Permission(format!(
-                            "rebinding: {host} resolves to a local address"
-                        )),
-                    ));
-                }
-                // Connect to the address just checked, not a fresh lookup.
-                self.pin(&host, &addrs);
-            }
-            return self.http_exchange(method, url, headers, body, ask.stop);
-        }
-
-        // Tier2: local network.
-        if scheme != "http" && scheme != "https" {
-            return Err(self.refused(
-                "net-local",
-                url,
-                CapabilityError::Permission("net-local grants HTTP or HTTPS only".into()),
-            ));
-        }
-        // Declared-but-unmatched targets are ordinary denials
-        // (FR-PERM-5); the recorded capability is whichever family this
-        // sandbox declared, so an IP literal with only `net` granted is
-        // a `net` denial, not a phantom `net-local` one. Only "no grant
-        // family at all" reached the top's NotGranted.
-        let capability = if self.grants.net_local.is_empty() {
-            "net"
-        } else {
-            "net-local"
-        };
-        if self.grants.net_local.iter().any(|p| p.matches_name(&host)) {
-            return self.http_exchange(method, url, headers, body, ask.stop);
-        }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            let ip = normalize_ip(ip);
-            if self.grants.net_local.iter().any(|p| p.matches_ip(ip))
-                || (is_local_address(ip)
-                    // An ad hoc grant naming a literal local address
-                    // consented to that address (FR-PERM-16): host match
-                    // only, exactly like tier1's ad hoc local rule.
-                    && adhoc.iter().any(|p| p.matches_host(&host)))
-            {
-                return self.http_exchange(method, url, headers, body, ask.stop);
-            }
-            // Gh #302: consent covers an ungranted local target too -
-            // it is the same "nothing covers this" case as tier 1's tail,
-            // reached by a different route.
-            if ask.may_ask
-                && let Some(approved) = self.consent_to_host(&host, port, ask)
-            {
-                // The retry keeps the same admission set: an approval must not
-                // silently narrow an OAuth flow's reach (gh #418 Phase D).
-                return self.net_request_with(
-                    method,
-                    url,
-                    headers,
-                    body,
-                    Ask {
-                        may_ask: false,
-                        ..ask
-                    },
-                    flow,
-                    Some(&approved),
-                );
-            }
-            return Err(self.refused(
-                capability,
-                url,
-                CapabilityError::Permission(format!("{ip} matches no granted local range")),
-            ));
-        }
-        if !self.grants.net_local.is_empty() {
-            // A name that will not resolve inside the local space is a
-            // plain denial, not an I/O failure (FR-PERM-5).
-            let addrs = self.resolve_addrs(&host, port).unwrap_or_default();
-            if addrs.is_empty() {
-                return Err(self.refused(
-                    capability,
-                    url,
-                    CapabilityError::Permission(format!(
-                        "cannot resolve {host} to a granted local address"
-                    )),
-                ));
-            }
-            if !addrs.is_empty()
-                && addrs
-                    .iter()
-                    .all(|addr| self.grants.net_local.iter().any(|p| p.matches_ip(*addr)))
-            {
-                self.pin(&host, &addrs);
-                return self.http_exchange(method, url, headers, body, ask.stop);
-            }
-            return Err(self.refused(
-                capability,
-                url,
-                CapabilityError::Permission(format!(
-                    "{host} resolves outside the granted local ranges"
-                )),
-            ));
-        }
-        // Gh #302: nothing covers this host. Where a prompt is reachable
-        // this is where the user gets to attach it (FR-PERM-16) instead of
-        // reading a dead end; headless and deny-rule paths answer "no" and
-        // fall through to exactly the refusal above.
-        if ask.may_ask
-            && let Some(approved) = self.consent_to_host(&host, port, ask)
-        {
-            return self.net_request_with(
-                method,
-                url,
-                headers,
-                body,
-                Ask {
-                    may_ask: false,
-                    ..ask
-                },
-                flow,
-                Some(&approved),
-            );
-        }
-        Err(self.refused(
-            capability,
+        self.request(
+            method,
             url,
-            CapabilityError::Permission(format!("{host}:{port} matches no granted pattern")),
-        ))
+            headers,
+            body,
+            Ask::asking(deadline),
+            None,
+            None,
+        )
     }
 
     /// Ask for one host's consent through the permission layer's own
@@ -647,108 +405,6 @@ impl Capabilities {
                 .map_err(|err| CapabilityError::Io(format!("cannot resolve {host}: {err}")));
         }
         super::resolve_addrs(host, port)
-    }
-
-    /// Execute the HTTP exchange and park the buffered response in the
-    /// handle table.
-    fn http_exchange(
-        &self,
-        method: &str,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: Option<&[u8]>,
-        stop: Option<&crate::CancelFlag>,
-    ) -> Result<u32, CapabilityError> {
-        log_http_request(method, url, headers, body);
-        let started = std::time::Instant::now();
-        let http_method = hyper::Method::from_bytes(method.as_bytes())
-            .map_err(|err| CapabilityError::Invalid(format!("bad method {method}: {err}")))?;
-        let mut builder = hyper::Request::builder().method(http_method).uri(url);
-        let mut has_user_agent = false;
-        for (key, value) in headers {
-            if key.eq_ignore_ascii_case("user-agent") {
-                has_user_agent = true;
-            }
-            let name = hyper::header::HeaderName::from_bytes(key.as_bytes())
-                .map_err(|err| CapabilityError::Invalid(format!("bad header name {key}: {err}")))?;
-            let value =
-                hyper::header::HeaderValue::from_bytes(value.as_bytes()).map_err(|err| {
-                    CapabilityError::Invalid(format!("bad header value for {key}: {err}"))
-                })?;
-            builder = builder.header(name, value);
-        }
-        // V2 (ADR-0031): one generic User-Agent at the net gate when the
-        // caller sets none. Traffic hygiene, not provider semantics, so it
-        // lives here rather than in each extension.
-        if !has_user_agent {
-            builder = builder.header(hyper::header::USER_AGENT, default_user_agent());
-        }
-        let mut request = builder
-            .body(Full::new(hyper::body::Bytes::copy_from_slice(
-                body.unwrap_or(&[]),
-            )))
-            .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
-        self.proxies
-            .prepare(&mut request)
-            .map_err(|err| CapabilityError::Invalid(err.to_string()))?;
-        // Gh #629 §1: the head is bounded. A peer that accepts the connection
-        // and never answers used to block this thread forever (the request
-        // future has no deadline of its own), which is a capability an
-        // extension can be wedged on. The body keeps its own, longer clock.
-        let deadline = self.http_header_timeout();
-        let response = match self.drive_cancellable(stop, async {
-            tokio::time::timeout(deadline, self.client.request(request)).await
-        }) {
-            Ok(Ok(Ok(response))) => response,
-            Ok(Err(_elapsed)) => {
-                return Err(CapabilityError::Timeout(format!(
-                    "no response headers within {}s",
-                    deadline.as_secs()
-                )));
-            }
-            Ok(Ok(Err(err))) => {
-                // hyper's Display stops at "client error (Connect)"; walk the
-                // source chain so the actual connect/TLS cause is visible
-                // (a pinned-DNS failure and a refused socket look identical
-                // otherwise).
-                let mut chain = err.to_string();
-                let mut source = std::error::Error::source(&err);
-                while let Some(cause) = source {
-                    chain.push_str(": ");
-                    chain.push_str(&cause.to_string());
-                    source = cause.source();
-                }
-                return Err(CapabilityError::Io(format!("request failed: {chain}")));
-            }
-            Err(cancelled) => return Err(cancelled),
-        };
-        let status = response.status().as_u16();
-        let response_headers = response
-            .headers()
-            .iter()
-            .map(|(key, value)| {
-                (
-                    key.as_str().to_string(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect::<Vec<_>>();
-        log_http_response(status, started.elapsed().as_millis(), &response_headers);
-        // The head arrives before the body does: nothing is buffered
-        // here, the reader pulls frames as the server sends them
-        // (capability catalog: streaming body reader).
-        let mut table = lock(&self.handles);
-        let id = table.allocate()?;
-        table.entries.insert(
-            id,
-            HandleEntry::Response {
-                status,
-                headers: response_headers,
-                body: ResponseBody::Live(Box::new(response.into_body())),
-                owner: 0,
-            },
-        );
-        Ok(id)
     }
 
     /// The response's HTTP status.

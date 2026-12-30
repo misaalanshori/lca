@@ -69,3 +69,7 @@ A future move to a resolver with caching or Happy Eyeballs must preserve the
 request, which would make the custom resolver unnecessary. Evidence that pinning
 breaks a legitimate provider whose DNS rotates addresses *within* a single
 request, which the fallback (re-pin on the next request) should already cover.
+
+## Annotation, 2026-12-30 (gh #686)
+
+The pin belongs to the native transport. A browser hides the addresses of a name, so the web build decides on the host name alone and refuses names and literals that are local by their spelling. A public name that points at a private address passes there.

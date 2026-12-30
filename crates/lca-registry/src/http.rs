@@ -1,53 +1,51 @@
-//! The HTTP stack the resolvers share (S3's ceiling split): one hyper client and
-//! the plain GET, with its shipped timeout and cap (gh #355).
-//!
-//! The proxy rules are in `proxy.rs` and the OCI protocol in `oci.rs` (gh #561):
-//! this file is the client every fetch in the crate is built on, and the one plain
-//! GET the update check, the release feed, the installer and the catalog all use.
+//! The HTTP stack the resolvers share (S3's ceiling split, gh #561): one
+//! transport client and the plain GET with its shipped timeout and cap
+//! (gh #355). Gh #686 moved the HTTP exchange behind `lca_tools::transport`;
+//! this crate keeps only the OCI/plain-GET rules above it.
+
+use std::sync::Arc;
+
+use http::{HeaderMap, Method, StatusCode, Uri};
+use lca_tools::transport::{BodySource, HttpTransport, OutboundRequest};
 
 use super::Error;
-use super::proxy::{Proxies, ProxyTcp};
 
-/// Refuse an unusable proxy before `client.request`; hyper's connect error
-/// stops at "client error (Connect)", so this text is the readable one
-/// (gh #733).
-pub(super) fn through_proxy<B>(request: &mut hyper::Request<B>) -> Result<(), Error> {
-    Proxies::from_env()
-        .prepare(request)
-        .map_err(|err| Error::Fetch(err.to_string()))
+/// One transport-backed client over `lca_tools::transport`.
+pub(super) struct Client(Arc<dyn HttpTransport>);
+
+/// One response head and its streaming body.
+pub(super) struct Reply {
+    pub(super) status: StatusCode,
+    pub(super) headers: http::HeaderMap,
+    pub(super) body: Box<dyn BodySource>,
 }
 
-// ---------------------------------------------------------------------------
-// HTTP: one client, the existing stack (the closed list's fallback for
-// OCI: direct distribution calls over hyper)
-// ---------------------------------------------------------------------------
+impl Client {
+    /// One plain GET through the transport, with no redirect following.
+    pub(super) async fn get(&self, url: &str, headers: HeaderMap) -> Result<Reply, String> {
+        let uri: Uri = url.parse().map_err(|err| format!("{url}: {err}"))?;
+        self.0.preflight(&uri)?;
+        let request = OutboundRequest {
+            method: Method::GET,
+            url: uri,
+            headers,
+            body: Vec::new(),
+            checked_addresses: Vec::new(),
+        };
+        let response = self.0.start(request).await.map_err(|err| err.to_string())?;
+        let status = StatusCode::from_u16(response.status)
+            .map_err(|err| format!("{url}: bad response status: {err}"))?;
+        Ok(Reply {
+            status,
+            headers: response.headers,
+            body: response.body,
+        })
+    }
+}
 
-pub(super) type HttpsClient = hyper_util::client::legacy::Client<
-    hyper_rustls::HttpsConnector<ProxyTcp>,
-    http_body_util::Full<hyper::body::Bytes>,
->;
-
-pub(super) fn http_client() -> Result<HttpsClient, Error> {
-    let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
-    // The wrapped connector must accept `https`: hyper-rustls's `build()`
-    // clears this on a connector it creates, but `wrap_connector` leaves a
-    // caller-supplied one as-is, and the default `enforce_http` rejects the
-    // scheme before TLS is considered.
-    http.enforce_http(false);
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http() // http carries local/dev registries and the tests' loopback servers;
-        // production refs are https (SRDD: fetched over HTTPS)
-        .enable_http1()
-        // gh #308: the proxy layer sits under rustls, over the plain
-        // connector - the same placement and the same env rules the `net`
-        // capability client uses (gh #145), so one environment variable
-        // routes both.
-        .wrap_connector(ProxyTcp::new(http, Proxies::from_env()));
-    Ok(
-        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-            .build(https),
-    )
+/// The client every fetch in the crate is built on.
+pub(super) fn http_client() -> Client {
+    Client(lca_tools::transport::default_transport())
 }
 
 /// How long one `plain_get` may take, end to end (gh #355).
@@ -102,30 +100,29 @@ pub async fn plain_get_within_capped(
         .unwrap_or(url)
         .to_string();
     let work = async {
-        let client = http_client()?;
-        let mut request = hyper::Request::builder()
-            .method(hyper::Method::GET)
-            .uri(url)
-            .header(
-                hyper::header::USER_AGENT,
-                concat!("lca/", env!("CARGO_PKG_VERSION")),
-            )
-            .header(hyper::header::ACCEPT, "application/json")
-            .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-            .map_err(|err| Error::Fetch(err.to_string()))?;
-        through_proxy(&mut request)?;
+        let client = http_client();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::USER_AGENT,
+            http::HeaderValue::from_str(concat!("lca/", env!("CARGO_PKG_VERSION")))
+                .map_err(|err| Error::Fetch(err.to_string()))?,
+        );
+        headers.insert(
+            http::header::ACCEPT,
+            http::HeaderValue::from_static("application/json"),
+        );
         let response = client
-            .request(request)
+            .get(url, headers)
             .await
             .map_err(|err| Error::Fetch(format!("GET {host}: {err}")))?;
-        let status = response.status();
+        let status = response.status;
         if !status.is_success() {
             return Err(Error::Fetch(format!("GET {url} answered {status}")));
         }
         // A declared length over the cap is refused before reading a byte.
         if let Some(length) = response
-            .headers()
-            .get(hyper::header::CONTENT_LENGTH)
+            .headers
+            .get(http::header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|text| text.parse::<u64>().ok())
             && length > max_bytes as u64
@@ -136,14 +133,14 @@ pub async fn plain_get_within_capped(
         // endless body is cut off at the limit instead of being collected in
         // full and then judged (which is what let a hostile mirror exhaust
         // memory, gh #355).
-        use http_body_util::BodyExt as _;
-        let mut body = response.into_body();
+        let mut body = response.body;
         let mut collected: Vec<u8> = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame = frame.map_err(|err| Error::Fetch(format!("GET {host}: {err}")))?;
-            let Some(chunk) = frame.data_ref() else {
-                continue; // trailers and the like carry no payload
-            };
+        loop {
+            let chunk = body
+                .next_chunk(max_bytes.saturating_sub(collected.len()).max(1))
+                .await
+                .map_err(|err| Error::Fetch(format!("GET {host}: {err}")))?;
+            let Some(chunk) = chunk else { break };
             if collected.len() + chunk.len() > max_bytes {
                 return Err(too_large(
                     url,
@@ -151,7 +148,7 @@ pub async fn plain_get_within_capped(
                     max_bytes,
                 ));
             }
-            collected.extend_from_slice(chunk);
+            collected.extend_from_slice(&chunk);
         }
         Ok(collected)
     };

@@ -8,7 +8,7 @@
 //! answer later through `wait`/`take`; redirects are never followed.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -185,17 +185,6 @@ impl Browse {
     }
 }
 
-fn chain_text(err: &dyn std::error::Error) -> String {
-    let mut text = err.to_string();
-    let mut source = err.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    text
-}
-
 fn normalize_host(host: &str) -> String {
     host.trim_start_matches('[')
         .trim_end_matches(']')
@@ -255,10 +244,10 @@ fn bytes_to_chars(bytes: &[u8]) -> String {
 
 fn valid_request_header(key: &str, value: &str) -> Result<(), BrowseError> {
     let name_bytes = chars_to_bytes(key, &format!("header name {key:?}"))?;
-    hyper::header::HeaderName::from_bytes(&name_bytes)
+    http::header::HeaderName::from_bytes(&name_bytes)
         .map_err(|err| BrowseError::Invalid(format!("bad header name {key}: {err}")))?;
     let value_bytes = chars_to_bytes(value, &format!("header value for {key}"))?;
-    hyper::header::HeaderValue::from_bytes(&value_bytes)
+    http::header::HeaderValue::from_bytes(&value_bytes)
         .map_err(|err| BrowseError::Invalid(format!("bad header value for {key}: {err}")))?;
     Ok(())
 }
@@ -279,25 +268,36 @@ fn resolve_addrs_for(
         .map_err(|err| BrowseError::Dns(format!("cannot resolve {host}: {err}")))
 }
 
-fn classify_request_error(err: &dyn std::error::Error) -> BrowseError {
-    let text = chain_text(err);
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("tls")
-        || lower.contains("certificate")
-        || lower.contains("handshake")
-        || lower.contains("invalid peer certificate")
-    {
-        BrowseError::Tls(format!("request failed: {text}"))
-    } else {
-        BrowseError::Io(format!("request failed: {text}"))
+fn classify_transport_error(err: crate::transport::TransportError) -> BrowseError {
+    match err {
+        crate::transport::TransportError::Connect(text) => {
+            let lower = text.to_ascii_lowercase();
+            if lower.contains("tls")
+                || lower.contains("certificate")
+                || lower.contains("handshake")
+                || lower.contains("invalid peer certificate")
+            {
+                BrowseError::Tls(format!("request failed: {text}"))
+            } else {
+                BrowseError::Io(format!("request failed: {text}"))
+            }
+        }
+        crate::transport::TransportError::Body(text) => {
+            BrowseError::Io(format!("reading the response: {text}"))
+        }
+        crate::transport::TransportError::OpaqueRedirect => BrowseError::Io(
+            "the server redirected, and a page cannot see where to. Use the final address"
+                .to_string(),
+        ),
+        crate::transport::TransportError::Unavailable => {
+            BrowseError::Io("this build has no network: the page did not provide one".to_string())
+        }
     }
 }
 
 struct TaskContext {
     browse: Arc<Browse>,
-    client: HttpClient,
-    proxies: Proxies,
-    pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
+    transport: Arc<dyn crate::transport::HttpTransport>,
     test_resolver: Arc<Mutex<Option<TestResolver>>>,
     denials: Arc<Mutex<Vec<Denial>>>,
     state_dir: std::path::PathBuf,
@@ -392,13 +392,6 @@ async fn run_task(ctx: TaskContext) {
             }
         };
         check_resolved_addrs(&ctx, &addrs)?;
-        if parse_ip_host(&ctx.host).is_none() {
-            let entries: Vec<SocketAddr> = addrs.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
-            ctx.pins
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(ctx.host.to_ascii_lowercase(), PinnedAddress::fresh(entries));
-        }
 
         super::net::log_http_request(
             &ctx.method,
@@ -411,9 +404,9 @@ async fn run_task(ctx: TaskContext) {
             ctx.request.body.as_deref(),
         );
         let started = Instant::now();
-        let http_method = hyper::Method::from_bytes(ctx.method.as_bytes())
+        let http_method = http::Method::from_bytes(ctx.method.as_bytes())
             .map_err(|err| BrowseError::Invalid(format!("bad method {}: {err}", ctx.method)))?;
-        let mut builder = hyper::Request::builder().method(http_method).uri(&ctx.url);
+        let mut headers = http::HeaderMap::new();
         let mut has_user_agent = false;
         for (key, value) in &ctx.request.headers {
             let lower = key.to_ascii_lowercase();
@@ -432,59 +425,62 @@ async fn run_task(ctx: TaskContext) {
                 _ => {}
             }
             let name_bytes = chars_to_bytes(key, &format!("header name {key:?}"))?;
-            let name = hyper::header::HeaderName::from_bytes(&name_bytes)
+            let name = http::header::HeaderName::from_bytes(&name_bytes)
                 .map_err(|err| BrowseError::Invalid(format!("bad header name {key}: {err}")))?;
             let value_bytes = chars_to_bytes(value, &format!("header value for {key}"))?;
-            let value = hyper::header::HeaderValue::from_bytes(&value_bytes).map_err(|err| {
+            let value = http::header::HeaderValue::from_bytes(&value_bytes).map_err(|err| {
                 BrowseError::Invalid(format!("bad header value for {key}: {err}"))
             })?;
-            builder = builder.header(name, value);
+            headers.append(name, value);
         }
         if !has_user_agent {
-            builder = builder.header(hyper::header::USER_AGENT, default_user_agent());
+            let value = http::header::HeaderValue::from_str(&default_user_agent())
+                .map_err(|err| BrowseError::Invalid(format!("bad request: {err}")))?;
+            headers.insert(http::header::USER_AGENT, value);
         }
-        let mut request = builder
-            .body(Full::new(hyper::body::Bytes::copy_from_slice(
-                ctx.request.body.as_deref().unwrap_or(&[]),
-            )))
-            .map_err(|err| BrowseError::Invalid(format!("bad request: {err}")))?;
-        ctx.proxies
-            .prepare(&mut request)
-            .map_err(|err| BrowseError::Invalid(err.to_string()))?;
+        let uri: http::Uri = ctx
+            .url
+            .parse()
+            .map_err(|err| BrowseError::Invalid(format!("bad url: {err}")))?;
+        if let Err(text) = ctx.transport.preflight(&uri) {
+            return Err(BrowseError::Invalid(text));
+        }
+        let request = crate::transport::OutboundRequest {
+            method: http_method,
+            url: uri,
+            headers,
+            body: ctx.request.body.clone().unwrap_or_default(),
+            checked_addresses: addrs,
+        };
         let response = ctx
-            .client
-            .request(request)
+            .transport
+            .start(request)
             .await
-            .map_err(|err| classify_request_error(&err))?;
-        let status = response.status().as_u16();
+            .map_err(classify_transport_error)?;
+        let status = response.status;
         let headers: Vec<(String, String)> = response
-            .headers()
+            .headers
             .iter()
             .map(|(key, value)| (key.as_str().to_string(), bytes_to_chars(value.as_bytes())))
             .collect();
         super::net::log_http_response(status, started.elapsed().as_millis(), &headers);
-        use http_body_util::BodyExt as _;
-        let mut body = response.into_body();
+        let mut body = response.body;
         let mut bytes = Vec::new();
         let max_body = ctx.request.max_body_bytes;
         loop {
-            let frame = match body.frame().await {
-                Some(Ok(frame)) => frame,
-                Some(Err(err)) => {
-                    return Err(BrowseError::Io(format!("reading the response: {err}")));
-                }
-                None => break,
-            };
-            if let Ok(data) = frame.into_data() {
-                let next_len = bytes.len().saturating_add(data.len()) as u64;
-                if next_len > max_body {
-                    return Err(BrowseError::Limit(format!(
-                        "response body exceeds the {} byte limit",
-                        max_body
-                    )));
-                }
-                bytes.extend_from_slice(&data);
+            let chunk = body
+                .next_chunk(max_body as usize)
+                .await
+                .map_err(classify_transport_error)?;
+            let Some(data) = chunk else { break };
+            let next_len = bytes.len().saturating_add(data.len()) as u64;
+            if next_len > max_body {
+                return Err(BrowseError::Limit(format!(
+                    "response body exceeds the {} byte limit",
+                    max_body
+                )));
             }
+            bytes.extend_from_slice(&data);
         }
         drop(permit);
         Ok(BrowseResponse {
@@ -493,9 +489,9 @@ async fn run_task(ctx: TaskContext) {
             body: bytes,
         })
     };
-    let result = match tokio::time::timeout(Duration::from_millis(timeout_ms), future).await {
-        Ok(result) => result,
-        Err(_) => Err(BrowseError::Timeout(format!(
+    let result = match super::net::within(Duration::from_millis(timeout_ms), future).await {
+        Some(result) => result,
+        None => Err(BrowseError::Timeout(format!(
             "the request did not finish within {timeout_ms} ms"
         ))),
     };
@@ -595,7 +591,7 @@ impl Capabilities {
         url: &str,
         parameter: &str,
     ) -> Result<(String, String, String, u16, bool), BrowseError> {
-        let uri: hyper::Uri = url.parse().map_err(|err| {
+        let uri: http::Uri = url.parse().map_err(|err| {
             self.browse_refuse(parameter, BrowseError::Invalid(format!("bad url: {err}")))
         })?;
         let scheme = uri.scheme_str().unwrap_or("").to_ascii_lowercase();
@@ -744,7 +740,7 @@ impl Capabilities {
                 )),
             ));
         }
-        hyper::Method::from_bytes(request.method.as_bytes()).map_err(|err| {
+        http::Method::from_bytes(request.method.as_bytes()).map_err(|err| {
             self.browse_refuse(
                 &request.url,
                 BrowseError::Invalid(format!("bad method {}: {err}", request.method)),
@@ -857,9 +853,7 @@ impl Capabilities {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ctx = TaskContext {
             browse: self.browse.clone(),
-            client: self.client.clone(),
-            proxies: self.proxies.clone(),
-            pins: self.pins.clone(),
+            transport: self.transport.clone(),
             test_resolver: self.test_resolver.clone(),
             denials: self.denials.clone(),
             state_dir: self.roots.state_dir.clone(),
@@ -928,7 +922,7 @@ impl Capabilities {
             let remaining = deadline.saturating_duration_since(now);
             let notified = self.browse.ready.notified();
             match self.drive_cancellable(None, async move {
-                tokio::time::timeout(remaining, notified).await
+                super::net::within(remaining, notified).await
             }) {
                 Ok(_) => {}
                 Err(err) => {

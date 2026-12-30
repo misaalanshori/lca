@@ -164,7 +164,7 @@ fn host_and_port(address: &str) -> Result<(String, u16), &'static str> {
             _ => return Err("an address with an unusable port"),
         },
     };
-    if format!("http://{address}").parse::<hyper::Uri>().is_err() {
+    if format!("http://{address}").parse::<http::Uri>().is_err() {
         return Err("an address that cannot be read");
     }
     Ok((host.to_string(), port))
@@ -340,7 +340,7 @@ impl Proxies {
 
     /// Refuse an unusable proxy; add `Proxy-Authorization` to a plain-http
     /// request that goes to a proxy.
-    pub fn prepare<B>(&self, request: &mut hyper::Request<B>) -> Result<(), ProxyError> {
+    pub fn prepare<B>(&self, request: &mut http::Request<B>) -> Result<(), ProxyError> {
         let uri = request.uri();
         let scheme = uri.scheme_str().unwrap_or("").to_ascii_lowercase();
         let host = uri.host().unwrap_or("").to_ascii_lowercase();
@@ -357,12 +357,12 @@ impl Proxies {
             return Ok(());
         };
         if let Ok(mut value) =
-            hyper::header::HeaderValue::from_str(&format!("Basic {}", base64_encode(auth)))
+            http::header::HeaderValue::from_str(&format!("Basic {}", base64_encode(auth)))
         {
             value.set_sensitive(true);
             request
                 .headers_mut()
-                .insert(hyper::header::PROXY_AUTHORIZATION, value);
+                .insert(http::header::PROXY_AUTHORIZATION, value);
         }
         Ok(())
     }
@@ -622,7 +622,7 @@ mod tests {
         proxies.prepare(&mut plain).expect("plain prepare");
         let header = plain
             .headers()
-            .get(hyper::header::PROXY_AUTHORIZATION)
+            .get(http::header::PROXY_AUTHORIZATION)
             .expect("proxy auth header");
         assert_eq!(header.to_str().expect("ascii"), "Basic dXNlcjpwQHNz");
         assert!(header.is_sensitive(), "the header is marked sensitive");
@@ -635,7 +635,7 @@ mod tests {
         assert!(
             secure
                 .headers()
-                .get(hyper::header::PROXY_AUTHORIZATION)
+                .get(http::header::PROXY_AUTHORIZATION)
                 .is_none(),
             "https credentials ride CONNECT, not the request"
         );

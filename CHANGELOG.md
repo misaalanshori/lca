@@ -7,6 +7,21 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Outbound HTTP sits behind one transport trait, with awaited forms and a
+  native-only hyper/rustls/proxy backend** (gh #686). `lca_tools::transport`
+  defines the public `HttpTransport`/`BodySource` seam; the native backend owns
+  hyper, rustls, proxying and pinned DNS, while `Capabilities` keeps grant
+  matching, consent, denial records, OAuth flow hosts and the rebinding check
+  above it. `net_request_async` and `net_read_body_async` are awaited and
+  `Send`, sharing the blocking forms' decision, exchange, timeouts, stop flag
+  and body-checkout rules. A browser transport reports `HostnameOnly`: the
+  engine decides from the host spelling alone, refuses local names/literals
+  and numeric labels without resolving, and the web-side rebinding loss is
+  recorded in ADR-0025 and the threat model. `lca-registry` uses the same
+  trait; its proxy copy and hyper/rustls/tower-service edges are gone. Pinned
+  by `crates/lca-tools/tests/transport.rs`,
+  `tests/regressions/686-http-transport-seam.rs`, the existing net/pinning/
+  OAuth/OCI/plain-GET rows, and `both_awaited_forms_are_send`.
 - **A `browse` capability approves a page, not each of its files** (gh #771,
   ADR-0062). New `lca:host/browse` interface and opt-in `browse` world:
   `open-visit` asks once for the page's host (reusing saved answers,

@@ -1165,3 +1165,7 @@ mod installed_components_are_checked;
 // Gh #771: the browse capability is additive on the 0.7 line and needs a reason.
 #[path = "771-browse-capability.rs"]
 mod browse_capability_771;
+
+// Gh #686: outbound HTTP behind one transport trait; the gate stays above it.
+#[path = "686-http-transport-seam.rs"]
+mod http_transport_seam;

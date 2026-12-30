@@ -23,6 +23,8 @@ lca-protocol = { path = "../lca-protocol" }
 # splitter the CLI uses for `$EDITOR`; already on the vetted list).
 shell-words.workspace = true
 lca-permissions = { path = "../lca-permissions" }
+# Gh #686: method, URL and header types of the transport trait on every target.
+http.workspace = true
 image.workspace = true
 # The ABI line for the host User-Agent (V2, ADR-0031); tiny, no wasmtime.
 lca-ext-abi = { path = "../lca-ext-abi" }

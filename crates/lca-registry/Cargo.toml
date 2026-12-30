@@ -40,26 +40,8 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 lca-ext-abi = { path = "../lca-ext-abi" }
 # Gh #685: the wasm-safe instance number and scratch root.
 lca-protocol = { path = "../lca-protocol" }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Gh #684: the native tokio and HTTP client edges; wasm keeps the base.
-tokio = { workspace = true, features = ["net"] }
-# Dependency justifications (the SRDD's closed list and its rule):
-# hyper/hyper-util/hyper-rustls - the existing HTTP client; the OCI
-#   resolver uses the table's documented fallback, "direct OCI
-#   Distribution API calls over the existing HTTP client", rather than
-#   pulling wasm-pkg-client, because anonymous pulls are three GETs and
-#   a header check.
-hyper.workspace = true
-hyper-util.workspace = true
-http-body-util.workspace = true
-hyper-rustls.workspace = true
-# tower-service - the tiny `Service` trait `HttpConnector` implements. The
-# proxy layer (gh #308) wraps that connector, so it names the trait directly.
-# Already in the workspace graph via the `net` capability client (gh #145);
-# this adds an edge, not a package.
-tower-service.workspace = true
-
+# Gh #686: method, URL and header types of the transport trait on every target.
+http.workspace = true
 # lca-tools - `spawn_direct_with_env`, the house process-tree spawn, for the git
 # fetch (gh #631). A timed-out clone leaves the transport helper git spawned
 # (`git-remote-http`, `git-remote-https`, the ssh command) running, holding the
@@ -73,6 +55,7 @@ tower-service.workspace = true
 # pins every `process_group(0)` does not need a fifth seam. The edge costs no
 # package: every crate that depends on this one also depends on `lca-tools`.
 lca-tools = { path = "../lca-tools" }
+
 
 [dev-dependencies]
 lca-testkit = { path = "../lca-testkit" }

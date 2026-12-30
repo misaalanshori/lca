@@ -1,5 +1,6 @@
 //! The streaming body read and its checkout guard (gh #629 §1): a read can
-//! never leave the handle `Busy`.
+//! never leave the handle `Busy`. Gh #686 moves the body behind the transport
+//! trait and adds the awaited read.
 
 use super::*;
 
@@ -28,7 +29,7 @@ pub const DEFAULT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::
 impl Capabilities {
     /// Read up to `max` body bytes from the live stream; `None` at EOF.
     ///
-    /// The body leaves the table while a frame wait is in flight, so a slow
+    /// The body leaves the table while a chunk wait is in flight, so a slow
     /// server never holds up the other capabilities' handles; a second
     /// concurrent reader of the same handle is refused.
     ///
@@ -46,7 +47,17 @@ impl Capabilities {
         handle: u32,
         max: usize,
     ) -> Result<Option<Vec<u8>>, CapabilityError> {
-        self.net_read_body_inner(handle, max, None)
+        Self::drive(self.net_read_body_with(handle, max, None))
+    }
+
+    /// The awaited form of [`Self::net_read_body`] (gh #686): the same
+    /// checkout, timeout and terminal-failure rule, without blocking.
+    pub async fn net_read_body_async(
+        &self,
+        handle: u32,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, CapabilityError> {
+        self.net_read_body_with(handle, max, None).await
     }
 
     /// [`Self::net_read_body`] with a stop flag: cancelling it drops the
@@ -57,29 +68,22 @@ impl Capabilities {
         max: usize,
         stop: &crate::CancelFlag,
     ) -> Result<Option<Vec<u8>>, CapabilityError> {
-        self.net_read_body_inner(handle, max, Some(stop))
+        Self::drive(self.net_read_body_with(handle, max, Some(stop)))
     }
 
-    fn net_read_body_inner(
+    async fn net_read_body_with(
         &self,
         handle: u32,
         max: usize,
         stop: Option<&crate::CancelFlag>,
     ) -> Result<Option<Vec<u8>>, CapabilityError> {
-        use http_body_util::BodyExt as _;
         let max = max.max(1);
         let Some(mut checkout) = ResponseCheckout::take(&self.handles, handle)? else {
             return Ok(None); // the stream already ended
         };
         let deadline = self.body_read_timeout();
-
-        let mut collected: Vec<u8> = Vec::new();
-        let mut failure: Option<String> = None;
         loop {
-            if collected.len() >= max {
-                break;
-            }
-            let frame = {
+            let pulled = {
                 let Some(body) = checkout.body_mut() else {
                     checkout.release();
                     return Err(CapabilityError::Io(
@@ -87,72 +91,44 @@ impl Capabilities {
                     ));
                 };
                 // The timeout is constructed where it is polled: inside
-                // the runtime `drive` establishes, never before it.
-                let pulled = self.drive_cancellable(stop, async {
-                    tokio::time::timeout(deadline, body.frame()).await
-                });
-                match pulled {
-                    Ok(Ok(Some(Ok(frame)))) => frame,
-                    Ok(Ok(Some(Err(err)))) => {
-                        failure = Some(format!("reading the response: {err}"));
-                        break;
-                    }
-                    Ok(Ok(None)) => {
-                        checkout.finish(ResponseBody::Finished);
-                        if collected.is_empty() {
-                            return Ok(None);
-                        }
-                        self.log_response_body_chunk(handle, &collected);
-                        return Ok(Some(collected));
-                    }
-                    Ok(Err(_elapsed)) => {
-                        // A timeout says nothing about the stream: release the
-                        // body live so the caller's next read continues. Every
-                        // chunk this call read was handed to the caller as it
-                        // arrived, so nothing read is lost.
-                        checkout.release();
-                        return Err(CapabilityError::Timeout(format!(
-                            "timed out after {}s waiting for the response body; \
-                             the handle is still readable",
-                            deadline.as_secs()
-                        )));
-                    }
-                    Err(cancelled) => {
-                        // The caller cancelled the turn, not the stream.
-                        checkout.release();
-                        return Err(cancelled);
-                    }
-                }
+                // the runtime, never before it.
+                self.or_cancelled(stop, within(deadline, body.next_chunk(max)))
+                    .await
             };
-            if let Ok(data) = frame.into_data() {
-                collected.extend_from_slice(&data);
-                // Return as soon as a data frame arrives so a streaming
-                // body (SSE) is delivered incrementally rather than
-                // buffered until `max` bytes or EOF (FR-CORE-4's
-                // first-token latency).
-                if !collected.is_empty() {
-                    break;
+            match pulled {
+                Ok(Some(Ok(Some(chunk)))) => {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    checkout.release();
+                    self.log_response_body_chunk(handle, &chunk);
+                    return Ok(Some(chunk));
+                }
+                Ok(Some(Ok(None))) => {
+                    checkout.finish(ResponseBody::Finished);
+                    return Ok(None);
+                }
+                Ok(Some(Err(err))) => {
+                    let message = super::admit::body_error_message(err);
+                    checkout.finish(ResponseBody::Failed(message.clone()));
+                    return Err(CapabilityError::Io(message));
+                }
+                Ok(None) => {
+                    // A timeout says nothing about the stream: release the
+                    // body live so the caller's next read continues.
+                    checkout.release();
+                    return Err(CapabilityError::Timeout(format!(
+                        "timed out after {}s waiting for the response body; \
+                         the handle is still readable",
+                        deadline.as_secs()
+                    )));
+                }
+                Err(cancelled) => {
+                    // The caller cancelled the turn, not the stream.
+                    checkout.release();
+                    return Err(cancelled);
                 }
             }
-            // Non-data frames (trailers) carry no body bytes.
-        }
-
-        match failure {
-            // A frame arrived: the body continues.
-            None => checkout.release(),
-            // The stream is dead either way; keep the error for the read that
-            // follows, or surface it now if nothing was read.
-            Some(message) if collected.is_empty() => {
-                checkout.finish(ResponseBody::Failed(message.clone()));
-                return Err(CapabilityError::Io(message));
-            }
-            Some(message) => checkout.finish(ResponseBody::Failed(message)),
-        }
-        if collected.is_empty() {
-            Ok(None)
-        } else {
-            self.log_response_body_chunk(handle, &collected);
-            Ok(Some(collected))
         }
     }
 }
@@ -178,7 +154,7 @@ struct ResponseCheckout<'a> {
     handles: &'a Mutex<HandleTable>,
     id: u32,
     /// The body while this guard owns it; `None` once it has been returned.
-    body: Option<Box<hyper::body::Incoming>>,
+    body: Option<Box<dyn crate::transport::BodySource>>,
 }
 
 impl<'a> ResponseCheckout<'a> {
@@ -229,13 +205,8 @@ impl<'a> ResponseCheckout<'a> {
     }
 
     /// The body this guard owns, if it still owns one.
-    ///
-    /// `None` cannot happen while a caller holds the guard: only `release` and
-    /// `finish` clear it, and both consume the guard. It is `Option` rather
-    /// than an `expect` because the workspace denies panics in library code -
-    /// the single caller turns the impossible arm into an ordinary error.
-    fn body_mut(&mut self) -> Option<&mut hyper::body::Incoming> {
-        self.body.as_deref_mut()
+    fn body_mut(&mut self) -> Option<&mut Box<dyn crate::transport::BodySource>> {
+        self.body.as_mut()
     }
 
     /// Put the body back live: the stream is intact and the next read may

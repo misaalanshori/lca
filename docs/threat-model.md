@@ -106,6 +106,8 @@ An extension declares a `net` grant for an ordinary-looking public hostname. At 
 
 Stopped by resolving the hostname host-side and checking the resolved address, not just the matched pattern, against the loopback and private-use ranges before connecting. A resolution landing in those ranges is refused and recorded as a rebinding attempt specifically, distinct from an ordinary denial. See ADR-0011.
 
+**Web build (gh #686).** The pin belongs to the native transport. A browser hides the addresses of a name, so the web build decides on the host name alone and refuses names and literals that are local by their spelling. A public name that points at a private address passes there.
+
 ### A local-network extension reaches an unintended device
 
 An extension holding `net-local` is granted a private-use CIDR range broader than the single device the user had in mind, for example the whole `192.168.0.0/16` block to reach one local model server, and the user is on a network, such as a shared office or public wifi with local routing enabled, where other devices sit in that same range.

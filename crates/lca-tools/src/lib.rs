@@ -40,6 +40,7 @@ mod session_context;
 pub mod shell;
 pub mod skills;
 mod specs;
+pub mod transport;
 pub mod truncate;
 mod write;
 
@@ -60,10 +61,9 @@ pub use capabilities::{
     MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
 };
 pub use capabilities::{
-    BrowserOpener, Capabilities, CapabilityGrants, Denial, Proxies, ProxyEndpoint, ProxyError,
-    RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource,
-    STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES, base64_encode, decode_query_component,
-    loopback_oauth_page, parse_callback_query,
+    BrowserOpener, Capabilities, CapabilityGrants, Denial, RESOURCE_FILE_MAX_BYTES,
+    RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES,
+    STATE_VALUE_MAX_BYTES, decode_query_component, loopback_oauth_page, parse_callback_query,
 };
 /// The session-turn feed a command guest reads (gh #354, ADR-0052).
 pub use capabilities::{
@@ -75,6 +75,8 @@ pub use capabilities::{
     MAX_KEY_BYTES, MAX_SCREEN_LINE_BYTES, MAX_SCREEN_ROWS, MAX_SCREEN_TOTAL_BYTES, ScreenSnapshot,
     ScreenSource,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use capabilities::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 pub use delegate::{ChildCommand, child_command};
 pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
 pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};

@@ -22,8 +22,7 @@
 //! | `lockfile` | the format version, `LockEntry`, `Lockfile::{load, save}` |
 //! | `consent` | the declared-authority facts, the hash over them, the consent lines, the update decision, the extension-name rule |
 //! | `store` | `InstallTree`: the on-disk extension tree and its only writer |
-//! | `http` | the shared hyper client and the plain GET (gh #355) |
-//! | `proxy` | gh #308's proxy rules and connector |
+//! | `http` | the shared transport client and the plain GET (gh #355, gh #686) |
 //! | `oci` | the OCI token dance, the redirect fetch, the bounded collector, the archive fetch |
 //! | `archive`, `catalog`, `git`, `models` | the formats and sources they are named for |
 //!
@@ -45,7 +44,6 @@ mod http;
 mod lockfile;
 pub mod models;
 mod oci;
-mod proxy;
 mod store;
 
 pub(crate) use archive::manifest_declares_resources;
@@ -68,13 +66,14 @@ use http::http_client;
 pub use http::{
     PLAIN_GET_MAX_BYTES, PLAIN_GET_TIMEOUT, plain_get, plain_get_within, plain_get_within_capped,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use lca_tools::{Proxies, ProxyEndpoint, ProxyError};
 pub use lockfile::{LOCKFILE_VERSION, LockEntry, Lockfile};
 pub use oci::{
     ARCHIVE_TIMEOUT, Deadlines, OCI_BODY_TIMEOUT, OCI_DEADLINES, OCI_HEAD_TIMEOUT, OCI_MAX_BYTES,
     OCI_MAX_REDIRECTS, fetch_oci_public, fetch_oci_within, fetch_oci_within_capped,
 };
 use oci::{Artifact, Bearer, fetch_bytes, fetch_oci};
-pub use proxy::{Proxies, ProxyEndpoint, ProxyError, ProxyStream, ProxyTcp};
 pub use store::InstallTree;
 
 /// One resolved artifact, verified and ready to install: the two files
@@ -510,7 +509,7 @@ pub(crate) fn read_resource_dir(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Er
 /// lockfile records what this fetch produced, and `ext update` compares
 /// against it next time).
 pub async fn resolve_archive(url: &str) -> Result<Resolved, Error> {
-    let client = http_client()?;
+    let client = http_client();
     let (bytes, _) = fetch_bytes(&client, url, "application/zip, application/octet-stream").await?;
     let archive = read_archive(&bytes)?;
     let digest = if archive.component.is_empty() {
@@ -757,7 +756,7 @@ async fn resolve_oci_one(expanded: &str) -> Result<Resolved, Error> {
         RefTarget::Tag(tag) => (if tag.is_empty() { "latest" } else { tag }, None),
         RefTarget::Digest(digest) => (digest, Some(digest)),
     };
-    let client = http_client()?;
+    let client = http_client();
     let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
         "http"
     } else {

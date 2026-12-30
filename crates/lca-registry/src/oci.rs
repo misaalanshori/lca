@@ -6,7 +6,7 @@
 //! that exercises a cap exercises what ships (gh #308/#355).
 
 use super::Error;
-use super::http::{HttpsClient, http_client, through_proxy};
+use super::http::{Client, Reply, http_client};
 
 /// Which artifact a request is asking for, when the caller knows: this is what
 /// turns a bare registry status into a sentence a user can act on.
@@ -131,7 +131,7 @@ pub async fn fetch_oci_public(
     url: &str,
     accept: &str,
     image: &str,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
     fetch_oci_within_capped(url, accept, image, OCI_DEADLINES, OCI_MAX_BYTES).await
 }
 
@@ -142,7 +142,7 @@ pub async fn fetch_oci_within(
     image: &str,
     timeout: std::time::Duration,
     max_bytes: usize,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
     fetch_oci_within_capped(url, accept, image, Deadlines::uniform(timeout), max_bytes).await
 }
 
@@ -156,8 +156,8 @@ pub async fn fetch_oci_within_capped(
     image: &str,
     deadlines: Deadlines,
     max_bytes: usize,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
-    let client = http_client()?;
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
+    let client = http_client();
     let mut token = Bearer::default();
     // A bounds row measures the transport (`fetch_oci_within*`), so it asks with
     // no artifact identity: the generic statuses are what it asserts, and the
@@ -174,14 +174,13 @@ pub async fn fetch_oci_within_capped(
 /// token endpoint did not answer" call for different checks - and an unbounded
 /// head is what let a stalled registry hang an install forever.
 async fn bounded_head(
-    client: &HttpsClient,
-    mut request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>,
-    label: &str,
+    client: &Client,
     url: &str,
+    headers: http::HeaderMap,
+    label: &str,
     after: std::time::Duration,
-) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
-    through_proxy(&mut request)?;
-    match tokio::time::timeout(after, client.request(request)).await {
+) -> Result<Reply, Error> {
+    match tokio::time::timeout(after, client.get(url, headers)).await {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => Err(Error::Fetch(format!("{url}: {err}"))),
         Err(_) => Err(Error::Fetch(format!(
@@ -321,31 +320,31 @@ fn trusted_realm(registry_url: &str, realm: &str) -> Result<String, Error> {
 /// comparison is over `origin_of`, scheme included, so an `https` -> `http`
 /// downgrade counts as a different origin too (gh #631).
 async fn get_following_redirects(
-    client: &HttpsClient,
+    client: &Client,
     url: &str,
     accept: &str,
-    headers: &hyper::HeaderMap,
+    headers: &http::HeaderMap,
     deadlines: Deadlines,
-) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
+) -> Result<Reply, Error> {
     let mut target = url.to_string();
     let mut current = headers.clone();
     let mut hops = 0u32;
     loop {
-        let mut request = hyper::Request::builder()
-            .method("GET")
-            .uri(&target)
-            .header(hyper::header::ACCEPT, accept);
-        for (name, value) in &current {
-            request = request.header(name, value);
-        }
-        let request = request
-            .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-            .map_err(|err| Error::Fetch(err.to_string()))?;
+        let mut request_headers = current.clone();
+        let accept_value =
+            http::HeaderValue::from_str(accept).map_err(|err| Error::Fetch(err.to_string()))?;
+        request_headers.insert(http::header::ACCEPT, accept_value);
         // Per hop, not per chain: a registry that answers the first hop and
         // stalls the second is a stalled registry.
-        let response =
-            bounded_head(client, request, "response head", &target, deadlines.head).await?;
-        if !response.status().is_redirection() {
+        let response = bounded_head(
+            client,
+            &target,
+            request_headers,
+            "response head",
+            deadlines.head,
+        )
+        .await?;
+        if !response.status.is_redirection() {
             return Ok(response);
         }
         if hops >= OCI_MAX_REDIRECTS {
@@ -355,8 +354,8 @@ async fn get_following_redirects(
         }
         hops += 1;
         let location = response
-            .headers()
-            .get(hyper::header::LOCATION)
+            .headers
+            .get(http::header::LOCATION)
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| Error::Fetch(format!("{target}: redirect with no location")))?
             .to_string();
@@ -366,7 +365,7 @@ async fn get_following_redirects(
             ))
         })?;
         if origin_of(&next) != origin_of(&target) {
-            current.remove(hyper::header::AUTHORIZATION);
+            current.remove(http::header::AUTHORIZATION);
         }
         target = next;
     }
@@ -403,13 +402,13 @@ impl Bearer {
 /// mock registries in the tests answer without it, which is why this
 /// rides along instead of a token being mandatory.
 pub(super) async fn fetch_oci(
-    client: &HttpsClient,
+    client: &Client,
     url: &str,
     accept: &str,
     image: &str,
     token: &mut Bearer,
     artifact: Option<Artifact<'_>>,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
     fetch_oci_once(
         client,
         url,
@@ -426,7 +425,7 @@ pub(super) async fn fetch_oci(
 /// [`fetch_oci`] with explicit bounds; the caller owns the deadline.
 #[allow(clippy::too_many_arguments)] // the seam's own bounds plus the identity
 async fn fetch_oci_once(
-    client: &HttpsClient,
+    client: &Client,
     url: &str,
     accept: &str,
     image: &str,
@@ -434,15 +433,15 @@ async fn fetch_oci_once(
     deadlines: Deadlines,
     max_bytes: usize,
     artifact: Option<Artifact<'_>>,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
-    let authorization = |bearer: &Bearer| -> Result<hyper::HeaderMap, Error> {
-        let mut headers = hyper::HeaderMap::new();
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
+    let authorization = |bearer: &Bearer| -> Result<http::HeaderMap, Error> {
+        let mut headers = http::HeaderMap::new();
         if bearer.issued() {
-            let header = hyper::header::HeaderValue::from_str(&format!("Bearer {}", bearer.token))
+            let header = http::header::HeaderValue::from_str(&format!("Bearer {}", bearer.token))
                 .map_err(|_| {
-                    Error::Fetch("registry returned an invalid authorization token".to_string())
-                })?;
-            headers.insert(hyper::header::AUTHORIZATION, header);
+                Error::Fetch("registry returned an invalid authorization token".to_string())
+            })?;
+            headers.insert(http::header::AUTHORIZATION, header);
         }
         Ok(headers)
     };
@@ -450,31 +449,31 @@ async fn fetch_oci_once(
     // The initial attempt: same loop, same budget as the retry below.
     let response =
         get_following_redirects(client, url, accept, &authorization(token)?, deadlines).await?;
-    if response.status() != hyper::StatusCode::UNAUTHORIZED {
-        if !response.status().is_success() {
-            let status = response.status();
+    if response.status != http::StatusCode::UNAUTHORIZED {
+        if !response.status.is_success() {
+            let status = response.status;
             return Err(match artifact {
                 // A manifest answered `404`/`403`: the tag is not served. A
                 // `403` with no challenge is "readable by someone else", which
                 // is the refusal sentence, not the absence one.
-                Some(artifact) if status == hyper::StatusCode::NOT_FOUND => {
+                Some(artifact) if status == http::StatusCode::NOT_FOUND => {
                     artifact.missing(&format!("manifest HTTP {status}"))
                 }
-                Some(artifact) if status == hyper::StatusCode::FORBIDDEN => {
+                Some(artifact) if status == http::StatusCode::FORBIDDEN => {
                     artifact.refused(&format!("manifest HTTP {status}, no challenge"))
                 }
                 _ => Error::Fetch(format!("{url}: HTTP {status}")),
             });
         }
-        let headers = response.headers().clone();
+        let headers = response.headers.clone();
         let body = collect_body_bounded(response, max_bytes, url, deadlines.body).await?;
         return Ok((body, headers));
     }
 
     // Challenge -> token -> one retry, the spec's dance.
     let challenge = response
-        .headers()
-        .get(hyper::header::WWW_AUTHENTICATE)
+        .headers
+        .get(http::header::WWW_AUTHENTICATE)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_string();
@@ -507,28 +506,25 @@ async fn fetch_oci_once(
         query_encode(&service),
         query_encode(&scope),
     );
-    let mut token_request = hyper::Request::builder().method("GET").uri(&token_url);
+    let mut token_headers = http::HeaderMap::new();
     // A cached bearer is presented only to the realm that issued it: the token
     // is scoped to a realm, not to "whatever the next challenge says" (gh #631).
     if token.valid_for(&realm_origin) {
-        let header = hyper::header::HeaderValue::from_str(&format!("Bearer {}", token.token))
+        let header = http::header::HeaderValue::from_str(&format!("Bearer {}", token.token))
             .map_err(|_| {
                 Error::Fetch("registry returned an invalid authorization token".to_string())
             })?;
-        token_request = token_request.header(hyper::header::AUTHORIZATION, header);
+        token_headers.insert(http::header::AUTHORIZATION, header);
     }
-    let token_request = token_request
-        .body(http_body_util::Full::new(hyper::body::Bytes::new()))
-        .map_err(|err| Error::Fetch(err.to_string()))?;
     let token_response = bounded_head(
         client,
-        token_request,
-        "answer from the token endpoint",
         &token_url,
+        token_headers,
+        "answer from the token endpoint",
         deadlines.head,
     )
     .await?;
-    if !token_response.status().is_success() {
+    if !token_response.status.is_success() {
         // The anonymous token was refused for this pull scope. ghcr does this
         // for a package or tag it does not serve (the dance is how it says
         // "absent"), so a manifest request lands on the absence sentence. A
@@ -538,11 +534,11 @@ async fn fetch_oci_once(
         return Err(match artifact {
             Some(artifact) => artifact.missing(&format!(
                 "anonymous token refused: {}",
-                token_response.status()
+                token_response.status
             )),
             None => Error::Fetch(format!(
                 "{url}: HTTP401 and the token endpoint answered {}",
-                token_response.status()
+                token_response.status
             )),
         });
     }
@@ -573,27 +569,27 @@ async fn fetch_oci_once(
     // authorization` (gh #308 defect 1).
     let retry =
         get_following_redirects(client, url, accept, &authorization(token)?, deadlines).await?;
-    if !retry.status().is_success() {
-        let status = retry.status();
+    if !retry.status.is_success() {
+        let status = retry.status;
         // A token was issued and the document still 404s: the registry accepts
         // this host and the *tag* is absent - ghcr's shape for an unpublished
         // tag, and the one a 0.7-line install meets today (measured, not
         // assumed: challenge -> token -> 404). A 401/403 here is the other
         // story - the pull was authorized and then denied.
         return Err(match artifact {
-            Some(artifact) if status == hyper::StatusCode::NOT_FOUND => {
+            Some(artifact) if status == http::StatusCode::NOT_FOUND => {
                 artifact.missing(&format!("manifest HTTP {status} after a token"))
             }
             Some(artifact)
-                if status == hyper::StatusCode::UNAUTHORIZED
-                    || status == hyper::StatusCode::FORBIDDEN =>
+                if status == http::StatusCode::UNAUTHORIZED
+                    || status == http::StatusCode::FORBIDDEN =>
             {
                 artifact.refused(&format!("manifest HTTP {status} after a token"))
             }
             _ => Error::Fetch(format!("{url}: HTTP {status} after authorization")),
         });
     }
-    let headers = retry.headers().clone();
+    let headers = retry.headers.clone();
     let body = collect_body_bounded(retry, max_bytes, url, deadlines.body).await?;
     Ok((body, headers))
 }
@@ -605,17 +601,16 @@ async fn fetch_oci_once(
 /// The body is its own clock (gh #631, `Deadlines::body`): a read that never
 /// finishes fails inside it instead of hanging the install.
 async fn collect_body_bounded(
-    response: hyper::Response<hyper::body::Incoming>,
+    response: Reply,
     max_bytes: usize,
     url: &str,
     timeout: std::time::Duration,
 ) -> Result<Vec<u8>, Error> {
-    use http_body_util::BodyExt as _;
     let target = url;
     // A declared length over the cap is refused before reading a byte.
     if let Some(length) = response
-        .headers()
-        .get(hyper::header::CONTENT_LENGTH)
+        .headers
+        .get(http::header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|text| text.parse::<u64>().ok())
         && length > max_bytes as u64
@@ -624,20 +619,21 @@ async fn collect_body_bounded(
             "{target}: the response declares {length} bytes, over the {max_bytes} byte limit for this fetch - the registry is serving something other than the artifact"
         )));
     }
-    let mut body = response.into_body();
+    let mut body = response.body;
     let mut collected: Vec<u8> = Vec::new();
     let read = async {
-        while let Some(frame) = body.frame().await {
-            let frame = frame.map_err(|err| Error::Fetch(format!("{target}: {err}")))?;
-            let Some(chunk) = frame.data_ref() else {
-                continue; // trailers and the like carry no payload
-            };
+        loop {
+            let chunk = body
+                .next_chunk(max_bytes.saturating_sub(collected.len()).max(1))
+                .await
+                .map_err(|err| Error::Fetch(format!("{target}: {err}")))?;
+            let Some(chunk) = chunk else { break };
             if collected.len() + chunk.len() > max_bytes {
                 return Err(Error::Fetch(format!(
                     "{target}: the response passed the {max_bytes} byte limit for this fetch - the registry is serving something other than the artifact"
                 )));
             }
-            collected.extend_from_slice(chunk);
+            collected.extend_from_slice(&chunk);
         }
         Ok(collected)
     };
@@ -650,15 +646,15 @@ async fn collect_body_bounded(
 }
 
 pub(super) async fn fetch_bytes(
-    client: &HttpsClient,
+    client: &Client,
     url: &str,
     accept: &str,
-) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
+) -> Result<(Vec<u8>, http::HeaderMap), Error> {
     // A release asset answers 302 to its CDN, a blob answers 307 to the
     // registry's store - both plain GETs with no credential to drop. Same
     // loop and budget as the OCI path since gh #308: two redirect policies in
     // one file is how the post-401 retry ended up with none.
-    let empty = hyper::HeaderMap::new();
+    let empty = http::HeaderMap::new();
     // The archive's own pair of clocks (gh #631): the same head number as an OCI
     // request, and the archive body number.
     let deadlines = Deadlines {
@@ -666,8 +662,8 @@ pub(super) async fn fetch_bytes(
         body: ARCHIVE_TIMEOUT,
     };
     let response = get_following_redirects(client, url, accept, &empty, deadlines).await?;
-    let status = response.status();
-    let headers = response.headers().clone();
+    let status = response.status;
+    let headers = response.headers.clone();
     if !status.is_success() {
         return Err(Error::Fetch(format!("{url}: HTTP {status}")));
     }

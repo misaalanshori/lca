@@ -21,6 +21,15 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #686 — outbound HTTP behind one transport trait (2026-12-30)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Outbound HTTP goes through one public `HttpTransport`/`BodySource` seam; native hyper/rustls/proxy/pins live in `transport/native/`, the gate, consent, denial journal, OAuth flow hosts, rebinding check and redirect rule stay above it; `Capabilities` installs a transport per engine and exposes `address_policy`/`set_transport` | done | `a_denied_host_never_reaches_the_transport`, `the_awaited_and_the_blocking_request_refuse_alike`, `an_awaited_request_never_opens_a_prompt`, `an_approved_pattern_admits_one_awaited_request_and_not_the_next`, `a_transport_that_cannot_send_is_refused_before_anyone_is_asked`, `a_body_streams_chunk_by_chunk_to_its_end`, `a_denied_host_never_reaches_the_transport_in_either_form` (`lca-tools`/`regressions`) | `lca-tools` joins `scripts/web-crates.txt` in #688 |
+| `net_request_async` and `net_read_body_async` are awaited, `Send`, use the same decision/exchange as the blocking forms, and preserve the body checkout, terminal failure and stream drop rules; one cancel wakes every wait | done | `both_awaited_forms_are_send`, `a_failure_after_the_head_is_kept_for_the_next_read`, `a_dropped_awaited_read_leaves_the_body_readable`, `two_awaited_streams_read_concurrently_without_stalling`, `one_cancel_ends_every_wait_on_the_engine` (`lca-tools`) | awaited consent is #699; the single-thread turn runtime is #688 |
+| A hostname-only transport decides from the name alone (local names, local literals, numeric labels refused; a local range cannot match a name without a lookup), and the web loss is documented | done | `a_hostname_only_transport_refuses_local_names_and_numeric_hosts`, `a_hostname_only_transport_never_resolves_a_name`, `a_local_range_grant_cannot_match_a_name_without_a_lookup` (`lca-tools`); ADR-0025 annotation, `docs/capabilities.md`, `docs/threat-model.md` | a public name resolving to a private address passes on web, named in ADR-0025 and the threat model |
+| `lca-registry` uses the trait with no hyper/rustls/tower-service/proxy copy; its OCI redirect loop, clocks, realm rule and plain-GET caps stay green | done | `crates/lca-registry` rows green, `the_registry_has_no_hyper_client_and_the_network_path_has_one_timer` (`regressions`) | — |
+
 ## #159 — tool-result credential redaction and one shared pattern engine (2026-12-24)
 
 | behaviour | state | evidence | what is left |

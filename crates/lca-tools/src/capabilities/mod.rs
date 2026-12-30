@@ -9,23 +9,16 @@
 //! (`docs/flows.md`).
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll};
 
-use http_body_util::Full;
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::client::legacy::connect::dns::{GaiResolver, Name};
+use crate::transport::{AddressPolicy, BodySource, HttpTransport};
 use lca_permissions::{
     Action, GrantStore, PermissionPrompt, Proposals, ScopeRoots, authorize, authorize_until,
-    is_local_address, normalize_ip,
+    is_local_address,
 };
 use lca_protocol::CapabilityError;
-use tower_service::Service;
 
 // Gh #629: the cancellation rule (gh #627's generation/notify), split out for
 // gate 11's ceiling when this file reached it.
@@ -40,12 +33,7 @@ mod handle_tests;
 mod model;
 mod net;
 mod oauth_page;
-#[cfg(test)]
-mod pinned_tests;
 mod process_io;
-mod proxy;
-mod proxy_rules;
-pub use proxy_rules::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 #[cfg(test)]
 mod query_tests;
 mod screen;
@@ -59,7 +47,6 @@ pub use screen::{
     ScreenSource, SharedScreen,
 };
 mod store;
-mod tls;
 mod traits;
 #[cfg(test)]
 mod turn_feed_tests;
@@ -67,8 +54,9 @@ mod turn_feed_tests;
 #[path = "ui_state_tests.rs"]
 mod ui_state_tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::transport::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback_query};
-use tls::proxied_stack;
 
 /// Replace a file's ACL with an owner-only DACL (NFR-14, Windows).
 ///
@@ -103,90 +91,8 @@ pub(crate) use model::{
 };
 pub use net::OAuthHostScope;
 
-type HttpClient = Client<hyper_rustls::HttpsConnector<proxy::ProxyTcp>, Full<hyper::body::Bytes>>;
-
 /// A test-only hostname resolver (gh #771/#777's `set_test_resolver`).
 type TestResolver = Arc<dyn Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync>;
-
-/// A resolver that returns the address [`Capabilities::net_request`] already
-/// checked for a hostname, so hyper cannot re-resolve to a different address
-/// between the rebinding check and the connect (FR-PERM-13, ADR-0011). A name
-/// with no pin (an IP literal, an ad-hoc local name) falls through to the
-/// system resolver.
-#[derive(Clone)]
-struct PinnedResolver {
-    inner: GaiResolver,
-    pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
-}
-
-/// One host's checked addresses and when the check was made (gh #629 §3).
-///
-/// The addresses are what the capability's rebinding/range check saw; the
-/// resolver returns exactly them for [`PIN_TTL`] so the connect cannot be
-/// re-resolved behind that check. After the TTL the resolver **refuses** the
-/// stale pin instead of resolving on its own: a fresh resolution has no grant
-/// check attached to it, so silently connecting to whatever DNS now answers
-/// would be the TOCTOU the pin exists to close. The next capability request
-/// re-resolves and re-checks the host, then overwrites the pin - which is how a
-/// provider that moved behind its CDN recovers without a restart.
-#[derive(Clone)]
-pub(super) struct PinnedAddress {
-    pub(super) addrs: Vec<SocketAddr>,
-    pub(super) at: std::time::Instant,
-}
-
-impl PinnedAddress {
-    pub(super) fn fresh(addrs: Vec<SocketAddr>) -> PinnedAddress {
-        PinnedAddress {
-            addrs,
-            at: std::time::Instant::now(),
-        }
-    }
-}
-
-/// How long a checked address may be used without a fresh capability check
-/// (gh #629 §3). Five minutes: longer than a provider's usual DNS TTL turnover
-/// and shorter than a session, and a normal request re-pins long before it.
-pub(super) const PIN_TTL: std::time::Duration = std::time::Duration::from_secs(300);
-
-impl Service<Name> for PinnedResolver {
-    type Response = std::vec::IntoIter<SocketAddr>;
-    type Error = std::io::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
-
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx)
-    }
-
-    fn call(&mut self, name: Name) -> Self::Future {
-        let host = name.as_str().to_ascii_lowercase();
-        let pinned = self
-            .pins
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&host)
-            .cloned();
-        if let Some(pin) = pinned {
-            if pin.at.elapsed() <= PIN_TTL {
-                return Box::pin(async move { Ok(pin.addrs.into_iter()) });
-            }
-            // Deliberately no fall-through to `inner`: this host was pinned
-            // because its addresses were checked, and a resolver-level
-            // re-resolution would bypass that check.
-            let message = format!(
-                "the checked address for `{host}` expired after {}s; the request was refused \
-                 rather than re-resolved without its grant check - retry it",
-                PIN_TTL.as_secs()
-            );
-            return Box::pin(async move { Err(std::io::Error::other(message)) });
-        }
-        let future = self.inner.call(name);
-        Box::pin(async move {
-            let addrs = future.await?;
-            Ok(addrs.collect::<Vec<_>>().into_iter())
-        })
-    }
-}
 
 /// The host-mediated model call (capability catalog `completion`): a
 /// granted extension asks; the host routes to whichever provider is
@@ -290,7 +196,7 @@ impl HandleEntry {
 enum ResponseBody {
     /// Frames arrive as the server sends them; nothing is buffered
     /// beyond the chunk a read is assembling.
-    Live(Box<hyper::body::Incoming>),
+    Live(Box<dyn BodySource>),
     /// Another read holds the body right now.
     Busy,
     /// EOF reached (or a failure consumed the stream).
@@ -385,12 +291,14 @@ pub struct Capabilities {
     handles: Arc<Mutex<HandleTable>>,
     /// The last session's drain conclusion (gh #606's diagnostic).
     last_drain: Arc<Mutex<Option<crate::pty::DrainDiagnostic>>>,
-    client: HttpClient,
-    /// The proxy rules read once at engine build (gh #733).
-    proxies: Proxies,
-    /// Addresses already checked for a hostname, consulted by
-    /// [`PinnedResolver`] so the connect uses the checked address.
-    pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
+    /// The outbound HTTP backend below the capability gate (gh #686).
+    pub(crate) transport: Arc<dyn HttpTransport>,
+    /// The proxy rules last installed in the native transport (gh #733).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) proxies: Proxies,
+    /// The last trust anchor installed (gh #94).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) trust_anchor: Option<Vec<u8>>,
     flows: Arc<Mutex<HashMap<u32, net::OAuthFlow>>>,
     next_flow: std::sync::atomic::AtomicU32,
     /// The extension's read-only resource bag (ADR-0030, ADR-0032).
@@ -451,13 +359,9 @@ impl Capabilities {
         // directory exclusion sanctions; create it up front so the first
         // read resolves against a real root rather than a dangling path.
         let _ = std::fs::create_dir_all(&roots.private);
-        let pins: Arc<Mutex<HashMap<String, PinnedAddress>>> = Arc::new(Mutex::new(HashMap::new()));
+        let transport = crate::transport::default_transport();
+        #[cfg(not(target_arch = "wasm32"))]
         let proxies = Proxies::from_env();
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .wrap_connector(proxied_stack(&pins, &proxies));
         Capabilities {
             name,
             grants,
@@ -480,9 +384,11 @@ impl Capabilities {
             cancelled_notify: Arc::new(tokio::sync::Notify::new()),
             handles: Arc::new(Mutex::new(HandleTable::default())),
             last_drain: Arc::new(Mutex::new(None)),
-            client: Client::builder(hyper_util::rt::TokioExecutor::new()).build(https),
+            transport,
+            #[cfg(not(target_arch = "wasm32"))]
             proxies,
-            pins,
+            #[cfg(not(target_arch = "wasm32"))]
+            trust_anchor: None,
             flows: Arc::new(Mutex::new(HashMap::new())),
             next_flow: std::sync::atomic::AtomicU32::new(1),
             resources: ResourceSource::None,
@@ -925,18 +831,6 @@ impl Capabilities {
         patterns
     }
 
-    /// Remember the addresses checked for `host`, so the HTTP client's
-    /// resolver returns exactly these on connect instead of resolving again
-    /// (the TOCTOU the rebinding check otherwise has). Ports are filled in by
-    /// the connector from the request URI.
-    pub(super) fn pin(&self, host: &str, addrs: &[IpAddr]) {
-        let entries: Vec<SocketAddr> = addrs.iter().map(|ip| SocketAddr::new(*ip, 0)).collect();
-        self.pins
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(host.to_ascii_lowercase(), PinnedAddress::fresh(entries));
-    }
-
     /// Note a `ui` ask for a region the manifest never declared
     /// (FR-EXT-9's journal; the render export itself is never called,
     /// capability catalog `ui`).
@@ -977,6 +871,17 @@ impl Capabilities {
     /// (gh #418 Phase F).
     pub fn oauth_set_timeout(&self, seconds: u64) {
         lock(&self.oauth_timeout).replace(seconds);
+    }
+
+    /// What this engine's transport can see about addresses (gh #686): native
+    /// builds pin the checked addresses, a browser decides on the host name.
+    pub fn address_policy(&self) -> AddressPolicy {
+        self.transport.address_policy()
+    }
+
+    /// Replace the outbound transport (tests and embedders, gh #686).
+    pub fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
+        self.transport = transport;
     }
 
     /// Set how long `net_request` waits for a response head (gh #629 §1).

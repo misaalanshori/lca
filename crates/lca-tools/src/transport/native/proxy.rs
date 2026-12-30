@@ -8,8 +8,13 @@
 //! while https targets go through hyper-util's `Tunnel` (`CONNECT`, then the
 //! TLS handshake runs inside). An unusable proxy value is refused before any
 //! connection is made.
+use std::future::Future;
+use std::pin::Pin;
+
+use hyper_util::client::legacy::connect::HttpConnector;
+
+use super::pins::PinnedResolver;
 use super::proxy_rules::{Proxies, ProxyEndpoint, base64_encode};
-use super::*;
 
 /// The TCP layer under rustls: dials the proxy when the environment
 /// selects one, tunnels `CONNECT` for https, and delegates untouched
@@ -191,8 +196,13 @@ impl hyper_util::client::legacy::connect::Connection for ProxyStream {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+    use super::super::PinnedAddress;
     use super::*;
+    use hyper_util::client::legacy::connect::dns::GaiResolver;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tower_service::Service as _;
 
     #[test]
     fn base64_vectors_match_the_standard() {
@@ -263,7 +273,6 @@ mod tests {
         });
         http.enforce_http(false);
         let mut connector = ProxyTcp::new(http, proxies);
-        use tower_service::Service as _;
         let uri: hyper::Uri = "https://example.com:443/".parse().expect("uri");
         let mut tunneled = connector
             .call(uri)
@@ -299,7 +308,6 @@ mod tests {
         });
         http.enforce_http(false);
         let mut connector = ProxyTcp::new(http, proxies);
-        use tower_service::Service as _;
         let uri: hyper::Uri = "https://example.com:443/".parse().expect("uri");
         let err = connector
             .call(uri)

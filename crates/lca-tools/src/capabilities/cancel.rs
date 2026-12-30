@@ -14,9 +14,9 @@ use super::*;
 /// user" until the next chat turn. A wait is cancelled by a cancel that lands
 /// while it waits, which is what a generation compares.
 ///
-/// `notify_one` stores a permit when no waiter is registered, and the
-/// generation is re-checked after registering, so a cancel is never missed and
-/// an old permit is consumed harmlessly by the loop.
+/// `notify_waiters` wakes every registered waiter (gh #686), and the
+/// generation is re-checked after registering, so a cancel that lands before a
+/// wait registers is still seen and a stale wake is harmless.
 async fn wait_cancelled_since(
     generation: &std::sync::atomic::AtomicU64,
     notify: &tokio::sync::Notify,
@@ -35,15 +35,18 @@ async fn wait_cancelled_since(
 }
 
 impl Capabilities {
-    /// Drive a future, but return as soon as this extension is cancelled
-    /// instead of waiting it out (NFR-29 for `net` waits: a hung request
-    /// must return within the polling window). The future is dropped on
-    /// cancellation, which aborts the in-flight request.
-    pub(super) fn drive_cancellable<F: std::future::Future>(
-        &self,
-        stop: Option<&crate::CancelFlag>,
+    /// Run a future under the engine's cancellation rule and an optional stop
+    /// flag (gh #627, gh #767). The future is dropped when either fires, which
+    /// aborts the in-flight request.
+    ///
+    /// Gh #627: **the cancel that matters is the one that lands while this wait
+    /// runs.** The generation is read before the future is polled, so a cancel
+    /// from an earlier call does not cancel a request that starts afterwards.
+    pub(super) fn or_cancelled<'a, F: std::future::Future + 'a>(
+        &'a self,
+        stop: Option<&'a crate::CancelFlag>,
         future: F,
-    ) -> Result<F::Output, CapabilityError> {
+    ) -> impl std::future::Future<Output = Result<F::Output, CapabilityError>> + 'a {
         // Gh #627: **the cancel that matters is the one that lands while this
         // wait runs.** The generation is read here, before the future is polled,
         // so a cancel from an earlier call (a turn the user already stopped) does
@@ -53,7 +56,7 @@ impl Capabilities {
         let generation = self.cancelled_generation.clone();
         let seen = generation.load(std::sync::atomic::Ordering::SeqCst);
         let notify = self.cancelled_notify.clone();
-        Self::drive(async move {
+        async move {
             tokio::select! {
                 biased;
                 () = wait_cancelled_since(&generation, &notify, seen) => {
@@ -69,7 +72,19 @@ impl Capabilities {
                 }
                 output = future => Ok(output),
             }
-        })
+        }
+    }
+
+    /// Drive a future, but return as soon as this extension is cancelled
+    /// instead of waiting it out (NFR-29 for `net` waits: a hung request
+    /// must return within the polling window). The future is dropped on
+    /// cancellation, which aborts the in-flight request.
+    pub(super) fn drive_cancellable<F: std::future::Future>(
+        &self,
+        stop: Option<&crate::CancelFlag>,
+        future: F,
+    ) -> Result<F::Output, CapabilityError> {
+        Self::drive(self.or_cancelled(stop, future))
     }
 
     /// Drive one future through the engine's cancellation rule (gh #627).
