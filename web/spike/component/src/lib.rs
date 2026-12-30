@@ -430,7 +430,13 @@ fn route(rt: &Rc<Rt>, event: Event) {
 }
 
 fn idle_wait(rt: &Rc<Rt>, max: Duration) {
-    let ms = max.as_millis().min(u128::from(u32::MAX)) as u32;
+    // Round up so a fractional millisecond does not wake early and spin
+    // through io.wait(0) until the deadline.
+    let ms = if max.is_zero() {
+        0
+    } else {
+        max.as_nanos().div_ceil(1_000_000).min(u128::from(u32::MAX)) as u32
+    };
     let events = io::wait(Some(ms));
     for event in events {
         route(rt, event);
