@@ -92,3 +92,9 @@ one-permit gate around tool calls so two sessions share one instance instead
 of each getting a fresh one; spec discovery tries the gate and answers from
 the declared specs while a call holds it, and a waiting call ends on Esc
 instead of waiting out the running call (FR-EXT-14). No WIT or ABI change.
+
+## Annotation, 2026-12-30 (gh #683)
+
+On the web target there is no blocking pool and no second thread. ADR-0061
+replaces the blocking region with one completion wait. Nothing changes
+natively.

@@ -36,6 +36,13 @@ The web build's extension-loading code and the native build's extension-loading 
 
 Extension authors do not need to know or care which hosting mechanism is in play. A component built once against the WIT worlds runs unmodified under Wasmtime natively and under `jco` in the browser; the dual-mode native-linked-versus-WASM distinction from ADR-0013 is a separate axis entirely from native-versus-web hosting, and an extension author reasons about the former, never the latter.
 
+## Annotation, 2026-12-30 (gh #683)
+
+Sibling instantiation stands. The "direct JavaScript wiring" this record
+describes is replaced by a byte codec between workers (ADR-0061, decision 6),
+because the agent blocks while it waits and so cannot be called on its own
+thread.
+
 ## Revisit conditions
 
 A genuinely bare embedding target surfacing with real demand, no JavaScript layer at all, would need this record's sibling-instantiation approach replaced with the nested-Pulley fallback for that specific target, without disturbing the browser and Node cases this record actually governs. Evidence that `jco`'s browser output cannot keep pace with Wasmtime's native performance closely enough to matter for the interactive use cases this project targets, which would be a reason to revisit the whole web-target scope rather than this record specifically.
