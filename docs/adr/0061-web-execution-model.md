@@ -1,7 +1,6 @@
 # ADR-0061: the web build runs one agent thread that waits in one place
 
-Status: proposed. Becomes accepted when every check in the browser spike's
-Evidence table passes.
+Status: accepted.
 
 Date: 2026-12-30.
 
@@ -71,8 +70,29 @@ loop.
 
 ## Evidence
 
-Pending the browser spike on `spike/683-one-wait`; the table is filled from its
-runs (engine versions, commit and date recorded with them).
+Measured 2026-12-30 on an AMD EPYC Processor (4 vCPU) with rustc 1.98.1,
+component commit `366db13c` on branch `spike/683-one-wait`, jco 1.44.0,
+`@bytecodealliance/preview2-shim` 0.32.4, `@playwright/test` 1.66.1 and Node
+v24.21.0. Engines: Chromium 161.0.8219.4 (headless shell), Firefox 162.0.1,
+WebKit 27.2. Each mode ran three times per engine and the table shows the
+worst; WebKit is recorded only. Idle CPU is the browser process tree's
+utime+stime over 60 s, with the no-component baseline taken in the same
+browser process. The 5 ms sleep wait was shortened to its own deadline (under
+the 50 ms cap), so the `late_ms` spikes are host scheduling on a shared box,
+not the wait cap.
+
+| Check | Chromium | Firefox | WebKit (recorded) |
+|---|---|---|---|
+| Idle CPU, 50 ms tick (under 1% of one core) | worst 1.25% raw / 1.12% net; fails 1% | worst 2.85% raw / 1.08% net; fails 1% | 1.47% net; fails 1% |
+| Idle CPU, 1,000 ms tick (under 1% of one core) | worst 0.27% raw / 0.22% net | worst 0.33% raw / net within baseline noise | 0.07% net |
+| Input to handler while a response streams, 95th percentile (under 16 ms) | 11.22 ms (max 107.6 ms) | 5.28 ms (max 134.9 ms) | 8.68 ms (max 67.5 ms) |
+| Events lost out of 10,000 mixed (7,000 chunks, 2,500 inputs, 500 controls) | 0 missing, 0 repeated, 0 out of order | 0 missing, 0 repeated, 0 out of order | 0 missing, 0 repeated, 0 out of order |
+| Waits outside `io.wait` (trap wire active in every mode) | 0 | 0 | 0 |
+| 5 ms sleep worst lateness (`late_ms`) | 52.25 ms | 57.94 ms | 22.38 ms |
+
+The 50 ms tick fails the 1% line on both required engines; the issue's remedy
+("Accept if the 1,000 ms tick passes") applies, and the 1,000 ms tick passes
+on both with headroom. WebKit also passes the 1,000 ms tick.
 
 ## Revisit conditions
 
