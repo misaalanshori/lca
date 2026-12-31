@@ -187,8 +187,17 @@ pub enum Entry {
     /// One muted informational line (gh #402): the cost line after a
     /// compaction or branch summary.
     Muted(String),
-    /// An error.
-    Error(String),
+    /// A turn or tool error (gh #390): its one-line digest, the remediation
+    /// hint for the turn's error class when one exists, and the raw payload
+    /// the expanded view numbers.
+    Error {
+        /// The one-line human core.
+        digest: String,
+        /// What the reader can do about it, from the error class.
+        hint: Option<String>,
+        /// The complete raw text.
+        raw: String,
+    },
     /// A pre-rendered line from a resumed session (displayed verbatim).
     Raw(String),
     /// The startup header (gh #400 gaps 2 and 3): the compact line, or the
@@ -881,7 +890,22 @@ impl Transcript {
     /// on the notice channel reads as two failures. An ordinary command answer
     /// (a refusal, `/settings`) is a [`Transcript::push_notice`] instead.
     pub fn push_error(&mut self, text: impl Into<String>) {
-        self.entries.push(Entry::Error(text.into()));
+        self.push_error_with_class(text, None);
+    }
+
+    /// Append an error, pairing it with the turn's error class so the
+    /// collapsed card can name the remediation (gh #390).
+    pub fn push_error_with_class(&mut self, text: impl Into<String>, class: Option<&str>) {
+        let raw = text.into();
+        let digest = error_card::digest(&raw);
+        let hint = class.and_then(error_card::hint_for);
+        self.entries.push(Entry::Error { digest, hint, raw });
+    }
+
+    /// Append a cancelled turn's muted line (gh #390): cancellation is not a
+    /// failure and must never paint in the error colour.
+    pub fn push_cancelled(&mut self) {
+        self.entries.push(Entry::Muted("Cancelled by user".into()));
     }
 
     /// Append a pre-rendered resume line, displayed verbatim.
@@ -1155,6 +1179,7 @@ mod nested;
 mod startup_header;
 pub use RowStage as TranscriptStage;
 pub use nested::{COLLAPSED_CHILDREN, ChildCall, ChildStatus};
+mod error_card;
 mod preview;
 mod render;
 mod tool_card;
@@ -1165,6 +1190,8 @@ use render::*;
 #[cfg(test)]
 pub(crate) use render::render_key_hint;
 
+#[cfg(test)]
+mod error_card_tests;
 #[cfg(test)]
 #[path = "image_tests.rs"]
 mod image_tests;

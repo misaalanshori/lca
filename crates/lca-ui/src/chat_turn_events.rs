@@ -234,14 +234,18 @@ impl Chat {
                 self.separator.retrying(attempt, max, delay_ms, &error);
                 self.say(format!("retry {attempt}/{max} after: {error}"));
             }
-            TurnEvent::Error { message, .. } => {
+            TurnEvent::Error { message, class, .. } => {
                 // Gh #590: **this is the paint.** The turn's own event is what
                 // records a terminal failure in the transcript; `TurnState::reap`
                 // adds the outcome's notice only when no event reachable from the
                 // sink ever painted one (a turn that failed before a sink existed).
                 // The flag is what keeps the two from painting the same failure.
                 self.turn_error_painted = true;
-                self.transcript.push_error(message);
+                if class == "cancelled" {
+                    self.transcript.push_cancelled();
+                } else {
+                    self.transcript.push_error_with_class(message, Some(&class));
+                }
             }
             TurnEvent::AssistantText(_) => {}
             TurnEvent::UserInjected { text, mode } => {
@@ -327,6 +331,10 @@ impl Chat {
                 // fact (AGENTS.md's error-copy rule).
                 if stop_reason == StopReason::Length {
                     self.transcript.push_error(TRUNCATED_NOTICE);
+                }
+                // Gh #390: a cancelled turn is calm, never error red.
+                if stop_reason == StopReason::Cancelled && !self.turn_error_painted {
+                    self.transcript.push_cancelled();
                 }
                 // The tab's title resolves from its own session, which is the
                 // tab the turn ran in (gh #209/#462); one shared refresh rule

@@ -207,8 +207,17 @@ pub(super) fn render_entry(
             );
             0
         }
-        Entry::Error(text) => {
-            out.extend(wrap_text_with_ansi(&(theme.error)(text), width as usize));
+        Entry::Error { digest, hint, raw } => {
+            super::error_card::render_error(
+                digest,
+                hint.as_deref(),
+                raw,
+                width,
+                theme,
+                keybindings,
+                tools_expanded,
+                out,
+            );
             0
         }
         Entry::StartupResources {

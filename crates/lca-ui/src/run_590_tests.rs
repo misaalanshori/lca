@@ -29,7 +29,7 @@ fn painted(chat: &crate::chat::Chat, text: &str) -> (usize, usize) {
         .transcript
         .entries()
         .iter()
-        .filter(|entry| matches!(entry, Entry::Error(line) if line.contains(text)))
+        .filter(|entry| matches!(entry, Entry::Error { raw, .. } if raw.contains(text)))
         .count();
     let notices = chat
         .transcript
