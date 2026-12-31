@@ -483,7 +483,7 @@ const SAMPLES: &[Sample] = &[
         open: extension_manager,
         title: "extensions",
         caption: None,
-        legend: "toggle/pick",
+        legend: "enter/space project · s session · esc close",
     },
     Sample {
         kind: OverlayKind::ConfigManager,
