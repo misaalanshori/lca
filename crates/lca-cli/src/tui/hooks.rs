@@ -48,7 +48,7 @@ pub(super) use super::reload::{
 /// (`lca_tools::open_url`): no shell in the path, so a `&`-laden authorize
 /// URL cannot be split by a command-line parser.
 fn open_url(url: &str) -> Result<(), String> {
-    lca_tools::open_url(url)
+    lca_tools::open_url(url).map_err(|err| err.to_string())
 }
 
 /// Read a child pipe into the shell sink until it closes (R4). Control
@@ -1089,7 +1089,13 @@ pub(crate) mod tests {
 
     fn collect_chunks(pieces: Vec<&[u8]>) -> String {
         let (tx, rx) = std::sync::mpsc::sync_channel(16);
-        let reader = Chunks(pieces.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>().into_iter());
+        let reader = Chunks(
+            pieces
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect::<Vec<_>>()
+                .into_iter(),
+        );
         read_into(Some(reader), &tx);
         drop(tx);
         rx.iter()

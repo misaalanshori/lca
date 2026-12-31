@@ -321,7 +321,7 @@ impl Capabilities {
         // R3: the shared shell-free launcher. The old inline Windows path
         // was `cmd /C start "" <url>`, whose parser split the authorize URL
         // at the first `&`; see `crate::open`.
-        crate::open_url(url).map_err(CapabilityError::Io)
+        crate::open_url(url).map_err(|err| CapabilityError::Io(err.to_string()))
     }
 
     /// Wait for the flow's callback; returns its parsed query parameters,

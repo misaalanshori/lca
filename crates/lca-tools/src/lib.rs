@@ -61,8 +61,6 @@ pub use capabilities::serve_http::{
     self as serve_http, Bound, DEFAULT_PORT, HttpResponse, IncomingRequest, Listener,
     MAX_BODY_BYTES, PORT_ATTEMPTS, Refusal, Routed, ServeHttpNamespace, SessionToken,
 };
-#[cfg(windows)]
-pub use capabilities::set_owner_only;
 pub use capabilities::{
     BrowseError, BrowseRequest, BrowseResponse, BrowserError, CompletionError, FlowId,
     MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
@@ -84,11 +82,15 @@ pub use capabilities::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use capabilities::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
-pub use delegate::{ChildCommand, child_command};
-pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
+#[cfg(windows)]
+pub use capabilities::{SetOwnerOnlyError, set_owner_only};
+pub use delegate::{ChildCommand, ChildCommandError, child_command};
+pub use dialogs::{
+    DialogGateError, LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs,
+};
 pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};
 pub use host_ops::{HostExecRequest, HostExecutor, HostOps, default_ops};
-pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
+pub use open::{OpenUrlError, UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{
     DelegatePolicy, Entry, ExecFuture, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat,
     ToolOps, Walk,
@@ -102,7 +104,9 @@ pub use process::{
 };
 pub use pty::{DrainDiagnostic, PtyChild};
 pub use session_context::{SessionScopeGuard, current_session_scope, with_session_scope};
-pub use shell::{Kind as ShellKind, Os as ShellOs, Probe as ShellProbe, Shell, Transport};
+pub use shell::{
+    Kind as ShellKind, Os as ShellOs, Probe as ShellProbe, Shell, ShellResolveError, Transport,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -112,8 +116,8 @@ use lca_permissions::Action;
 use lca_protocol::{ToolCall, ToolResult, ToolResultStatus};
 
 pub use image::{
-    IMAGE_RESIZE_EXTRA, IMAGE_VISION_EXTRA, ImagePolicy, ImageResize, ImageVision, NO_VISION_NOTE,
-    clipboard_png, display_png,
+    ClipboardImageError, IMAGE_RESIZE_EXTRA, IMAGE_VISION_EXTRA, ImagePolicy, ImageResize,
+    ImageVision, NO_VISION_NOTE, clipboard_png, display_png,
 };
 
 /// Pi's line budget for `read` (`DEFAULT_MAX_LINES` in pi's
@@ -820,16 +824,24 @@ pub fn canonical_tool_name(name: &str) -> &str {
     }
 }
 
+/// Why a glob pattern did not compile (gh #571).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GlobPatternError {
+    /// The pattern is not valid glob syntax.
+    #[error("{0}")]
+    InvalidGlob(String),
+}
+
 /// A compiled glob with `*`-stays-in-segment semantics (gh #119,
 /// pi's `find` contract): `*` and `?` never cross `/`, `**` spans any
 /// number of segments including none. Character classes and alternates
 /// ride along; the hand-rolled matcher they replace knew neither.
-pub fn glob_matcher(pattern: &str) -> Result<globset::GlobMatcher, String> {
+pub fn glob_matcher(pattern: &str) -> Result<globset::GlobMatcher, GlobPatternError> {
     globset::GlobBuilder::new(pattern)
         .literal_separator(true)
         .build()
         .map(|glob| glob.compile_matcher())
-        .map_err(|err| err.to_string())
+        .map_err(|err| GlobPatternError::InvalidGlob(err.to_string()))
 }
 
 #[cfg(test)]

@@ -110,7 +110,7 @@ fn a_pty_a_listener_and_a_link_are_refused_and_never_trap() {
 
     let err = lca_tools::open_url("https://example.com/").expect_err("no browser on wasm");
     assert_eq!(
-        err,
+        err.to_string(),
         "this build cannot open a browser; copy the link instead"
     );
 

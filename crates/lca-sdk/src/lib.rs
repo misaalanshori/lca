@@ -500,11 +500,7 @@ impl Session {
         // and the store the turn will consult, so it is refreshed here, after
         // both builders (`with_tool_ops`, `with_grants`) had their say.
         if let Ok(mut store) = self.grants.lock() {
-            store.set_shell(
-                tools
-                    .resolved_shell()
-                    .map(|shell| shell.kind.reading()),
-            );
+            store.set_shell(tools.resolved_shell().map(|shell| shell.kind.reading()));
         }
         // Re-arm the session's flag **here**, after the gate is held (gh #563),
         // so the flag always belongs to the turn inside the gate: a `send`

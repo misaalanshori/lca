@@ -292,8 +292,44 @@ pub fn is_wsl_stub(path: &str) -> bool {
         || normalized.ends_with("\\windows\\sysnative\\bash.exe")
 }
 
+/// Why the shell ladder could not resolve an interpreter (gh #571).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ShellResolveError {
+    /// `shell.path` named a path that is not a file.
+    #[error(
+        "shell.path does not name a file: {0}. Check the path, or unset it to let the ladder choose."
+    )]
+    ExplicitPathNotFile(String),
+    /// `shell.tool = bash`, but no bash was found.
+    #[error("shell.tool = bash, but no bash was found at /bin/bash or on PATH.")]
+    BashNotFound,
+    /// `shell.tool = pwsh`, but no pwsh was found.
+    #[error(
+        "shell.tool = pwsh, but no pwsh was found on PATH. Install PowerShell, or set shell.tool = auto."
+    )]
+    PwshNotFound,
+    /// A Windows-only shell was requested on Unix.
+    #[error("shell.tool = {0} is a Windows shell; on this platform use auto, bash, or pwsh.")]
+    WindowsShellOnUnix(String),
+    /// `shell.tool` named a tool the ladder does not know.
+    #[error("unknown shell.tool value: {0}. Use auto, bash, pwsh, powershell, or cmd.")]
+    UnknownTool(String),
+    /// The ladder searched and found no matching shell.
+    #[error(
+        "no {tool} shell found. Searched:\n{searched}{wsl_note}\nInstall Git for Windows, PowerShell, or set shell.path to an interpreter."
+    )]
+    NotFound {
+        /// The requested tool name.
+        tool: String,
+        /// The searched locations, one per line.
+        searched: String,
+        /// The WSL-stub note, when applicable.
+        wsl_note: String,
+    },
+}
+
 /// Resolve the interpreter against the real environment.
-pub fn resolve(tool: &str, explicit_path: Option<&str>) -> Result<Shell, String> {
+pub fn resolve(tool: &str, explicit_path: Option<&str>) -> Result<Shell, ShellResolveError> {
     resolve_with(&Real, tool, explicit_path)
 }
 
@@ -303,15 +339,12 @@ pub fn resolve_with(
     probe: &dyn Probe,
     tool: &str,
     explicit_path: Option<&str>,
-) -> Result<Shell, String> {
+) -> Result<Shell, ShellResolveError> {
     // 1. An exact interpreter the user named. It is used as-is, WSL stub or
     //    not: naming a path is an explicit statement of intent.
     if let Some(path) = explicit_path.filter(|p| !p.trim().is_empty()) {
         if !probe.is_file(path) {
-            return Err(format!(
-                "shell.path does not name a file: {path}. Check the path, or unset it to let \
-                 the ladder choose."
-            ));
+            return Err(ShellResolveError::ExplicitPathNotFile(path.to_string()));
         }
         let lower = path.to_lowercase();
         let kind = if lower.ends_with("bash.exe") || lower.ends_with("bash") {
@@ -341,7 +374,7 @@ pub fn resolve_with(
     resolve_windows(probe, &tool)
 }
 
-fn resolve_unix(probe: &dyn Probe, tool: &str) -> Result<Shell, String> {
+fn resolve_unix(probe: &dyn Probe, tool: &str) -> Result<Shell, ShellResolveError> {
     match tool {
         "auto" | "sh" => Ok(build(Os::Unix, "sh".to_string(), Kind::Sh, false)),
         "bash" => {
@@ -351,26 +384,18 @@ fn resolve_unix(probe: &dyn Probe, tool: &str) -> Result<Shell, String> {
             if let Some(found) = probe.which("bash").into_iter().next() {
                 return Ok(build(Os::Unix, found, Kind::Bash, true));
             }
-            Err("shell.tool = bash, but no bash was found at /bin/bash or on PATH.".to_string())
+            Err(ShellResolveError::BashNotFound)
         }
         "pwsh" => match probe.which("pwsh").into_iter().next() {
             Some(found) => Ok(build(Os::Unix, found, Kind::Pwsh, true)),
-            None => Err(
-                "shell.tool = pwsh, but no pwsh was found on PATH. Install PowerShell, or set \
-                 shell.tool = auto."
-                    .to_string(),
-            ),
+            None => Err(ShellResolveError::PwshNotFound),
         },
-        "powershell" | "cmd" => Err(format!(
-            "shell.tool = {tool} is a Windows shell; on this platform use auto, bash, or pwsh."
-        )),
-        other => Err(format!(
-            "unknown shell.tool value: {other}. Use auto, bash, pwsh, powershell, or cmd."
-        )),
+        "powershell" | "cmd" => Err(ShellResolveError::WindowsShellOnUnix(tool.to_string())),
+        other => Err(ShellResolveError::UnknownTool(other.to_string())),
     }
 }
 
-fn resolve_windows(probe: &dyn Probe, tool: &str) -> Result<Shell, String> {
+fn resolve_windows(probe: &dyn Probe, tool: &str) -> Result<Shell, ShellResolveError> {
     let mut searched: Vec<String> = Vec::new();
 
     let mut bash_candidates = Vec::new();
@@ -419,9 +444,7 @@ fn resolve_windows(probe: &dyn Probe, tool: &str) -> Result<Shell, String> {
         "auto" => true,
         "bash" | "pwsh" | "powershell" | "cmd" => false,
         other => {
-            return Err(format!(
-                "unknown shell.tool value: {other}. Use auto, bash, pwsh, powershell, or cmd."
-            ));
+            return Err(ShellResolveError::UnknownTool(other.to_string()));
         }
     };
     let wants = |kind: &str| auto || tool == kind;
@@ -476,14 +499,14 @@ fn resolve_windows(probe: &dyn Probe, tool: &str) -> Result<Shell, String> {
     } else {
         ""
     };
-    Err(format!(
-        "no {tool} shell found. Searched:\n{}{wsl_note}\nInstall Git for Windows, PowerShell, or \
-         set shell.path to an interpreter.",
-        searched
+    Err(ShellResolveError::NotFound {
+        tool: tool.to_string(),
+        searched: searched
             .iter()
             .map(|path| format!("  {path}\n"))
-            .collect::<String>()
-    ))
+            .collect::<String>(),
+        wsl_note: wsl_note.to_string(),
+    })
 }
 
 fn build(_os: Os, program: String, kind: Kind, explicit: bool) -> Shell {
@@ -634,8 +657,9 @@ mod tests {
 
         let empty = Fake::windows().env("SystemRoot", "C:\\Windows");
         let err = resolve_with(&empty, "auto", None).expect_err("nothing found");
-        assert!(err.contains("Searched:"), "{err}");
-        assert!(err.contains("Git\\bin\\bash.exe"), "{err}");
+        let text = err.to_string();
+        assert!(text.contains("Searched:"), "{text}");
+        assert!(text.contains("Git\\bin\\bash.exe"), "{text}");
     }
 
     #[test]
@@ -650,6 +674,7 @@ mod tests {
         assert!(
             missing
                 .expect_err("missing")
+                .to_string()
                 .contains("does not name a file")
         );
     }

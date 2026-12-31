@@ -125,7 +125,7 @@ pub(crate) fn write_selection_rules(
     name: &str,
     filters: &[String],
 ) -> Result<(), String> {
-    lca_tools::skills::parse_resource_selection(filters)?;
+    lca_tools::skills::parse_resource_selection(filters).map_err(|err| err.to_string())?;
     let array: toml_edit::Value = toml_edit::Value::Array(filters.iter().collect());
     crate::toml_file::edit_toml(path, owner, |doc| {
         crate::toml_file::set_path(

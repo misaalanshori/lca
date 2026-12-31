@@ -60,15 +60,25 @@ pub fn without_dialogs<R>(call: impl FnOnce() -> R) -> R {
     call()
 }
 
+/// Why a dialog may not be opened on this thread (gh #571).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DialogGateError {
+    /// The call arrived on the interface's own thread.
+    #[error(
+        "cannot ask a question while handling interface input; ask from a tool or hook instead."
+    )]
+    LoopThread,
+}
+
 /// The gate every interactive path passes first: `Ok` when a human may be asked,
 /// or the refusal a guest can carry back to the model.
 ///
 /// A `Result` rather than a `bool` so an arm that forgets the check does not
 /// compile when the value is used - the shape the ext-host's `ui-dialogs` gate
 /// already has.
-pub fn dialog_gate() -> Result<(), String> {
+pub fn dialog_gate() -> Result<(), DialogGateError> {
     if dialogs_forbidden() {
-        Err(LOOP_THREAD_DENIAL.to_string())
+        Err(DialogGateError::LoopThread)
     } else {
         Ok(())
     }
@@ -84,7 +94,7 @@ mod tests {
     fn the_gate_refuses_inside_loop_dispatch_and_is_restored_afterwards() {
         assert!(dialog_gate().is_ok(), "a worker thread may ask");
         let refused = without_dialogs(dialog_gate);
-        assert_eq!(refused, Err(LOOP_THREAD_DENIAL.to_string()));
+        assert_eq!(refused, Err(DialogGateError::LoopThread));
         assert!(dialog_gate().is_ok(), "restored after the outer call");
         without_dialogs(|| {
             assert!(dialog_gate().is_err(), "inside dispatch");

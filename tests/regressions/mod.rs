@@ -485,3 +485,6 @@ mod single_thread_turn_runtime_688;
 // delegates every row to it.
 #[path = "689-headless-envelope-moved.rs"]
 mod headless_envelope_moved_689;
+// Gh #571 second half: public `lca-tools` functions return typed errors, not text.
+#[path = "571-typed-tool-errors.rs"]
+mod typed_tool_errors;

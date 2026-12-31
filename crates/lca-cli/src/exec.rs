@@ -9,6 +9,7 @@ use lca_tools::NativeOps;
 /// message to surface when a configured interpreter is missing.
 pub fn resolve_shell(config: &Config) -> Result<lca_tools::Shell, String> {
     lca_tools::shell::resolve(config.shell_tool().unwrap_or("auto"), config.shell_path())
+        .map_err(|err| err.to_string())
 }
 
 /// The desktop tool backend for this configuration: the resolved shell, or

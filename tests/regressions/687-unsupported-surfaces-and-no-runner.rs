@@ -90,7 +90,7 @@ fn the_refusal_comes_before_the_permission_question() {
             < open_url.find("url_launchers()").expect("launch"),
         "open_url refuses before trying any launcher"
     );
-    assert!(open_url.contains("this build cannot open a browser; copy the link instead"));
+    assert!(open.contains("this build cannot open a browser; copy the link instead"));
 }
 
 #[test]

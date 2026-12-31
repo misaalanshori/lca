@@ -10,8 +10,12 @@ use crate::HostState;
 // guest reaches through `process.spawn`/`pty.spawn`/`net.request`. One predicate,
 // two paths: two copies would eventually disagree, and the copy that disagrees is
 // a deadlock again. The names are re-exported under the ones this module used.
-use lca_tools::dialog_gate as gate;
 pub use lca_tools::without_dialogs;
+
+/// The gate as this WIT world carries it: refusal text for the guest.
+fn gate() -> Result<(), String> {
+    lca_tools::dialog_gate().map_err(|err| err.to_string())
+}
 
 use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Pick, Question};
 use lca_protocol::CapabilityError;

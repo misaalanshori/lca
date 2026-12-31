@@ -79,32 +79,59 @@ pub struct ResourceSelection {
     exclude_glob_rules: Vec<String>,
 }
 
+/// Why a package's resource-selection rules were refused (gh #571).
+#[derive(Debug, thiserror::Error)]
+pub enum ResourceSelectionError {
+    /// The rule string was empty.
+    #[error("empty resource rule")]
+    Empty,
+    /// The rule had a sigil but no path.
+    #[error("empty resource rule `{0}`")]
+    EmptyNamed(String),
+    /// The glob after `!` did not compile.
+    #[error("bad glob `{rule}`: {glob}")]
+    BadGlob {
+        /// The full rule as written.
+        rule: String,
+        /// Why the glob did not compile.
+        glob: crate::GlobPatternError,
+    },
+    /// The rule did not start with `+`, `-` or `!`.
+    #[error("resource rule `{0}` needs a `+`, `-`, or `!` prefix")]
+    MissingSigil(String),
+}
+
 /// Parse rule strings; `Err` names the bad rule (the `ext config`
 /// seam refuses it before anything is written).
-pub fn parse_resource_selection(rules: &[String]) -> Result<ResourceSelection, String> {
+pub fn parse_resource_selection(
+    rules: &[String],
+) -> Result<ResourceSelection, ResourceSelectionError> {
     let mut selection = ResourceSelection::default();
     for rule in rules {
         let mut chars = rule.chars();
         let Some(sigil) = chars.next() else {
-            return Err("empty resource rule".to_string());
+            return Err(ResourceSelectionError::Empty);
         };
         let path = chars.as_str();
         if path.is_empty() {
-            return Err(format!("empty resource rule `{rule}`"));
+            return Err(ResourceSelectionError::EmptyNamed(rule.clone()));
         }
         match sigil {
             '+' => selection.include.push(path.to_string()),
             '-' => selection.exclude.push(path.to_string()),
             '!' => {
-                selection.exclude_globs.push(
-                    crate::glob_matcher(path).map_err(|err| format!("bad glob `{rule}`: {err}"))?,
-                );
+                selection
+                    .exclude_globs
+                    .push(crate::glob_matcher(path).map_err(|glob| {
+                        ResourceSelectionError::BadGlob {
+                            rule: rule.clone(),
+                            glob,
+                        }
+                    })?);
                 selection.exclude_glob_rules.push(path.to_string());
             }
             _ => {
-                return Err(format!(
-                    "resource rule `{rule}` needs a `+`, `-`, or `!` prefix"
-                ));
+                return Err(ResourceSelectionError::MissingSigil(rule.clone()));
             }
         }
     }

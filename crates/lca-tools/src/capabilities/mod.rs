@@ -72,11 +72,20 @@ pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback
 /// profile inherits that directory's ACL, which is usually right but is not a
 /// guarantee, so callers get a real result and decide what a failure means.
 #[cfg(windows)]
-pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
+pub fn set_owner_only(path: &std::path::Path) -> Result<(), SetOwnerOnlyError> {
     // Gh #630 moved the implementation to `lca-permissions`, where the grant
     // store needed the same ACE sequence; this re-export keeps one
     // implementation and this crate's public path unchanged.
-    lca_permissions::set_owner_only(path)
+    lca_permissions::set_owner_only(path).map_err(SetOwnerOnlyError::Windows)
+}
+
+/// Why applying an owner-only DACL failed (gh #571).
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SetOwnerOnlyError {
+    /// The Win32 ACL call failed.
+    #[error("{0}")]
+    Windows(String),
 }
 
 pub use browse::{BrowseError, BrowseRequest, BrowseResponse};

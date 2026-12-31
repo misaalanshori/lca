@@ -119,7 +119,7 @@ impl crate::ToolExecutor {
         let normalized = crate::edit::normalize_to_lf(content);
         let replaced = match crate::edit::apply_edits(&normalized, &pairs, path) {
             Ok(text) => text,
-            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+            Err(err) => return ToolResult::error(call.call_id.clone(), err.to_string()),
         };
         let mut out = crate::edit::restore_line_endings(&replaced, ending);
         if bom {
@@ -437,6 +437,14 @@ fn overlay(
     Ok(out)
 }
 
+/// Why `edits` did not apply to the file content (gh #571).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    /// The edit list or matched spans were invalid for this content.
+    #[error("{0}")]
+    Invalid(String),
+}
+
 /// Match `edits` against LF `content` and return the replaced LF text:
 /// pi's `applyEditsToNormalizedContent`, with this tool's error contract.
 /// `new_text` values arrive LF-normalized by the caller.
@@ -444,8 +452,8 @@ pub fn apply_edits(
     content: &str,
     edits: &[(String, String)],
     path: &str,
-) -> Result<String, String> {
-    let (mut matched, any_fuzzy) = match_edits(content, edits, path)?;
+) -> Result<String, EditError> {
+    let (mut matched, any_fuzzy) = match_edits(content, edits, path).map_err(EditError::Invalid)?;
     if !any_fuzzy {
         // Pure exact path: splice into the content as matched.
         matched.sort_by_key(|m| m.index);
@@ -457,8 +465,12 @@ pub fn apply_edits(
     let base = normalize_for_fuzzy_match(content);
     let mut normalized = Vec::with_capacity(matched.len());
     for m in &matched {
-        let hit = fuzzy_find(&base, &edits[m.edit_index].0)
-            .ok_or_else(|| format!("edits[{}].oldText not found in {path}", m.edit_index))?;
+        let hit = fuzzy_find(&base, &edits[m.edit_index].0).ok_or_else(|| {
+            EditError::Invalid(format!(
+                "edits[{}].oldText not found in {path}",
+                m.edit_index
+            ))
+        })?;
         normalized.push(Matched {
             edit_index: m.edit_index,
             index: hit.index,
@@ -469,11 +481,11 @@ pub fn apply_edits(
     normalized.sort_by_key(|m| m.index);
     for pair in normalized.windows(2) {
         if pair[0].index + pair[0].length > pair[1].index {
-            return Err(format!(
+            return Err(EditError::Invalid(format!(
                 "edits[{}] and edits[{}] overlap in {path}; merge overlapping changes into one edit",
                 pair[0].edit_index, pair[1].edit_index
-            ));
+            )));
         }
     }
-    overlay(content, &base, &normalized, path)
+    overlay(content, &base, &normalized, path).map_err(EditError::Invalid)
 }

@@ -77,6 +77,17 @@ pub fn url_launchers() -> Vec<UrlLauncher> {
 /// long session.
 const OPENER_REAP_BUDGET: Duration = Duration::from_secs(30);
 
+/// Why opening a URL in the browser failed (gh #571).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OpenUrlError {
+    /// This build has no operating-system launcher.
+    #[error("this build cannot open a browser; copy the link instead")]
+    NoOs,
+    /// Every platform launcher candidate failed to start.
+    #[error("no web browser found to open link")]
+    NoLauncher,
+}
+
 /// Open `url` in the platform browser. `Ok` once a launcher process has spawned,
 /// `Err` with the reason when no candidate could start.
 ///
@@ -86,9 +97,9 @@ const OPENER_REAP_BUDGET: Duration = Duration::from_secs(30);
 /// launcher at the 30-second budget, so even an opener that never exits costs
 /// one bounded thread rather than a permanent zombie. Opening returns as soon as
 /// the launcher spawns; the browser itself is the launcher's child, not ours.
-pub fn open_url(url: &str) -> Result<(), String> {
+pub fn open_url(url: &str) -> Result<(), OpenUrlError> {
     if !crate::platform::has_os() {
-        return Err("this build cannot open a browser; copy the link instead".to_string());
+        return Err(OpenUrlError::NoOs);
     }
     let mut tried: Vec<String> = Vec::new();
     for launcher in url_launchers() {
@@ -105,7 +116,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
         }
         tried.push(launcher.program.to_string());
     }
-    Err("no web browser found to open link".to_string())
+    Err(OpenUrlError::NoLauncher)
 }
 
 /// Wait for `child` on a detached thread, killing it once `budget` has passed.
@@ -145,7 +156,7 @@ mod tests {
         let _no_os = crate::platform::without_os();
         let err = open_url("https://example.com/").expect_err("no browser can start");
         assert_eq!(
-            err,
+            err.to_string(),
             "this build cannot open a browser; copy the link instead"
         );
     }

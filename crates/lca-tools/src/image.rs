@@ -212,28 +212,46 @@ pub fn display_png(
     Some((png, height))
 }
 
+/// Why clipboard RGBA rows could not be encoded as PNG (gh #571).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ClipboardImageError {
+    /// One dimension is zero.
+    #[error("the clipboard image has no size")]
+    NoSize,
+    /// The byte length does not match the dimensions.
+    #[error("the clipboard rows ({0} bytes) do not fill {1}x{2} RGBA")]
+    RowsDoNotFill(usize, u32, u32),
+    /// The pixel buffer is not an RGBA image.
+    #[error("the clipboard bytes are not RGBA rows")]
+    NotRgba,
+    /// PNG encoding failed.
+    #[error("cannot encode the clipboard image: {0}")]
+    Encode(String),
+}
+
 /// Encode clipboard RGBA rows as PNG (gh #126): the clipboard hands
 /// raw row-major bytes; the attachment store wants a real image file.
 /// Dimensions must be non-zero and match the row length, or the paste
 /// refuses instead of storing a corrupt file. PNG always, never the
 /// clipboard's own format: one stored shape keeps the sniff/resize
 /// path single, and PNG is lossless.
-pub fn clipboard_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub fn clipboard_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ClipboardImageError> {
     if width == 0 || height == 0 {
-        return Err("the clipboard image has no size".to_string());
+        return Err(ClipboardImageError::NoSize);
     }
     if rgba.len() != width as usize * height as usize * 4 {
-        return Err(format!(
-            "the clipboard rows ({} bytes) do not fill {width}x{height} RGBA",
-            rgba.len()
+        return Err(ClipboardImageError::RowsDoNotFill(
+            rgba.len(),
+            width,
+            height,
         ));
     }
     let pixels = image::RgbaImage::from_raw(width, height, rgba.to_vec())
-        .ok_or_else(|| "the clipboard bytes are not RGBA rows".to_string())?;
+        .ok_or(ClipboardImageError::NotRgba)?;
     let mut png = Vec::new();
     image::DynamicImage::ImageRgba8(pixels)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .map_err(|err| format!("cannot encode the clipboard image: {err}"))?;
+        .map_err(|err| ClipboardImageError::Encode(err.to_string()))?;
     Ok(png)
 }
 

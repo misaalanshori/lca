@@ -189,6 +189,14 @@ pub struct ChildCommand {
     pub env_remove: Vec<String>,
 }
 
+/// Why a child command could not be built (gh #571).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChildCommandError {
+    /// The role name is not one of the four presets.
+    #[error("{0}")]
+    UnknownRole(String),
+}
+
 /// Build the exact child argv/env for one worker launch (gh #663): role
 /// allowlist/guard plus the parent's run-scoped policy. `role` is one of
 /// `scout`, `planner`, `reviewer`, `worker`.
@@ -200,8 +208,8 @@ pub fn child_command(
     session_id: &str,
     prompt: &str,
     session_env: Option<&SessionEnv>,
-) -> Result<ChildCommand, String> {
-    let role = DelegateRole::parse(Some(role))?;
+) -> Result<ChildCommand, ChildCommandError> {
+    let role = DelegateRole::parse(Some(role)).map_err(ChildCommandError::UnknownRole)?;
     Ok(launch_command(role, session_id, prompt, session_env))
 }
 
