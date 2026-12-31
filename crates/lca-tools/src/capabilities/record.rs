@@ -10,11 +10,23 @@ use super::{Denial, SHARED_RUNTIME, lock};
 
 /// The shared runtime browse request tasks outlive a turn on.
 #[allow(clippy::expect_used)] // startup-fatal: a capability runtime that cannot start leaves no host calls runnable.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn shared_runtime() -> &'static tokio::runtime::Runtime {
     SHARED_RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
+            .build()
+            .expect("capability runtime")
+    })
+}
+
+/// On wasm there is no multi-thread flavour; #688 replaces this with `rt`.
+#[allow(clippy::expect_used)] // startup-fatal: a capability runtime that cannot start leaves no host calls runnable.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn shared_runtime() -> &'static tokio::runtime::Runtime {
+    SHARED_RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("capability runtime")
     })
