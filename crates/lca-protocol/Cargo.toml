@@ -12,5 +12,8 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+lca-testkit = { path = "../lca-testkit" }
+
 [lints]
 workspace = true

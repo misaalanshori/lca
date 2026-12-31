@@ -9,6 +9,8 @@
 pub mod autocomplete;
 pub mod capability;
 pub mod dispatch;
+/// The `--mode json` event envelope shared by `--mode json`, RPC and web (gh #689).
+pub mod envelope;
 pub mod fleet;
 pub mod format;
 /// The inbound HTTP capability's contract (gh #363, ADR-0049).
