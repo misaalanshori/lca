@@ -859,15 +859,13 @@ fn wire(
     // `lca_core`, so the interface's assembly site cannot compose it differently
     // (which is exactly how the interactive path kept the stopgap for so long).
     if let Some(backend) = &summarization_backend {
-        backend.set_summarization_budget_with_ceiling(
-            lca_core::ext_provider::summarization_budget(
-                config.compaction_threshold(),
-                config.compaction_reserve_tokens(),
-                model_context_window,
-                model_max_output,
-            ),
+        backend.set_summarization_budget(lca_core::ext_provider::summarization_budget(
+            config.compaction_threshold(),
+            config.compaction_reserve_tokens(),
+            model_context_window,
             model_max_output,
-        );
+        ));
+        backend.set_summarization_ceiling(model_max_output);
     }
     #[cfg(feature = "bundled-compaction-default")]
     let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> =

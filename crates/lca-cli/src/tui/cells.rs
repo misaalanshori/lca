@@ -117,15 +117,13 @@ pub(super) fn apply_summarization_budget(
     context_window: u32,
     max_output: u32,
 ) {
-    backend.set_summarization_budget_with_ceiling(
-        lca_core::ext_provider::summarization_budget(
-            config.compaction_threshold(),
-            config.compaction_reserve_tokens(),
-            context_window,
-            max_output,
-        ),
+    backend.set_summarization_budget(lca_core::ext_provider::summarization_budget(
+        config.compaction_threshold(),
+        config.compaction_reserve_tokens(),
+        context_window,
         max_output,
-    );
+    ));
+    backend.set_summarization_ceiling(max_output);
 }
 
 /// The same call, for the regression suite's read of the wiring (gh #594): the row

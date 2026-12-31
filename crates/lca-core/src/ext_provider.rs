@@ -413,10 +413,9 @@ impl ProviderBackend {
         self.set_summarization_budget_option(Some(max_tokens));
     }
 
-    /// Override the summarization budget with the model's output ceiling too
-    /// (gh #169): the ceiling caps a retry's doubled budget.
-    pub fn set_summarization_budget_with_ceiling(&self, max_tokens: u32, max_output: u32) {
-        self.set_summarization_budget_option(Some(max_tokens));
+    /// Record the model's published output ceiling (gh #169), which caps a
+    /// retry's doubled summarization budget.
+    pub fn set_summarization_ceiling(&self, max_output: u32) {
         *self
             .summarization_ceiling
             .lock()

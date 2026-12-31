@@ -98,6 +98,41 @@ use crate::copy_ladder::copy_through_ladder;
 use crate::run::{Screen, link_notice};
 use lca_tui::engine::terminal::Terminal;
 
+/// The viewport's prompt-jump/search keys and the selection copy key
+/// (`tui.input.copy`); extracted from `handle_input` for the line ceiling
+/// (gh #375).
+pub(crate) fn viewport_shortcut(
+    data: &str,
+    chat: &mut Chat,
+    screen: &mut Screen,
+    terminal: &mut dyn Terminal,
+) -> bool {
+    if let Some(delta) = chat.viewport_prompt_jump(data) {
+        chat.jump_prompt(delta);
+        return true;
+    }
+    if chat.viewport_search_key(data) {
+        chat.open_search();
+        return true;
+    }
+    if chat.keybindings.matches(data, "tui.input.copy") {
+        let selection = screen.selected_text();
+        if !selection.trim().is_empty() {
+            let report = {
+                let mut send = |chunk: &str| screen.copy_osc52(terminal, chunk);
+                copy_through_ladder(
+                    &selection,
+                    chat.world.options.hooks.copy_to_clipboard.as_ref(),
+                    matches!(screen, Screen::Alt(_)).then(|| &mut send as &mut dyn FnMut(&str)),
+                )
+            };
+            crate::run_copy::show_copy_report(chat, screen, &report, report.notice());
+            return true;
+        }
+    }
+    false
+}
+
 /// Finish a mouse event that reached the screen: open a clicked link, and copy a
 /// release over a selection through the clipboard ladder (issues #2 / gh #398).
 ///

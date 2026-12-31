@@ -1121,11 +1121,11 @@ fn gh121_external_editor_round_trips_in_a_real_terminal() {
     session.send(&["hello", "C-x", "C-e"]);
     session.wait_for("[edited]", std::time::Duration::from_secs(25));
 
-    // The composer holds the edited text; submitting clears it (no model
-    // here, so the turn refuses and the composer frees up for commands).
+    // The composer holds the edited text; submitting refuses without a model
+    // and gh #401 restores the draft, so clear it before the slash command.
     session.send(&["Enter"]);
     session.wait_for("No model is active", std::time::Duration::from_secs(10));
-    session.send(&["/exit", "Enter"]);
+    session.send(&["C-u", "/exit", "Enter"]);
     // No turns ran, so no log exists for a session-end marker (gh
     // #122): the dead pane is the receipt.
     wait_for_pane_end(&session, std::time::Duration::from_secs(15));

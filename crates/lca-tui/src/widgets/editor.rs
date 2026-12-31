@@ -638,23 +638,6 @@ impl Editor {
         self.refresh_or_close_suggestions();
     }
 
-    /// Move the cursor by a page of visual rows (gh #375's
-    /// `tui.editor.pageUp`/`pageDown` handlers), clamping at the buffer ends.
-    pub fn cursor_page(&mut self, direction: i32) {
-        const EDITOR_PAGE_ROWS: usize = 10;
-        let rows = self.visual_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let current = editor_rows::find_visual_row(&rows, self.cursor_line, self.cursor_col);
-        let delta = direction.signum() as isize * EDITOR_PAGE_ROWS as isize;
-        let target = current.saturating_add_signed(delta).min(rows.len() - 1);
-        let preferred = *self
-            .preferred_col
-            .get_or_insert(self.cursor_col.saturating_sub(rows[current].start));
-        self.move_to_visual_row(&rows, target, preferred);
-    }
-
     /// Move the cursor to the line start.
     pub fn cursor_line_start(&mut self) {
         self.preferred_col = None;
@@ -776,7 +759,7 @@ impl Editor {
         // Jump mode (R7): the next printable character is the target.
         if let Some(forward) = self.jump_pending {
             self.jump_pending = None;
-            if let Some(ch) = printable_char(data) {
+            if let Some(ch) = atomic::printable_char(data) {
                 self.jump_to_char(ch, forward);
             }
             return EditorEvent::Changed;
@@ -1171,21 +1154,6 @@ impl Editor {
 /// consecutive word characters and treats anything else as a boundary.
 fn is_undo_word_char(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
-/// The single printable character a key inserts, for jump mode (R7).
-fn printable_char(data: &str) -> Option<char> {
-    if let Some(text) = crate::engine::keys::decode_printable_key(data) {
-        return text.chars().next();
-    }
-    let key = crate::engine::keys::parse_key(data)?;
-    if key == "space" {
-        return Some(' ');
-    }
-    if key.chars().count() == 1 && !key.starts_with("ctrl+") {
-        return key.chars().next();
-    }
-    None
 }
 
 #[path = "editor_atomic.rs"]

@@ -384,33 +384,8 @@ fn handle_input(
         }
         return InputResult::Continue;
     }
-    // Gh #375: the fullscreen viewport's prompt jumps and search-open key
-    // (the table has declared `tui.altScreen.previousPrompt`/`nextPrompt`/
-    // `search`; wire them through the same viewport gate as scrolling).
-    if let Some(delta) = chat.viewport_prompt_jump(data) {
-        chat.jump_prompt(delta);
+    if input_helpers::viewport_shortcut(data, chat, screen, terminal) {
         return InputResult::Continue;
-    }
-    if chat.viewport_search_key(data) {
-        chat.open_search();
-        return InputResult::Continue;
-    }
-    // Gh #375: `tui.input.copy` copies an app-owned selection when one is
-    // live, without falling through to the editor's Ctrl+C clear.
-    if chat.keybindings.matches(data, "tui.input.copy") {
-        let selection = screen.selected_text();
-        if !selection.trim().is_empty() {
-            let report = {
-                let mut send = |chunk: &str| screen.copy_osc52(terminal, chunk);
-                copy_through_ladder(
-                    &selection,
-                    chat.world.options.hooks.copy_to_clipboard.as_ref(),
-                    matches!(screen, Screen::Alt(_)).then(|| &mut send as &mut dyn FnMut(&str)),
-                )
-            };
-            show_copy_report(chat, screen, &report, report.notice());
-            return InputResult::Continue;
-        }
     }
     // gh #9 / pi 1.0.0's `app.message.copy` (Ctrl+X): a selection
     // copies itself, else Chat names the target - the sign-in URL on a

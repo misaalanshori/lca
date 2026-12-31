@@ -84,10 +84,10 @@ fn a_handoff_leaves_the_editors_output_on_screen() {
         "and the composer kept the edited prompt:\n{pane}"
     );
 
-    // Submit the edited prompt to clear the composer (no model, so the turn
-    // refuses and the composer frees up), then leave - the gh #121 row's shape.
+    // Submit the edited prompt (no model, so the turn refuses and gh #401
+    // restores the exact draft), then clear it and leave.
     session.send(&["Enter"]);
     session.wait_for("No model is active", std::time::Duration::from_secs(10));
-    session.send(&["/exit", "Enter"]);
+    session.send(&["C-u", "/exit", "Enter"]);
     wait_for_pane_end(&session, std::time::Duration::from_secs(15));
 }

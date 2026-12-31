@@ -169,6 +169,9 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     // launched it (its plan lands through `with_tab_state(owner)`), so a tab
     // switch must keep it - a pending worker, not a modal surface.
     "dialog_command",
+    // Gh #45: the plan's execution prompt waiting on its `clear` compaction;
+    // it is not a surface, and a veto drops it when the poll settles.
+    "plan_clear_prompt",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.
