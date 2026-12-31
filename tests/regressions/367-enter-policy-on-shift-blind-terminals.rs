@@ -211,3 +211,38 @@ fn the_shift_carrying_protocols_are_not_rewritten() {
         "the editor must not hard-code the Kitty sequence: the matcher owns it"
     );
 }
+
+// Verifies: gh #367 - the document tells the truth per platform: the "inserts a
+// newline" paragraph is scoped to Apple's Terminal.app and never tells a Windows
+// user that Enter cannot submit. The override is documented in both places.
+#[test]
+fn the_newline_policy_paragraph_does_not_name_windows() {
+    let setup = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/docs/terminal-setup.md"
+    ))
+    .expect("terminal-setup.md is readable");
+    let paragraphs: Vec<&str> = setup.split("\n\n").collect();
+    let policy = paragraphs
+        .iter()
+        .find(|p| p.contains("inserts a newline"))
+        .expect("the newline policy paragraph exists");
+    assert!(
+        !policy.contains("Windows"),
+        "the Terminal.app paragraph must not name Windows: {policy}"
+    );
+    assert!(
+        setup.contains("The Windows console reports Shift, so there `Enter` sends and"),
+        "the Windows sentence is present"
+    );
+    assert!(
+        setup.contains("LCA_SHIFT_ENTER=0")
+            && std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/docs/environment-variables.md"
+            ))
+            .expect("environment-variables.md is readable")
+            .contains("`LCA_SHIFT_ENTER`"),
+        "LCA_SHIFT_ENTER is documented in both documents"
+    );
+}

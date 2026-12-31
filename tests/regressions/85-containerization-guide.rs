@@ -44,8 +44,14 @@ fn the_containerization_guide_documents_the_static_binary_and_the_nix_position()
         "the guide passes API keys via env, never baked into layers"
     );
     assert!(
-        guide.contains("--mount type=bind") && guide.contains("/run/secrets/"),
-        "the guide shows mounted secret files"
+        guide.contains("--mount type=bind")
+            && guide.contains("cat /run/secrets/openai-key")
+            && !guide.contains("pass only its path"),
+        "the guide shows mounted secret files read by the container shell"
+    );
+    assert!(
+        guide.contains("debian:bookworm-slim") && guide.contains("not `scratch`"),
+        "the guide says the secret-file example needs an image with a shell"
     );
     assert!(
         guide.contains("headless") && guide.contains("-p") && guide.contains("acp"),

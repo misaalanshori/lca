@@ -235,8 +235,8 @@ where it does not: `Ctrl+J` is the newline alternative when
 `Shift+Enter` never arrives, `Alt+P` cycles models back where
 `Ctrl+Shift+P` is eaten.
 
-**On Apple's Terminal.app and on Windows consoles, `Enter` inserts a newline
-instead of submitting** (gh #367). Those terminals drop the Shift modifier from
+**On Apple's Terminal.app, `Enter` inserts a newline instead of submitting**
+(gh #367). It drops the Shift modifier from
 `Shift+Enter`, so it arrives as a bare `\r` — byte-identical to `Enter` — and the
 information is gone before LCA sees it. No byte pattern can tell the two apart, so
 LCA decides what `\r` *means* there and prefers the recoverable outcome: an
@@ -247,6 +247,9 @@ prompt to a paid model and loses your place. To submit there, bind another key t
 ```toml
 tui.input.submit = ["enter", "ctrl+s"]
 ```
+
+The Windows console reports Shift, so there `Enter` sends and `Shift+Enter` gives
+a new line.
 
 `/hotkeys` shows what the editor is actually accepting. To keep `Enter` submitting
 and skip the policy entirely, set `LCA_SHIFT_ENTER=0`; `=1` forces the newline

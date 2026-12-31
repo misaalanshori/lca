@@ -84,15 +84,18 @@ docker run --rm \
   lca:0.7.0 -p "summarize this repository"
 ```
 
-or mount a secret file read-only and pass only its path (or export it in the
-container's environment from the host at start):
+or mount a secret file read-only and let the container's shell read it into the
+environment. This needs an image with a shell (`debian:bookworm-slim` or
+`alpine`, not `scratch`):
 
 ```sh
 docker run --rm \
   -v "$PWD:/workspace" \
   -v lca-data:/data \
   --mount type=bind,src="$HOME/.secrets/openai-key",dst=/run/secrets/openai-key,readonly \
-  lca:0.7.0 -p "summarize this repository"
+  --entrypoint sh lca:0.7.0 \
+  -c 'OPENAI_API_KEY="$(cat /run/secrets/openai-key)" exec lca -p "summarize this repository"'
+
 ```
 
 LCA's own credential store lives under the mounted data home with owner-only
