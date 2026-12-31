@@ -7,6 +7,23 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Unsupported surfaces refuse cleanly on wasm, and no-runner builds hide
+  `shell`/`delegate`** (gh #687). `lca_tools` has one `platform::has_os()`
+  switch that selects uninhabited unsupported backends for process and pty, an
+  unsupported shell exec path, and permission-shaped refusals before any prompt
+  for `process.spawn`, `pty.spawn`, `oauth_begin`, `serve-http::bind` and URL
+  opening, so nothing traps or asks about a program that cannot run. `HostOps`
+  and `HostExecutor` give the web backend real files and commands only through
+  an embedder-supplied runner; `ToolExecutor::unavailable_builtins()` (with the
+  registry's unavailable set and `Refusal::NotInThisBuild`) hides `shell`
+  without a runner and `delegate` without native workers, and the over-long-line
+  read note no longer points at a missing shell. Every `arboard` call moved to
+  `lca-cli`'s `tui/native_clipboard.rs` with a no-OS fallback, and long searches
+  call `rt::checkpoint`. Pinned by the #687 rows in `lca-tools`, `lca-core` and
+  `tests/regressions/687-unsupported-surfaces-and-no-runner.rs`; docs
+  `docs/platform-notes.md`, `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/backlog-state.md`, ADR-0013/0041/0049
+  annotations. `lca-tools` joins `scripts/web-crates.txt` in #688.
 - **Outbound HTTP sits behind one transport trait, with awaited forms and a
   native-only hyper/rustls/proxy backend** (gh #686). `lca_tools::transport`
   defines the public `HttpTransport`/`BodySource` seam; the native backend owns

@@ -123,3 +123,12 @@ filesystem's path or file limits would be the first candidate). Evidence
 that users routinely want a different shell per project than their config
 says, which would argue for a project-scope `shell.*` section rather than a
 per-call parameter.
+
+*Annotation (2026-12-30, gh #687):* a backend that does not own an interpreter
+and has no supplied runner does not merely keep the generic description; the
+`shell` built-in is unavailable in that build. `ToolOps::runs_commands()` is
+answered false (and `ToolOps::runs_workers()` false hides `delegate`), the
+registry records those names as unavailable before the tool selection, and a
+call is refused by name ("cannot run here: this build cannot start programs;
+nothing ran"). `HostOps` supplies `shell` only when an embedder installs a
+`HostExecutor`; native selection and transport are unchanged (gh #687).

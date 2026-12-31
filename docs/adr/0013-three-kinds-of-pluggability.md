@@ -54,3 +54,13 @@ A feature that seems to need capability-style consent but has only one possible 
 ## Revisit conditions
 
 A case that does not fit any of the three categories cleanly, which would mean the taxonomy is incomplete rather than that the case is unusual.
+
+*Annotation (2026-12-30, gh #687):* the build-time backend seam now names the
+process half explicitly. `NativeOps` is the native backend; `HostOps` is the
+web-target backend with real files through the shared `NativeFiles` and
+commands only through an embedder-supplied `HostExecutor`. With no runner
+`runs_commands()` is false and `shell` is never offered; `runs_workers()` is
+always false on `HostOps`, so `delegate` is never offered there. `default_ops()`
+picks `NativeOps` natively and `HostOps::files_only()` elsewhere. Process, pty,
+listener, OAuth-listener, URL-open and clipboard surfaces refuse by name on a
+build with no operating system instead of trapping or asking (gh #687).

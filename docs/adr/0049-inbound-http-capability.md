@@ -336,3 +336,11 @@ shell page at `/` also answers `referrer-policy: no-referrer`, so a linked
 extension page cannot read the gateway-bearing address from
 `document.referrer`. The gate, loopback-only bind, and single-token decision are
 unchanged.
+
+*Annotation (2026-12-30, gh #687):* on a build with no operating system,
+`serve-http::bind` refuses with "this build cannot open a port" before
+creating a socket or accept thread. That is still a bind failure under decision
+5's degradation rule: the caller reports the capability unavailable and the
+session continues. The OAuth callback listener refuses the same way after its
+grant and path checks, with "this build cannot listen for a sign-in callback"
+(gh #687).

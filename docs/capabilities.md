@@ -370,7 +370,9 @@ that reports itself gone (an unloaded extension) answers `404` too, not `500`.
 **Bind failures degrade.** A port in use moves to the next one; no free port in
 the range means the capability reports unavailable and the session continues. The
 agent never fails to start because a web UI could not listen, and the notice names
-the port actually bound rather than the one it asked for.
+the port actually bound rather than the one it asked for. On a build with no
+operating system, `bind` refuses with "this build cannot open a port" and the
+same degradation applies (gh #687).
 
 WebSocket upgrades are refused cleanly (`501`) rather than bridged, and there is
 no root dashboard: both are named deferrals in [ADR-0049](adr/0049-inbound-http-capability.md),
@@ -489,6 +491,8 @@ The extension builds the authorization URL itself, including the code challenge,
 
 Consent text: "Open a browser sign-in and receive the response on a local port."
 
+On a build with no operating system, `begin` refuses after the grant and path checks with "this build cannot listen for a sign-in callback" and leaves no flow to await (gh #687).
+
 On denial: begin returns a permission error.
 
 ### process
@@ -505,7 +509,7 @@ programs = ["./mcp-fixture"]
 
 Import interface: `lca:host/process`. A spawn function taking a program, arguments, and a working directory scope, returning a handle with stdin, stdout, and stderr streams. `read-stdout`/`read-stderr` block until data or EOF (the contract a program the guest controls wants); `read-stdout-until(handle, max, timeout-ms)` is the bounded read for a client of a server that may never answer - it returns an `io` error naming the timeout and leaves the child running and killable (gh #645).
 
-The extension cannot bypass the user prompt. Holding `process` means the extension may ask; it does not mean commands run without approval. A pre-approved pattern in the user grant store satisfies the prompt the same way it does for a model-requested command.
+The extension cannot bypass the user prompt. Holding `process` means the extension may ask; it does not mean commands run without approval. A pre-approved pattern in the user grant store satisfies the prompt the same way it does for a model-requested command. On a build with no operating system (the web target), a granted spawn is refused with the permission-shaped "this build cannot start programs" error before the prompt, and nothing is asked (gh #687).
 
 **A cancelled wait keeps the child** (gh #629). `process.wait` and `pty.wait` poll the host's cancellation instead of blocking in the OS, so stopping the turn ends the wait with a named error rather than waiting the child out — and the child **stays in the handle table**: `kill` still works, and a second `wait` still reports the exit. A wait that returns an exit code releases the handle and reaps the child, which is what keeps a long session from growing the table. One waiter at a time: a second concurrent wait on the same handle is refused by name rather than racing the first for the status. Handles also carry the **call** that created them (gh #629 §3): a guest that traps has its call's handles released instead of leaking them for the session, and an **administratively disabled** extension has every call-owned handle released on the enabled → disabled transition (`release_call_handles`), while the engine's own handles (`owner 0`) stay. Ids are allocated from the vacant side of the table with a wrapping counter, so a reused id never names another call's live child.
 
@@ -531,6 +535,8 @@ Import interface: `lca:host/pty`. A spawn function taking a program, arguments, 
 This is the capability that makes something tmux-shaped buildable as a genuine WASM extension: combined with `ui`'s panel region, the extension relays keystrokes in, renders output through the widget tree, and only the spawned program itself runs unsandboxed, the same as any command run through `process` already does.
 
 The `reason` field is required for the same reason it is on `process`: a bare "allocate a terminal" grant gives a user nothing to evaluate.
+
+On a build with no operating system, `pty.spawn` is refused with the same permission-shaped error as `process.spawn`, before any prompt (gh #687).
 
 Consent text: the reason string, followed by "This gives it an interactive terminal session."
 
