@@ -236,6 +236,9 @@ pub struct ProviderBackend {
     /// derives it from the compaction reserve once the model window is
     /// known. Unset keeps [`SUMMARIZATION_MAX_TOKENS`].
     summarization_budget: std::sync::Mutex<Option<u32>>,
+    /// The model's published output ceiling (gh #169), when the front end
+    /// derived one; `None` or `Some(0)` means unbounded.
+    summarization_ceiling: std::sync::Mutex<Option<u32>>,
 }
 
 /// The generation budget every request through the `completion`
@@ -258,6 +261,17 @@ pub struct ProviderBackend {
 /// same defect again, which is why `tests/regressions/594-*` classifies every
 /// backend site in the binary.
 pub const SUMMARIZATION_MAX_TOKENS: u32 = 4096;
+
+/// The error a completion answers with when its stream ends `Truncated`
+/// (gh #169): the cap is named, and the cut text is never used.
+pub(crate) fn truncated_summary_error(budget: u32) -> String {
+    format!("generation hit the token cap (max_tokens {budget}); the summary was not used")
+}
+
+/// Whether a failure text is the truncated-summary fact gh #169 retries.
+pub(crate) fn is_truncated_summary_failure(text: &str) -> bool {
+    text.contains("; the summary was not used")
+}
 
 /// The summarization budget derived from the compaction reserve (gh
 /// #36 phase 1, pi's shape): `0.8 × reserve`, so the summary fits in
@@ -357,6 +371,22 @@ impl lca_tools::CompletionBackend for BackendSlot {
     fn take_usage(&self) -> Option<lca_protocol::Usage> {
         self.current().and_then(|backend| backend.take_usage())
     }
+
+    fn summarization_budget_hint(&self) -> Option<u32> {
+        self.current()
+            .and_then(|backend| backend.summarization_budget())
+    }
+
+    fn set_summarization_budget_hint(&self, max_tokens: Option<u32>) {
+        if let Some(backend) = self.current() {
+            backend.set_summarization_budget_option(max_tokens);
+        }
+    }
+
+    fn summarization_max_output(&self) -> Option<u32> {
+        self.current()
+            .and_then(|backend| backend.summarization_ceiling())
+    }
 }
 
 impl ProviderBackend {
@@ -374,15 +404,39 @@ impl ProviderBackend {
             session_id: session_id.into(),
             usage: std::sync::Mutex::new(None),
             summarization_budget: std::sync::Mutex::new(None),
+            summarization_ceiling: std::sync::Mutex::new(None),
         }
     }
 
     /// Override the summarization generation budget (gh #36 phase 1).
     pub fn set_summarization_budget(&self, max_tokens: u32) {
+        self.set_summarization_budget_option(Some(max_tokens));
+    }
+
+    /// Override the summarization budget with the model's output ceiling too
+    /// (gh #169): the ceiling caps a retry's doubled budget.
+    pub fn set_summarization_budget_with_ceiling(&self, max_tokens: u32, max_output: u32) {
+        self.set_summarization_budget_option(Some(max_tokens));
+        *self
+            .summarization_ceiling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            (max_output > 0).then_some(max_output);
+    }
+
+    fn set_summarization_budget_option(&self, max_tokens: Option<u32>) {
         *self
             .summarization_budget
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(max_tokens);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = max_tokens;
+    }
+
+    /// The model's published output ceiling, when the front end supplied one.
+    pub fn summarization_ceiling(&self) -> Option<u32> {
+        *self
+            .summarization_ceiling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The budget this backend will ask for (gh #594): `None` means nobody
@@ -411,6 +465,25 @@ impl ProviderBackend {
             .model
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = model.into();
+    }
+}
+
+/// Collect one stream event for the non-streaming completion backend
+/// (gh #169): a `Truncated` is an error naming the budget unless an error
+/// is already set, and its partial text is never returned.
+fn absorb_completion(
+    event: StreamEvent,
+    collected: &mut (String, lca_protocol::Usage, Option<String>),
+    budget: u32,
+) {
+    match event {
+        StreamEvent::TextDelta { delta } => collected.0.push_str(&delta),
+        StreamEvent::Usage { usage: reported } => collected.1.absorb(&reported),
+        StreamEvent::Error { message, .. } => collected.2 = Some(message),
+        StreamEvent::Truncated if collected.2.is_none() => {
+            collected.2 = Some(truncated_summary_error(budget));
+        }
+        _ => {}
     }
 }
 
@@ -463,14 +536,6 @@ impl lca_tools::CompletionBackend for ProviderBackend {
                     lca_protocol::Usage::default(),
                     None::<String>,
                 );
-                let absorb = |event: StreamEvent, collected: &mut (String, lca_protocol::Usage, Option<String>)| {
-                    match event {
-                        StreamEvent::TextDelta { delta } => collected.0.push_str(&delta),
-                        StreamEvent::Usage { usage: reported } => collected.1.absorb(&reported),
-                        StreamEvent::Error { message, .. } => collected.2 = Some(message),
-                        _ => {}
-                    }
-                };
                 loop {
                     tokio::select! {
                         result = &mut producer => {
@@ -479,7 +544,7 @@ impl lca_tools::CompletionBackend for ProviderBackend {
                         }
                         item = rx.recv() => {
                             if let Some(event) = item {
-                                absorb(event, &mut collected);
+                                absorb_completion(event, &mut collected, budget);
                             }
                         }
                     }
@@ -488,12 +553,7 @@ impl lca_tools::CompletionBackend for ProviderBackend {
             };
             let (result, mut collected) = done;
             while let Some(event) = rx.recv().await {
-                match event {
-                    StreamEvent::TextDelta { delta } => collected.0.push_str(&delta),
-                    StreamEvent::Usage { usage: reported } => collected.1.absorb(&reported),
-                    StreamEvent::Error { message, .. } => collected.2 = Some(message),
-                    _ => {}
-                }
+                absorb_completion(event, &mut collected, budget);
             }
             if collected.2.is_none()
                 && let Some(Err(err)) = result
@@ -525,5 +585,17 @@ impl lca_tools::CompletionBackend for ProviderBackend {
 
     fn take_usage(&self) -> Option<lca_protocol::Usage> {
         lock(&self.usage).take()
+    }
+
+    fn summarization_budget_hint(&self) -> Option<u32> {
+        self.summarization_budget()
+    }
+
+    fn set_summarization_budget_hint(&self, max_tokens: Option<u32>) {
+        self.set_summarization_budget_option(max_tokens);
+    }
+
+    fn summarization_max_output(&self) -> Option<u32> {
+        self.summarization_ceiling()
     }
 }

@@ -350,3 +350,133 @@ fn a_failed_summarization_names_the_failure_and_still_compacts() {
     );
     assert!(absent.contains("quartz-77"), "{absent}");
 }
+
+fn stored_summary(f: &Fixture) -> String {
+    f.store
+        .read_with(&f.session, ViewMode::Display)
+        .expect("read")
+        .records
+        .iter()
+        .rev()
+        .find_map(|record| match record {
+            Record::Compaction { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .expect("a compaction record")
+}
+
+// Verifies: gh #169 - a completion whose stream ends Truncated fails naming
+// the budget and never returns the partial text.
+#[test]
+fn a_truncated_completion_fails_naming_the_budget_and_never_uses_the_cut_text() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.text("CUT-OFF-TEXT")
+                .truncated()
+                .usage(fake_usage(800, 40, 0, 0))
+        })
+        .build();
+    let f = fixture("truncated-completion", provider);
+    f.backend.set_summarization_budget(13_107);
+    let messages = vec![lca_protocol::ChatMessage::text(
+        lca_protocol::MessageRole::User,
+        "summarize",
+    )];
+    let err = CompletionBackend::complete(f.backend.as_ref(), &messages)
+        .expect_err("a truncated stream is a failure");
+    let message = err.to_string();
+    assert!(
+        message
+            .contains("generation hit the token cap (max_tokens 13107); the summary was not used"),
+        "the failure names the budget and the discarded summary: {message}"
+    );
+    assert!(
+        !message.contains("CUT-OFF-TEXT"),
+        "the cut text is not part of the failure or answer: {message}"
+    );
+}
+
+// Verifies: gh #169 - when both answers are truncated, `/compact` retries
+// once with double the budget and stores the mechanical summary, never the
+// cut text.
+#[test]
+fn two_truncated_answers_store_the_mechanical_summary_not_the_cut_text() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.text("CUT-OUTPUT-ONE")
+                .truncated()
+                .usage(fake_usage(800, 40, 0, 0))
+        })
+        .turn(|t| {
+            t.text("CUT-OUTPUT-TWO")
+                .truncated()
+                .usage(fake_usage(800, 80, 0, 0))
+        })
+        .build();
+    let f = fixture("two-truncated", provider);
+    seed(&f, 2);
+    let outcome = compact(&f);
+    assert!(
+        outcome.starts_with("[summarization failed:"),
+        "the degradation is announced: {outcome}"
+    );
+    assert!(
+        outcome.contains("excerpt summary follows"),
+        "the notice says the mechanical summary was used: {outcome}"
+    );
+    assert!(
+        outcome.contains("the parser rule list grows"),
+        "the mechanical summary carries the range: {outcome}"
+    );
+    assert!(
+        !outcome.contains("CUT-OUTPUT-ONE") && !outcome.contains("CUT-OUTPUT-TWO"),
+        "the cut text is never stored: {outcome}"
+    );
+    assert_eq!(stored_summary(&f), outcome, "the record holds that summary");
+    let requests = f.provider.requests();
+    assert_eq!(requests.len(), 2, "one retry after the first cut");
+    assert_eq!(
+        requests[0].extras.get("max-tokens"),
+        Some(&SUMMARIZATION_MAX_TOKENS.to_string()),
+        "the first request asks for the default budget"
+    );
+    assert_eq!(
+        requests[1].extras.get("max-tokens"),
+        Some(&(SUMMARIZATION_MAX_TOKENS * 2).to_string()),
+        "the retry asks for double the budget"
+    );
+    assert_eq!(
+        f.backend.summarization_budget(),
+        None,
+        "the doubled budget is restored after the attempt"
+    );
+}
+
+// Verifies: gh #169 - a cut first answer is retried once with double the
+// budget and the whole second answer is stored.
+#[test]
+fn a_cut_first_answer_is_retried_and_the_whole_second_answer_is_stored() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.text("CUT-OUTPUT")
+                .truncated()
+                .usage(fake_usage(800, 40, 0, 0))
+        })
+        .turn(|t| {
+            t.text("WHOLE SECOND ANSWER")
+                .usage(fake_usage(800, 40, 0, 0))
+        })
+        .build();
+    let f = fixture("cut-then-whole", provider);
+    seed(&f, 2);
+    let outcome = compact(&f);
+    assert_eq!(outcome, "WHOLE SECOND ANSWER");
+    assert_eq!(stored_summary(&f), "WHOLE SECOND ANSWER");
+    let requests = f.provider.requests();
+    assert_eq!(requests.len(), 2, "one retry after the cut");
+    assert_eq!(
+        requests[1].extras.get("max-tokens"),
+        Some(&(SUMMARIZATION_MAX_TOKENS * 2).to_string()),
+        "the retry doubles the generation budget"
+    );
+}

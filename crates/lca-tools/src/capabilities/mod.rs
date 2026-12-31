@@ -126,6 +126,23 @@ pub trait CompletionBackend: Send + Sync {
     fn take_usage(&self) -> Option<lca_protocol::Usage> {
         None
     }
+
+    /// The generation budget the next summarization call will ask for, when
+    /// the backend carries one (gh #169); `None` means the backend's own
+    /// default.
+    fn summarization_budget_hint(&self) -> Option<u32> {
+        None
+    }
+
+    /// Replace the generation budget for the next summarization call
+    /// (gh #169's retry); `None` restores the backend's default.
+    fn set_summarization_budget_hint(&self, _max_tokens: Option<u32>) {}
+
+    /// The model's published output ceiling, when known, so a doubled retry
+    /// never asks for more than the model allows (gh #169).
+    fn summarization_max_output(&self) -> Option<u32> {
+        None
+    }
 }
 
 mod record;

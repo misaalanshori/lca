@@ -105,7 +105,31 @@ pub(super) async fn compact_candidate(request: CompactRequest<'_>) -> Result<Str
     sink.on_event(TurnEvent::CompactionStarted {
         reason: reason.to_string(),
     });
-    let summary = match strategy.compact(&candidate).await {
+    // Gh #169: a truncated completion is retried once with double the
+    // summarization budget (never past the model's output ceiling); the
+    // backend budget is restored afterwards so only this attempt changes.
+    let mut outcome = strategy.compact(&candidate).await;
+    let truncated = match &outcome {
+        Ok(summary) => crate::ext_provider::is_truncated_summary_failure(summary),
+        Err(err) => crate::ext_provider::is_truncated_summary_failure(&err.to_string()),
+    };
+    if truncated {
+        if let Some(backend) = completion_backend {
+            let previous = backend.summarization_budget_hint();
+            let current = previous.unwrap_or(crate::ext_provider::SUMMARIZATION_MAX_TOKENS);
+            let doubled = current.saturating_mul(2);
+            let capped = match backend.summarization_max_output() {
+                Some(max) if max > 0 => doubled.min(max),
+                _ => doubled,
+            };
+            backend.set_summarization_budget_hint(Some(capped));
+            outcome = strategy.compact(&candidate).await;
+            backend.set_summarization_budget_hint(previous);
+        } else {
+            outcome = strategy.compact(&candidate).await;
+        }
+    }
+    let summary = match outcome {
         Ok(summary) => summary,
         Err(err) => {
             let detail = format!("compaction strategy `{}` failed: {err}", strategy.name());

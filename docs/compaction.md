@@ -70,6 +70,12 @@ the same summary on a larger-window model would not be cut). The session keeps
 working either way — the strategy degrades to its mechanical excerpt summary and
 never fails a turn.
 
+A completion whose stream ends `Truncated` is a failure naming the budget
+(`generation hit the token cap (max_tokens N); the summary was not used`), and
+compaction retries it once with double the budget capped at the model's output
+ceiling before falling back to the mechanical summary whose notice says which
+one was used (gh #169).
+
 **No completion at all is not a failure** (gh #634). The strategy's `completion`
 capability is separable from the strategy itself (ADR-0015): when the capability
 is undeclared, or declared with nothing serving it, the answer is the plain
