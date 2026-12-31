@@ -460,4 +460,25 @@ mod tests {
         mapping.open_calls = vec!["solo".to_string()];
         assert_eq!(mapping.asking_call(), Some("solo"));
     }
+    // Verifies: gh #392 - **ACP does not get the interface-only preview and
+    // argument-stream events**: they map to no ACP update.
+    #[test]
+    fn preview_and_args_delta_are_not_acp_updates() {
+        let mut mapping = TurnMapping::default();
+        let now = Instant::now();
+        for event in [
+            TurnEvent::ToolPreview {
+                call_id: "call-1".to_string(),
+                diff: Some("--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n".to_string()),
+                error: None,
+            },
+            TurnEvent::ToolArgsDelta {
+                call_id: "call-1".to_string(),
+                name: "write".to_string(),
+                delta: "{\"path\":\"a\"".to_string(),
+            },
+        ] {
+            assert_eq!(mapping.on_event(&event, now), None, "{event:?}");
+        }
+    }
 }

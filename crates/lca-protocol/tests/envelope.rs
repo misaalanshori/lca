@@ -23,6 +23,8 @@ fn variant_index(event: &TurnEvent) -> usize {
         TurnEvent::ToolStarted(_) => 7,
         TurnEvent::ToolFinished(_) => 8,
         TurnEvent::ToolOutputChunk { .. } => 9,
+        TurnEvent::ToolPreview { .. } => 18,
+        TurnEvent::ToolArgsDelta { .. } => 19,
         TurnEvent::RetryScheduled { .. } => 10,
         TurnEvent::RetryFinished { .. } => 11,
         TurnEvent::CompactionStarted { .. } => 12,
@@ -34,18 +36,29 @@ fn variant_index(event: &TurnEvent) -> usize {
     }
 }
 
-// Verifies: gh #689 - every one of the 18 `TurnEvent` variants produces at
-// least one row, and the shared testkit list covers all of them.
+// Verifies: gh #689 + gh #392 - every documented event produces at least one row;
+// the interface-only preview/argument-stream events produce none.
 #[test]
 fn every_turn_event_produces_the_documented_rows() {
     let events = lca_testkit::every_turn_event();
-    let mut seen = [false; 18];
+    let mut seen = [false; 20];
     for event in &events {
         let rows = turn_event_json(event, EnvelopeContext::default());
-        assert!(
-            !rows.is_empty(),
-            "an event always produces a row: {event:?}"
+        let interface_only = matches!(
+            event,
+            TurnEvent::ToolPreview { .. } | TurnEvent::ToolArgsDelta { .. }
         );
+        if interface_only {
+            assert!(
+                rows.is_empty(),
+                "an interface-only event emits no headless row: {event:?} -> {rows:?}"
+            );
+        } else {
+            assert!(
+                !rows.is_empty(),
+                "an event always produces a row: {event:?}"
+            );
+        }
         assert!(
             rows.iter()
                 .all(|row| row.get("type").and_then(|t| t.as_str()).is_some()),

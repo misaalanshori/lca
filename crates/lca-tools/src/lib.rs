@@ -34,6 +34,7 @@ mod open;
 mod ops;
 mod paths;
 mod platform;
+mod preview;
 #[cfg(not(any(unix, windows)))]
 #[path = "process_unsupported.rs"]
 mod process;
@@ -98,6 +99,7 @@ pub use ops::{
 pub use paths::{
     ScreenshotLookup, ScreenshotMiss, is_inside, resolve_target, screenshot_candidates, sha256_hex,
 };
+pub use preview::{PREVIEW_MAX_BYTES, Preview};
 pub use process::{
     TreeChild, read_buffered, read_up_to, spawn_direct, spawn_direct_with_env, spawn_inherited,
     write_all,

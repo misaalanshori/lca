@@ -488,3 +488,7 @@ mod headless_envelope_moved_689;
 // Gh #571 second half: public `lca-tools` functions return typed errors, not text.
 #[path = "571-typed-tool-errors.rs"]
 mod typed_tool_errors;
+
+// Gh #392: edit/write previews precede permission; a match error asks nothing.
+#[path = "392-preview-before-permission.rs"]
+mod preview_before_permission_392;

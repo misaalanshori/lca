@@ -8,7 +8,7 @@ use lca_protocol::{
     DispatchError, FORMAT_VERSION, HookAction, Record, StopReason, ToolCall, ToolResult,
     ToolResultStatus, TurnEvent, Usage,
 };
-use lca_tools::{CancelFlag, ToolExecutor};
+use lca_tools::{CancelFlag, Preview, ToolExecutor};
 
 use super::{TurnStep, step};
 use crate::registry::{Callable, DispatchOrigin};
@@ -630,6 +630,39 @@ impl Agent<'_> {
                 call.call_id.clone(),
                 format!("invalid arguments for `{}`: {reason}", call.name),
             ));
+        }
+        // Gh #392: an edit or write previews its change before permission is
+        // asked, so the user decides with the diff in front of them. A match
+        // failure ends the call here: no permission question is put for a
+        // change that cannot run. The read rules are loaded first so a file the
+        // model may not read produces no preview.
+        if depth == 0
+            && matches!(callable, Callable::Builtin)
+            && matches!(call.name.as_str(), "edit" | "write")
+        {
+            let filter = self
+                .grants
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .read_filter(self.tools.workspace());
+            self.tools.set_read_filter(filter);
+            if let Some(preview) = self.tools.preview(call) {
+                match preview {
+                    Preview::Diff(diff) => sink.on_event(TurnEvent::ToolPreview {
+                        call_id: call.call_id.clone(),
+                        diff: Some(diff),
+                        error: None,
+                    }),
+                    Preview::Error(error) => {
+                        sink.on_event(TurnEvent::ToolPreview {
+                            call_id: call.call_id.clone(),
+                            diff: None,
+                            error: Some(error.clone()),
+                        });
+                        return TurnStep::Continue(ToolResult::error(call.call_id.clone(), error));
+                    }
+                }
+            }
         }
         let approved = self.tools.required_permission(call);
         if let Some(action) = &approved {

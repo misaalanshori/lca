@@ -503,3 +503,26 @@ fn a_question_with_no_deadline_still_frames_itself() {
     assert!(!painted.contains("gives up"), "{painted}");
     assert!(!painted.contains("auto-approves"), "{painted}");
 }
+
+// Verifies: gh #392 - **the permission question shows the pre-execution diff**
+// the running card carries, so the decision is made with the change in front.
+#[test]
+fn the_permission_question_shows_the_preview_diff() {
+    let mut chat = chat();
+    chat.on_turn_event(TurnEvent::ToolStarted(ToolCall {
+        call_id: "call-1".into(),
+        name: "edit".into(),
+        arguments: r#"{"path":"src/main.rs"}"#.into(),
+        parent_call_id: None,
+    }));
+    let diff = "--- src/main.rs\n+++ src/main.rs\n@@ -1,3 +1,3 @@\n fn a() {}\n-fn b() {}\n+fn bb() {}\n fn c() {}\n";
+    chat.on_turn_event(TurnEvent::ToolPreview {
+        call_id: "call-1".into(),
+        diff: Some(diff.into()),
+        error: None,
+    });
+    permission_up(&mut chat, "edit src/main.rs");
+    let painted = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(painted.contains("- 2 fn b() {}"), "{painted}");
+    assert!(painted.contains("+ 2 fn bb() {}"), "{painted}");
+}

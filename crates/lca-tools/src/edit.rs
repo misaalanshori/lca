@@ -32,27 +32,9 @@ impl crate::ToolExecutor {
         let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
             return ToolResult::error(call.call_id.clone(), "path is required");
         };
-        // EFG-014: pi's legacy input - a single top-level
-        // `{oldText,newText}` applies like a one-element `edits` array
-        // (models trained on pi emit it), normalized here at parse time.
-        // An `edits` array that has entries wins; the validation below
-        // and every edit/replace rule are untouched.
-        let edits: Vec<serde_json::Value> = match args.get("edits").and_then(|v| v.as_array()) {
-            Some(array) if !array.is_empty() => array.clone(),
-            _ => match (
-                args.get("oldText").and_then(|v| v.as_str()),
-                args.get("newText").and_then(|v| v.as_str()),
-            ) {
-                (Some(old), Some(new)) => {
-                    vec![serde_json::json!({ "oldText": old, "newText": new })]
-                }
-                _ => {
-                    return ToolResult::error(
-                        call.call_id.clone(),
-                        "edits must contain at least one replacement",
-                    );
-                }
-            },
+        let pairs = match crate::edit::parse_edit_pairs(args) {
+            Ok(pairs) => pairs,
+            Err(text) => return ToolResult::error(call.call_id.clone(), text),
         };
         let target = match self.approved_target(path, approved) {
             Ok(target) => target,
@@ -98,22 +80,6 @@ impl crate::ToolExecutor {
         // BOM the model never sends, normalize to LF for matching, run
         // every edit against that one view (exact first, fuzzy fallback),
         // then restore the file's own ending style plus BOM on write.
-        let mut pairs: Vec<(String, String)> = Vec::with_capacity(edits.len());
-        for (index, edit) in edits.iter().enumerate() {
-            let (Some(old), Some(new)) = (
-                edit.get("oldText").and_then(|v| v.as_str()),
-                edit.get("newText").and_then(|v| v.as_str()),
-            ) else {
-                return ToolResult::error(
-                    call.call_id.clone(),
-                    format!("edits[{index}] needs oldText and newText"),
-                );
-            };
-            pairs.push((
-                crate::edit::normalize_to_lf(old),
-                crate::edit::normalize_to_lf(new),
-            ));
-        }
         let (bom, content) = crate::edit::strip_bom(&original);
         let ending = crate::edit::detect_line_ending(content);
         let normalized = crate::edit::normalize_to_lf(content);
@@ -159,6 +125,38 @@ pub enum LineEnding {
     Crlf,
     /// `\n` (also the empty file and the no-newline file).
     Lf,
+}
+
+/// Parse an `edit` call's arguments into LF-normalized `(oldText, newText)`
+/// pairs. The tool and its pre-execution preview share this parser so their
+/// validation and matching can never drift (gh #392).
+pub(crate) fn parse_edit_pairs(args: &serde_json::Value) -> Result<Vec<(String, String)>, String> {
+    let edits: Vec<serde_json::Value> = match args.get("edits").and_then(|v| v.as_array()) {
+        Some(array) if !array.is_empty() => array.clone(),
+        _ => match (
+            args.get("oldText").and_then(|v| v.as_str()),
+            args.get("newText").and_then(|v| v.as_str()),
+        ) {
+            (Some(old), Some(new)) => {
+                vec![serde_json::json!({ "oldText": old, "newText": new })]
+            }
+            _ => return Err("edits must contain at least one replacement".to_string()),
+        },
+    };
+    let mut pairs = Vec::with_capacity(edits.len());
+    for (index, edit) in edits.iter().enumerate() {
+        let (Some(old), Some(new)) = (
+            edit.get("oldText").and_then(|v| v.as_str()),
+            edit.get("newText").and_then(|v| v.as_str()),
+        ) else {
+            return Err(format!("edits[{index}] needs oldText and newText"));
+        };
+        pairs.push((
+            crate::edit::normalize_to_lf(old),
+            crate::edit::normalize_to_lf(new),
+        ));
+    }
+    Ok(pairs)
 }
 
 /// Split a leading UTF-8 BOM: whether one was present, and the text

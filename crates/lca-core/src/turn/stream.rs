@@ -207,6 +207,65 @@ impl Span {
     }
 }
 
+/// Stream `write` argument fragments to the interface as `ToolArgsDelta`
+/// (gh #392), throttled to at most ten updates a second per call; any buffered
+/// tail is flushed when the call closes so the final arguments are complete.
+#[derive(Default)]
+struct ToolArgStream {
+    names: std::collections::HashMap<String, String>,
+    pending: std::collections::HashMap<String, String>,
+    last: std::collections::HashMap<String, std::time::Instant>,
+}
+
+impl ToolArgStream {
+    fn feed(&mut self, event: &StreamEvent, sink: &mut dyn TurnSink) {
+        match event {
+            StreamEvent::ToolCallStart { call_id, name } => {
+                self.names.insert(call_id.clone(), name.clone());
+            }
+            StreamEvent::ToolCallArgDelta { call_id, delta } => {
+                if self.names.get(call_id).map(String::as_str) != Some("write") {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                let due = self.last.get(call_id).is_none_or(|last| {
+                    now.saturating_duration_since(*last) >= std::time::Duration::from_millis(100)
+                });
+                if due {
+                    let mut out = self.pending.remove(call_id).unwrap_or_default();
+                    out.push_str(delta);
+                    self.last.insert(call_id.clone(), now);
+                    sink.on_event(TurnEvent::ToolArgsDelta {
+                        call_id: call_id.clone(),
+                        name: "write".to_string(),
+                        delta: out,
+                    });
+                } else {
+                    self.pending
+                        .entry(call_id.clone())
+                        .or_default()
+                        .push_str(delta);
+                }
+            }
+            StreamEvent::ToolCallEnd { call_id } => {
+                if let Some(name) = self.names.remove(call_id)
+                    && name == "write"
+                    && let Some(pending) = self.pending.remove(call_id)
+                    && !pending.is_empty()
+                {
+                    sink.on_event(TurnEvent::ToolArgsDelta {
+                        call_id: call_id.clone(),
+                        name,
+                        delta: pending,
+                    });
+                }
+                self.last.remove(call_id);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// One provider attempt's outcome (gh #621 §2).
 pub(super) struct Attempt {
     /// The response, or why this attempt did not produce one.
@@ -536,6 +595,7 @@ impl Agent<'_> {
         // Gh #194: one registry scan per attempt; empty means no per-delta await.
         let mut stream_guard = StreamGuardRun::new(self.config.extensions.stream_guard_handles());
         let mut stream_guard_tripped = false;
+        let mut tool_arg_stream = ToolArgStream::default();
 
         loop {
             tokio::select! {
@@ -590,6 +650,7 @@ impl Agent<'_> {
                         // commits the attempt exactly as text does.
                         accepted = true;
                         committed = true;
+                        tool_arg_stream.feed(&event, sink);
                         stream_log.push(event.clone());
                         acc.handle(event)
                     }
@@ -661,6 +722,7 @@ impl Agent<'_> {
                             | StreamEvent::ToolCallArgsReplace { .. }
                             | StreamEvent::ToolCallEnd { .. }) => {
                                 committed = true;
+                                tool_arg_stream.feed(&event, sink);
                                 stream_log.push(event.clone());
                                 acc.handle(event)
                             }

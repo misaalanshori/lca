@@ -336,27 +336,19 @@ fn per_channel_only(styled: &str) -> String {
 
 /// Render the body's rows: gutter, role, clipping, and the 1↔1 spotlight.
 ///
-/// Returns one styled line per row (excluding the `… N more lines` marker, which the
-/// caller owns because it needs the keybinding hint). `inner` is the card's usable width;
-/// the gutter takes a fixed slice of it and the body is clipped to the remainder.
+/// Gh #392's width tiers: side by side from 120 columns, unified with numbered
+/// gutters below that, and no line numbers under 50 columns. Every row stays
+/// inside `inner`.
 pub(super) fn render(rows: &[Row], inner: usize, theme: &Theme) -> Vec<String> {
-    // The widest number any row carries decides the gutter, so every row lines up and no
-    // row's body shifts by a digit.
-    let widest = rows
-        .iter()
-        .filter_map(|row| row.new.or(row.old))
-        .max()
-        .unwrap_or(0);
-    let digits = widest.to_string().len().max(1);
-    // `- ` + number + one space; a context row's marker is a space, so the width holds.
-    let gutter = digits + 3;
-    // `inner` is the card's usable width and every row is prefixed with two spaces by the
-    // caller, so the gutter and the body share what is left of *that*.
-    let body_width = inner.saturating_sub(2).saturating_sub(gutter).max(1);
+    if inner >= 120 {
+        render_side_by_side(rows, inner, theme)
+    } else {
+        render_unified(rows, inner, theme)
+    }
+}
 
-    // Which rows are one half of a 1↔1 replacement: a single removed row immediately
-    // followed by a single added row, with nothing between them. Anything else - a moved
-    // block, 2↔2, 1↔2 - stays line-level, which is the issue's rule and pi's.
+/// Which 1↔1 pairs get inverse word spans.
+fn spotlights(rows: &[Row]) -> Vec<Option<String>> {
     let mut spotlit: Vec<Option<String>> = vec![None; rows.len()];
     let mut index = 0;
     while index + 1 < rows.len() {
@@ -373,21 +365,41 @@ pub(super) fn render(rows: &[Row], inner: usize, theme: &Theme) -> Vec<String> {
         }
         index += 1;
     }
+    spotlit
+}
 
+fn widest_digits(rows: &[Row]) -> usize {
+    let widest = rows
+        .iter()
+        .filter_map(|row| row.new.or(row.old))
+        .max()
+        .unwrap_or(0);
+    widest.to_string().len().max(1)
+}
+
+fn line_number(row: &Row) -> Option<usize> {
+    match row.kind {
+        Kind::Added => row.new,
+        Kind::Removed => row.old,
+        Kind::Context => row.new.or(row.old),
+    }
+}
+
+fn render_unified(rows: &[Row], inner: usize, theme: &Theme) -> Vec<String> {
+    let digits = widest_digits(rows);
+    let numbers = inner >= 50;
+    let gutter = if numbers { digits + 3 } else { 2 };
+    let body_width = inner.saturating_sub(2).saturating_sub(gutter).max(1);
+    let spotlit = spotlights(rows);
     let mut out = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
-        // The number the gutter shows: the new side for an addition, the old side for a
-        // removal, and - for context, where the two are equal by definition - the new
-        // side. A row before the first hunk header has neither and gets a blank gutter
-        // rather than an invented number.
-        let number = match row.kind {
-            Kind::Added => row.new,
-            Kind::Removed => row.old,
-            Kind::Context => row.new.or(row.old),
-        };
-        let painted = match number {
-            Some(n) => format!("{} {:>digits$} ", row.kind.marker(), n),
-            None => format!("{} {} ", row.kind.marker(), " ".repeat(digits)),
+        let painted = if numbers {
+            match line_number(row) {
+                Some(n) => format!("{} {:>digits$} ", row.kind.marker(), n),
+                None => format!("{} {} ", row.kind.marker(), " ".repeat(digits)),
+            }
+        } else {
+            format!("{} ", row.kind.marker())
         };
         let body = match &spotlit[index] {
             Some(text) => per_channel_only(&truncate_to_width(text, body_width, "…", false)),
@@ -396,6 +408,135 @@ pub(super) fn render(rows: &[Row], inner: usize, theme: &Theme) -> Vec<String> {
         let gutter_styled = (theme.role(Role::Muted))(&painted);
         let body_styled = (theme.role(row.kind.role()))(&body);
         out.push(format!("  {gutter_styled}{body_styled}"));
+    }
+    out
+}
+
+/// One side-by-side cell, padded to `col` cells (gh #392 width >= 120).
+#[allow(clippy::too_many_arguments)]
+fn side_cell(
+    row: Option<(&Row, Option<&str>)>,
+    kind: Kind,
+    number: Option<usize>,
+    digits: usize,
+    col: usize,
+    theme: &Theme,
+) -> String {
+    let gutter = digits + 3;
+    let body_width = col.saturating_sub(gutter).max(1);
+    let Some((row, spotlit)) = row else {
+        return " ".repeat(col);
+    };
+    let painted = match number {
+        Some(n) => format!("{} {:>digits$} ", row.kind.marker(), n),
+        None => format!("{} {} ", row.kind.marker(), " ".repeat(digits)),
+    };
+    let body = match spotlit {
+        Some(text) => per_channel_only(&truncate_to_width(text, body_width, "…", false)),
+        None => clip_plain(&row.text, body_width),
+    };
+    let cell = format!(
+        "{}{}",
+        (theme.role(Role::Muted))(&painted),
+        (theme.role(kind.role()))(&body)
+    );
+    let width = visible_width(&cell);
+    format!("{cell}{}", " ".repeat(col.saturating_sub(width)))
+}
+
+fn render_side_by_side(rows: &[Row], inner: usize, theme: &Theme) -> Vec<String> {
+    let digits = widest_digits(rows);
+    let usable = inner.saturating_sub(5);
+    let left_col = usable / 2;
+    let right_col = usable - left_col;
+    let separator = (theme.role(Role::Muted))(" │ ");
+    let spotlit = spotlights(rows);
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < rows.len() {
+        match rows[i].kind {
+            Kind::Context => {
+                let row = &rows[i];
+                let left = side_cell(
+                    Some((row, None)),
+                    Kind::Context,
+                    row.old.or(row.new),
+                    digits,
+                    left_col,
+                    theme,
+                );
+                let right = side_cell(
+                    Some((row, None)),
+                    Kind::Context,
+                    row.new.or(row.old),
+                    digits,
+                    right_col,
+                    theme,
+                );
+                out.push(format!("  {left}{separator}{right}"));
+                i += 1;
+            }
+            Kind::Removed => {
+                let r_start = i;
+                while i < rows.len() && rows[i].kind == Kind::Removed {
+                    i += 1;
+                }
+                let a_start = i;
+                while i < rows.len() && rows[i].kind == Kind::Added {
+                    i += 1;
+                }
+                let r_count = a_start - r_start;
+                let a_count = i - a_start;
+                for k in 0..r_count.max(a_count) {
+                    let left_row = (k < r_count).then(|| &rows[r_start + k]);
+                    let right_row = (k < a_count).then(|| &rows[a_start + k]);
+                    let left_spot = left_row.and_then(|r| {
+                        spotlit
+                            .get(r_start + k)
+                            .and_then(|v| v.as_deref())
+                            .map(|t| (r, Some(t)))
+                    });
+                    let right_spot = right_row.and_then(|r| {
+                        spotlit
+                            .get(a_start + k)
+                            .and_then(|v| v.as_deref())
+                            .map(|t| (r, Some(t)))
+                    });
+                    let left = side_cell(
+                        left_spot.or_else(|| left_row.map(|r| (r, None))),
+                        Kind::Removed,
+                        left_row.and_then(line_number),
+                        digits,
+                        left_col,
+                        theme,
+                    );
+                    let right = side_cell(
+                        right_spot.or_else(|| right_row.map(|r| (r, None))),
+                        Kind::Added,
+                        right_row.and_then(line_number),
+                        digits,
+                        right_col,
+                        theme,
+                    );
+                    out.push(format!("  {left}{separator}{right}"));
+                }
+            }
+            Kind::Added => {
+                while i < rows.len() && rows[i].kind == Kind::Added {
+                    let right = side_cell(
+                        Some((&rows[i], None)),
+                        Kind::Added,
+                        rows[i].new,
+                        digits,
+                        right_col,
+                        theme,
+                    );
+                    let left = " ".repeat(left_col);
+                    out.push(format!("  {left}{separator}{right}"));
+                    i += 1;
+                }
+            }
+        }
     }
     out
 }

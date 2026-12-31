@@ -324,6 +324,27 @@ impl Transcript {
                 .insert(call_id.filter(|id| !id.is_empty()), name);
             return;
         }
+        if let Some(id) = call_id.as_deref()
+            && let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                matches!(entry, Entry::Tool { call_id: Some(existing), .. } if existing == id)
+            })
+        {
+            if let Entry::Tool {
+                name: existing_name,
+                args: existing_args,
+                args_complete,
+                parent_link: existing_parent,
+                ..
+            } = entry
+            {
+                *existing_name = name;
+                *existing_args = args.into();
+                *args_complete = true;
+                *existing_parent = parent_link;
+            }
+            self.invalidate_cache();
+            return;
+        }
         self.entries.push(Entry::Tool {
             nested_cost: None,
             name,
@@ -331,6 +352,9 @@ impl Transcript {
             status: ToolStatus::Running,
             result: None,
             diff: None,
+            preview_diff: None,
+            preview_error: None,
+            args_complete: true,
             manual: false,
             expanded: None,
             duration_ms: None,
@@ -430,8 +454,24 @@ impl Transcript {
             }
             return;
         }
-        for entry in self.entries.iter_mut().rev() {
-            if let Entry::Tool {
+        let target = call_id.as_deref().and_then(|wanted| {
+            self.entries.iter().rposition(
+                |entry| matches!(entry, Entry::Tool { call_id: Some(id), .. } if id == wanted),
+            )
+        });
+        let target = target.or_else(|| {
+            self.entries.iter().rposition(|entry| {
+                matches!(
+                    entry,
+                    Entry::Tool {
+                        status: ToolStatus::Running,
+                        ..
+                    }
+                )
+            })
+        });
+        if let Some(index) = target
+            && let Some(Entry::Tool {
                 status: s,
                 result: r,
                 diff: d,
@@ -439,17 +479,14 @@ impl Transcript {
                 children: kids,
                 nested_cost: cost,
                 ..
-            } = entry
-                && *s == ToolStatus::Running
-            {
-                *s = status;
-                *r = result;
-                *d = diff;
-                *ms = duration_ms;
-                *cost = nested_cost;
-                kids.extend(children);
-                return;
-            }
+            }) = self.entries.get_mut(index)
+        {
+            *s = status;
+            *r = result;
+            *d = diff;
+            *ms = duration_ms;
+            *cost = nested_cost;
+            kids.extend(children);
         }
     }
 }

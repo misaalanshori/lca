@@ -204,6 +204,21 @@ impl Chat {
             TurnEvent::ToolOutputChunk { chunk, .. } => {
                 self.transcript.append_tool_output(&chunk);
             }
+            TurnEvent::ToolArgsDelta {
+                call_id,
+                name,
+                delta,
+            } => {
+                self.transcript
+                    .apply_tool_args_delta(&call_id, &name, &delta);
+            }
+            TurnEvent::ToolPreview {
+                call_id,
+                diff,
+                error,
+            } => {
+                self.transcript.apply_tool_preview(&call_id, diff, error);
+            }
             TurnEvent::Usage(usage) => {
                 // FR-UI-20: the live prompt size is this call's input side.
                 // The live tab's own figure (gh #635 slice 2): the footer mirrors it

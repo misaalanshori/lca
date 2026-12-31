@@ -184,6 +184,28 @@ pub enum TurnEvent {
         /// The chunk as text.
         chunk: String,
     },
+    /// A pre-execution change preview for an `edit` or `write` call (gh #392):
+    /// the diff the call would make, or why it cannot be made. Emitted before
+    /// permission is asked so the card and the question can show it.
+    ToolPreview {
+        /// The call this preview belongs to.
+        call_id: String,
+        /// The change without writing, when the arguments complete and readable.
+        diff: Option<String>,
+        /// The matching or read failure that stops the call before permission.
+        error: Option<String>,
+    },
+    /// A streamed argument fragment for a tool call (gh #392): the UI uses it
+    /// to paint a running `write` card's content preview. Headless and ACP
+    /// deliberately ignore this event.
+    ToolArgsDelta {
+        /// The call this fragment belongs to.
+        call_id: String,
+        /// The tool being called.
+        name: String,
+        /// A fragment of the call's argument JSON.
+        delta: String,
+    },
     /// A retry was scheduled (FR-CORE-6).
     RetryScheduled {
         ///1-based attempt number about to run.

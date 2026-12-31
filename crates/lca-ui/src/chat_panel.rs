@@ -208,6 +208,28 @@ impl Chat {
             format!("  {}", modal.action),
             String::new(),
         ];
+        // Gh #392: the question shows the same pre-execution diff or match
+        // failure the running card carries, so a user decides with the change
+        // in front of them.
+        if let Some(preview) = self.transcript.latest_tool_preview() {
+            let inner = width.saturating_sub(8).max(20) as usize;
+            if let Some(error) = preview.error {
+                for line in
+                    lca_tui::engine::text::wrap_text_with_ansi(&(self.theme.error)(&error), inner)
+                {
+                    body.push(line);
+                }
+            } else if let Some(diff) = preview.diff {
+                body.extend(crate::transcript::render_preview_rows(
+                    &diff,
+                    inner,
+                    &self.theme,
+                    &self.keybindings,
+                    self.transcript.tools_expanded(),
+                ));
+            }
+            body.push(String::new());
+        }
         // Gh #777: only a question about an extension's public website offers
         // the open-ended answers; the key line at the bottom stays as it is.
         if modal.public_site {

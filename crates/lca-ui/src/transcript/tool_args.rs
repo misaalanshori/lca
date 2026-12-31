@@ -257,6 +257,23 @@ fn decode_unicode_escape(chars: &[char]) -> (char, usize) {
     (char::from_u32(first).unwrap_or('\u{FFFD}'), ESCAPE)
 }
 
+/// A `write` call's `content` field, kept even when empty (gh #392 streaming
+/// preview; the generic `text_field` drops empty strings).
+pub(super) fn write_content(args: &str) -> Option<String> {
+    flat_object(args)
+        .into_iter()
+        .find(|(name, _)| name == "content")
+        .and_then(|(_, value)| match value {
+            Value::Text(text) => Some(text),
+            _ => None,
+        })
+}
+
+/// A command's path field for display/highlighting (gh #392).
+pub(super) fn write_path(args: &str) -> Option<String> {
+    text_field(args, "path")
+}
+
 /// A JSON string field's value, unescaped (`None` when absent, `null`, or not a string).
 fn text_field(args: &str, key: &str) -> Option<String> {
     flat_object(args)

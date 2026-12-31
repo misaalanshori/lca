@@ -563,6 +563,9 @@ fn render_tool(
         status,
         result,
         diff,
+        preview_diff,
+        preview_error,
+        args_complete,
         manual,
         expanded: card_expanded,
         duration_ms,
@@ -588,7 +591,11 @@ fn render_tool(
     }
     let tool_name = name.clone();
     let summary = format_tool_args(name, args);
-    let status_text = status.style(theme)(status.label());
+    let status_text = if preview_error.is_some() {
+        (theme.error)("error")
+    } else {
+        status.style(theme)(status.label())
+    };
     // pi's tool-card roles, read off its renderers (`renderers/*.ts` and
     // `tool-execution.ts`): the name is `toolTitle` **plus bold** -
     // `bashMode` for the editor's own `!` runs, which pi draws as its own
@@ -631,6 +638,13 @@ fn render_tool(
         (name_style(name), format!(" {summary}"))
     };
     let header = format!("{} {title}{args_span} {status_text}", (theme.tool)(">"));
+    let header = if preview_error.is_some() {
+        // Gh #392: a preview that cannot match paints its header red before
+        // anything runs, so the failure is on the card itself.
+        (theme.error)(&header)
+    } else {
+        header
+    };
     let mut rows = vec![truncate_to_width(&header, inner, "…", false)];
     // Gh #392 slice C: an **expanded** card of a tool with no purpose-built summary lists
     // its arguments one per line, while the collapsed card is capped at 100 characters.
@@ -684,7 +698,70 @@ fn render_tool(
     // *was* the diff printed every line twice. The predicate is [`DiffBody`]: either the
     // result is rendered as a diff, or as general output, and the value that chose is
     // what the second half obeys.
-    let body = Body::classify(diff.as_deref(), result.as_deref(), name);
+    // Gh #392: a pre-execution match/read failure says so on the card, and a
+    // streaming `write` paints the last ten content lines plus its total count.
+    if let Some(error) = preview_error {
+        for line in wrap_text_with_ansi(&(theme.error)(error), inner.saturating_sub(2).max(1)) {
+            rows.push(format!("  {}", (theme.error)(&line)));
+        }
+    }
+    if name == "write"
+        && *status == ToolStatus::Running
+        && preview_diff.is_none()
+        && preview_error.is_none()
+        && let Some(content) = tool_args::write_content(args)
+        && !content.is_empty()
+    {
+        let path = tool_args::write_path(args).unwrap_or_default();
+        let language = std::path::Path::new(&path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let highlighted = if *args_complete {
+            theme
+                .markdown()
+                .highlight
+                .as_ref()
+                .and_then(|hook| hook(&content, language))
+        } else {
+            None
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let total = lines.len();
+        let start = if expanded {
+            0
+        } else {
+            total.saturating_sub(10)
+        };
+        for (offset, line) in lines[start..].iter().enumerate() {
+            let styled = if let Some(highlighted) = &highlighted {
+                highlighted
+                    .get(start + offset)
+                    .cloned()
+                    .unwrap_or_else(|| (theme.role(Role::ToolOutput))(line))
+            } else {
+                (theme.role(Role::ToolOutput))(line)
+            };
+            let clipped = truncate_to_width(&styled, inner.saturating_sub(2).max(1), "…", false);
+            rows.push(format!("  {clipped}"));
+        }
+        let omitted = start;
+        let count = if omitted > 0 {
+            format!("… {omitted} more lines, {total} lines")
+        } else {
+            format!("{total} lines")
+        };
+        rows.push(format!("  {}", (theme.role(Role::Muted))(&count)));
+    }
+    let effective_diff = diff
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .or(preview_diff.as_deref());
+    let effective_result = result
+        .as_deref()
+        .filter(|text| preview_error.as_deref() != Some(*text));
+    let from_preview = result.is_none() && preview_diff.is_some();
+    let body = Body::classify(effective_diff, effective_result, name);
     match &body {
         Body::Diff {
             summary,
@@ -707,7 +784,13 @@ fn render_tool(
             // its changed words in inverse.
             let parsed = diff_card::parse(diff);
             let lines = parsed.len();
-            let preview = if expanded { lines } else { DIFF_PREVIEW_LINES };
+            let preview = if expanded {
+                lines
+            } else if from_preview {
+                PREVIEW_DIFF_LINES
+            } else {
+                DIFF_PREVIEW_LINES
+            };
             rows.extend(diff_card::render(
                 &parsed[..preview.min(lines)],
                 inner,
@@ -1004,6 +1087,34 @@ fn split_summary_and_note(result: &str, diff: &str) -> (Option<String>, Option<S
 /// The collapsed preview length for a structured diff (gh #9): enough
 /// rows to show the change, bounded like every other tool preview.
 const DIFF_PREVIEW_LINES: usize = 10;
+
+/// The pre-execution preview's collapsed budget (gh #392): at most 20 lines.
+const PREVIEW_DIFF_LINES: usize = 20;
+
+/// Render a pre-execution diff for the permission question (gh #392): at most
+/// 20 rows collapsed, the full diff when `expanded`, with the omission hint.
+pub(crate) fn render_preview_rows(
+    diff: &str,
+    inner: usize,
+    theme: &Theme,
+    keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
+    expanded: bool,
+) -> Vec<String> {
+    let parsed = diff_card::parse(diff);
+    let lines = parsed.len();
+    let preview = if expanded { lines } else { PREVIEW_DIFF_LINES };
+    let mut rows = diff_card::render(&parsed[..preview.min(lines)], inner, theme);
+    if lines > preview {
+        let key = render_key_hint(theme, keybindings, "app.tools.expand", None);
+        let shape = if key.is_empty() {
+            format!("… {} more lines", lines - preview)
+        } else {
+            format!("… {} more lines, {key}", lines - preview)
+        };
+        rows.push((theme.role(Role::Muted))(&shape));
+    }
+    rows
+}
 
 /// pi's `formatToolDuration` tiers (`render-utils.ts:95-170`): `4.2s` under a
 /// minute, `1m 30s` under an hour, `2h 3m 4s` above. Sub-second durations keep

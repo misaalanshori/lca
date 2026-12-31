@@ -1089,6 +1089,9 @@ mod precedence_tests;
 #[path = "chat_border_tests.rs"]
 mod border_tests;
 #[cfg(test)]
+#[path = "chat_error_digest_tests.rs"]
+mod error_digest_tests;
+#[cfg(test)]
 #[path = "chat_tests.rs"]
 pub(crate) mod tests;
 #[cfg(test)]

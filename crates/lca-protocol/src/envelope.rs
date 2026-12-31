@@ -53,6 +53,9 @@ pub fn turn_event_json(event: &TurnEvent, context: EnvelopeContext) -> Vec<Value
             "call_id": call_id,
             "chunk": chunk,
         })],
+        // Gh #392: the pre-execution preview and argument-stream events are
+        // interface-only. They have no documented headless envelope row.
+        TurnEvent::ToolPreview { .. } | TurnEvent::ToolArgsDelta { .. } => Vec::new(),
         TurnEvent::ToolFinished(result) => vec![json!({
             "type": "tool-result",
             "id": result.call_id,

@@ -1,7 +1,7 @@
 //! Gh #390: a cancelled turn is painted in the muted colour, never the error
 //! colour; long turn errors carry their class hint.
 
-use super::{options, strip};
+use super::tests::{options, strip};
 use crate::chat::Chat;
 use lca_protocol::{StopReason, TurnEvent, TurnStatus};
 use std::sync::Arc;

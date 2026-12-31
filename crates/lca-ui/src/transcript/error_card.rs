@@ -5,6 +5,7 @@
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::{truncate_to_width, wrap_text_with_ansi};
 
+use super::{Entry, Transcript};
 use crate::theme::{Role, Theme};
 
 /// The maximum number of raw lines an expanded error shows.
@@ -102,4 +103,28 @@ pub(super) fn render_error(
         format!("… {more} more lines, {}", keys.to_lowercase())
     };
     out.extend(wrap_text_with_ansi(&(theme.role(Role::Muted))(&marker), w));
+}
+
+impl Transcript {
+    /// Append an error. This is the channel a terminal turn failure belongs
+    /// on (gh #590): the turn's own event paints it once, as a digest entry
+    /// that expands to the numbered raw text (gh #390).
+    pub fn push_error(&mut self, text: impl Into<String>) {
+        self.push_error_with_class(text, None);
+    }
+
+    /// Append an error with the turn's error class, so the collapsed card
+    /// names the remediation (gh #390).
+    pub fn push_error_with_class(&mut self, text: impl Into<String>, class: Option<&str>) {
+        let raw = text.into();
+        let digest = super::error_card::digest(&raw);
+        let hint = class.and_then(super::error_card::hint_for);
+        self.entries.push(Entry::Error { digest, hint, raw });
+    }
+
+    /// Append a cancelled turn's muted line (gh #390): cancellation is not a
+    /// failure and must never paint in the error colour.
+    pub fn push_cancelled(&mut self) {
+        self.entries.push(Entry::Muted("Cancelled by user".into()));
+    }
 }

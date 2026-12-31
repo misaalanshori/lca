@@ -106,6 +106,21 @@ pub fn every_turn_event() -> Vec<TurnEvent> {
             call_id: "call-1".to_string(),
             chunk: "partial\n".to_string(),
         },
+        TurnEvent::ToolPreview {
+            call_id: "call-1".to_string(),
+            diff: Some("--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n".to_string()),
+            error: None,
+        },
+        TurnEvent::ToolPreview {
+            call_id: "call-1".to_string(),
+            diff: None,
+            error: Some("edits[0].oldText not found".to_string()),
+        },
+        TurnEvent::ToolArgsDelta {
+            call_id: "call-1".to_string(),
+            name: "write".to_string(),
+            delta: "{\"path\":\"a\",\"content\":\"line\"".to_string(),
+        },
         TurnEvent::ToolFinished(ToolResult::ok("call-1", "done")),
         TurnEvent::ToolFinished(ToolResult {
             call_id: "call-2".to_string(),

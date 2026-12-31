@@ -112,6 +112,15 @@ pub enum Entry {
         /// an ordinary result preview. Carried, never re-parsed out of
         /// display text (the DNA box for this cycle).
         diff: Option<String>,
+        /// The pre-execution diff for an `edit`/`write` call (gh #392), shown
+        /// while the call runs and while permission asks.
+        preview_diff: Option<String>,
+        /// Why a previewed call cannot run (gh #392): the red header before
+        /// any permission question.
+        preview_error: Option<String>,
+        /// Whether the call's arguments are complete (gh #392): streaming
+        /// cards created from `ToolArgsDelta` start false and settle true.
+        args_complete: bool,
         /// The call came from the editor's `!`/`!!` line rather than from
         /// the model. pi splits these into two components
         /// (`BashExecutionComponent` in `bashMode`, the tool card in
@@ -568,49 +577,6 @@ impl Transcript {
         tool_card::export_views(self)
     }
 
-    /// A tool card's effective expansion (gh #210): `None` for
-    /// anything that is not a showable card.
-    pub fn tool_card_expanded(&self, index: usize) -> Option<bool> {
-        let Entry::Tool {
-            result,
-            diff,
-            expanded,
-            ..
-        } = self.entries.get(index)?
-        else {
-            return None;
-        };
-        let showable = result.as_ref().is_some_and(|text| !text.is_empty())
-            || diff.as_ref().is_some_and(|text| !text.is_empty());
-        showable.then(|| expanded.unwrap_or(self.tools_expanded))
-    }
-
-    /// Toggle one tool card's expansion by entry index (gh #166's click
-    /// path): the card's own override wins over the global Ctrl+O
-    /// default. Only a tool entry with output to show toggles; a bare
-    /// running card reports `false` and arms nothing.
-    pub fn toggle_entry_tool(&mut self, index: usize) -> bool {
-        let global = self.tools_expanded;
-        let Some(Entry::Tool {
-            result,
-            diff,
-            expanded,
-            ..
-        }) = self.entries.get_mut(index)
-        else {
-            return false;
-        };
-        let showable = result.as_ref().is_some_and(|text| !text.is_empty())
-            || diff.as_ref().is_some_and(|text| !text.is_empty());
-        if !showable {
-            return false;
-        }
-        let effective = expanded.unwrap_or(global);
-        *expanded = Some(!effective);
-        self.invalidate_cache();
-        true
-    }
-
     /// Register a pre-parse markdown transform (gh #12): pi's
     /// `registerMarkdownTransformer`. Transforms run in registration
     /// order over the raw source before parsing; registering drops the
@@ -730,6 +696,9 @@ impl Transcript {
             status: ToolStatus::Running,
             result: None,
             diff: None,
+            preview_diff: None,
+            preview_error: None,
+            args_complete: true,
             manual: false,
             expanded: None,
             duration_ms: None,
@@ -763,6 +732,9 @@ impl Transcript {
             status: ToolStatus::Running,
             result: None,
             diff: None,
+            preview_diff: None,
+            preview_error: None,
+            args_complete: true,
             manual: true,
             expanded: None,
             duration_ms: None,
@@ -881,33 +853,6 @@ impl Transcript {
             .collect()
     }
 
-    /// Append an error.
-    ///
-    /// **This is the channel a terminal turn failure belongs on** (gh #590):
-    /// `Chat::apply_turn_event` paints `TurnEvent::Error` here, once, and the
-    /// run loop's settle only falls back to a notice when no such event reached
-    /// the sink. Both carry the same `TurnOutcome::error` text, so a second paint
-    /// on the notice channel reads as two failures. An ordinary command answer
-    /// (a refusal, `/settings`) is a [`Transcript::push_notice`] instead.
-    pub fn push_error(&mut self, text: impl Into<String>) {
-        self.push_error_with_class(text, None);
-    }
-
-    /// Append an error, pairing it with the turn's error class so the
-    /// collapsed card can name the remediation (gh #390).
-    pub fn push_error_with_class(&mut self, text: impl Into<String>, class: Option<&str>) {
-        let raw = text.into();
-        let digest = error_card::digest(&raw);
-        let hint = class.and_then(error_card::hint_for);
-        self.entries.push(Entry::Error { digest, hint, raw });
-    }
-
-    /// Append a cancelled turn's muted line (gh #390): cancellation is not a
-    /// failure and must never paint in the error colour.
-    pub fn push_cancelled(&mut self) {
-        self.entries.push(Entry::Muted("Cancelled by user".into()));
-    }
-
     /// Append a pre-rendered resume line, displayed verbatim.
     pub fn push_raw(&mut self, text: impl Into<String>) {
         self.entries.push(Entry::Raw(text.into()));
@@ -975,6 +920,9 @@ impl Transcript {
             status: ToolStatus::Ok,
             result: Some(result.to_string()),
             diff: None,
+            preview_diff: None,
+            preview_error: None,
+            args_complete: true,
             manual: false,
             expanded: None,
             duration_ms: Some(duration_ms),
@@ -1183,8 +1131,10 @@ mod error_card;
 mod preview;
 mod render;
 mod tool_card;
+mod tool_preview;
 // Gh #574: the replay path and its appenders.
 mod replay_records;
+pub(crate) use render::render_preview_rows;
 use render::*;
 // gh #410: the hint formatter crosses for a sibling module; the rest stays private.
 #[cfg(test)]
@@ -1206,3 +1156,5 @@ mod tests;
 #[cfg(test)]
 #[path = "timer_tests.rs"]
 mod timer_tests;
+#[cfg(test)]
+mod tool_preview_tests;
