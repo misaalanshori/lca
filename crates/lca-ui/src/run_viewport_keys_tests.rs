@@ -428,3 +428,129 @@ fn hotkeys_lists_the_split_bindings() {
         "the viewport's bottom is ctrl+end now: {bottom:?}"
     );
 }
+
+// Verifies: gh #375 - the four skim bindings (half page and line) are
+// consumed by the viewport, move by half the viewport height (at least one)
+// and one row, and clamp at the top and bottom.
+#[test]
+fn half_page_and_line_scroll_bindings_scroll_and_clamp() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    use std::collections::BTreeMap;
+
+    let mut binds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    binds.insert(
+        "tui.altScreen.halfPageUp".to_string(),
+        vec!["alt+u".to_string()],
+    );
+    binds.insert(
+        "tui.altScreen.halfPageDown".to_string(),
+        vec!["alt+d".to_string()],
+    );
+    binds.insert(
+        "tui.altScreen.lineUp".to_string(),
+        vec!["alt+k".to_string()],
+    );
+    binds.insert(
+        "tui.altScreen.lineDown".to_string(),
+        vec!["alt+j".to_string()],
+    );
+    let manager = Arc::new(KeybindingsManager::with_user_bindings(binds));
+    let mut chat = Chat::new(options(), manager);
+    chat.screen_mode = true;
+    for i in 0..50 {
+        chat.transcript.push_user(format!("question {i}"));
+        chat.transcript.append_text(&format!("answer {i}"));
+        chat.transcript.finish_assistant();
+    }
+    chat.editor.set_text("");
+    let mut term = FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(MainScreenRenderer::new());
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+
+    let (content, window) = chat.scroll_extent(80, 24);
+    let max = content.saturating_sub(window);
+    let half = crate::chat_keys::half_page_scroll_rows(window) as usize;
+    assert!(
+        max > half + 1,
+        "fixture must leave room to scroll: {max} vs {half}"
+    );
+
+    // Bottom clamps.
+    screen.set_scroll(0);
+    press("\x1bj", &mut chat, &mut screen, &mut term); // lineDown at bottom
+    assert_eq!(screen.scroll(), 0);
+    press("\x1bd", &mut chat, &mut screen, &mut term); // halfPageDown at bottom
+    assert_eq!(screen.scroll(), 0);
+
+    // Half-page and line moves in both directions.
+    press("\x1bu", &mut chat, &mut screen, &mut term); // halfPageUp
+    assert_eq!(
+        screen.scroll() as usize,
+        half,
+        "halfPageUp moves half a screen"
+    );
+    press("\x1bk", &mut chat, &mut screen, &mut term); // lineUp
+    assert_eq!(screen.scroll() as usize, half + 1, "lineUp moves one row");
+    press("\x1bj", &mut chat, &mut screen, &mut term); // lineDown
+    assert_eq!(screen.scroll() as usize, half, "lineDown moves one row");
+    press("\x1bd", &mut chat, &mut screen, &mut term); // halfPageDown
+    assert_eq!(screen.scroll(), 0, "halfPageDown returns to the bottom");
+
+    // Top clamps.
+    screen.set_scroll(max as u16);
+    press("\x1bu", &mut chat, &mut screen, &mut term);
+    assert_eq!(screen.scroll() as usize, max, "halfPageUp stays at the top");
+    press("\x1bk", &mut chat, &mut screen, &mut term);
+    assert_eq!(screen.scroll() as usize, max, "lineUp stays at the top");
+}
+
+// Verifies: gh #375 - every action declared in the binding table has a
+// production handler (a reference outside the declaration table), so a
+// declared-but-dead binding cannot ship again.
+#[test]
+fn every_declared_keybinding_action_has_a_handler() {
+    use lca_tui::engine::keybindings::tui_keybindings;
+    use std::path::{Path, PathBuf};
+
+    fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("source dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                collect_rs(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .to_path_buf();
+    let mut files = Vec::new();
+    for dir in ["lca-ui/src", "lca-tui/src", "lca-cli/src"] {
+        collect_rs(&crates.join(dir), &mut files);
+    }
+    let corpus: Vec<String> = files
+        .into_iter()
+        .filter(|path| {
+            let text = path.to_string_lossy();
+            !text.contains("/tests/")
+                && !text.ends_with("_tests.rs")
+                && !text.ends_with("/keybindings.rs")
+        })
+        .map(|path| std::fs::read_to_string(&path).expect("read source"))
+        .collect();
+    let missing: Vec<&str> = tui_keybindings()
+        .iter()
+        .map(|(action, _)| *action)
+        .filter(|action| {
+            let needle = format!("\"{action}\"");
+            !corpus.iter().any(|source| source.contains(&needle))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "declared keybinding actions have no production handler: {missing:?}"
+    );
+}

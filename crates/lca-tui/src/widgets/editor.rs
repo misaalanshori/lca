@@ -622,6 +622,23 @@ impl Editor {
         self.refresh_or_close_suggestions();
     }
 
+    /// Move the cursor by a page of visual rows (gh #375's
+    /// `tui.editor.pageUp`/`pageDown` handlers), clamping at the buffer ends.
+    pub fn cursor_page(&mut self, direction: i32) {
+        const EDITOR_PAGE_ROWS: usize = 10;
+        let rows = self.visual_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let current = editor_rows::find_visual_row(&rows, self.cursor_line, self.cursor_col);
+        let delta = direction.signum() as isize * EDITOR_PAGE_ROWS as isize;
+        let target = current.saturating_add_signed(delta).min(rows.len() - 1);
+        let preferred = *self
+            .preferred_col
+            .get_or_insert(self.cursor_col.saturating_sub(rows[current].start));
+        self.move_to_visual_row(&rows, target, preferred);
+    }
+
     /// Move the cursor to the line start.
     pub fn cursor_line_start(&mut self) {
         self.preferred_col = None;
@@ -765,6 +782,15 @@ impl Editor {
                 self.move_suggestion(1);
                 return EditorEvent::Changed;
             }
+            let page = self.max_visible.max(1) as i32;
+            if kb.matches(data, "tui.select.pageUp") {
+                self.move_suggestion(-page);
+                return EditorEvent::Changed;
+            }
+            if kb.matches(data, "tui.select.pageDown") {
+                self.move_suggestion(page);
+                return EditorEvent::Changed;
+            }
             if kb.matches(data, "tui.input.tab") {
                 // The accept verdict decides whether the popup survives: a
                 // directory re-queries and stays open for drilling (gh #380).
@@ -876,6 +902,14 @@ impl Editor {
         }
         if kb.matches(data, "tui.editor.undo") {
             self.undo();
+            return EditorEvent::Changed;
+        }
+        if kb.matches(data, "tui.editor.pageUp") {
+            self.cursor_page(-1);
+            return EditorEvent::Changed;
+        }
+        if kb.matches(data, "tui.editor.pageDown") {
+            self.cursor_page(1);
             return EditorEvent::Changed;
         }
         if kb.matches(data, "tui.editor.cursorLeft") {

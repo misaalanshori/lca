@@ -15,6 +15,14 @@ pub enum ViewportScroll {
     PageUp,
     /// `tui.altScreen.pageDown` - one page towards the live bottom.
     PageDown,
+    /// `tui.altScreen.halfPageUp` - half a viewport towards the top.
+    HalfPageUp,
+    /// `tui.altScreen.halfPageDown` - half a viewport towards the live bottom.
+    HalfPageDown,
+    /// `tui.altScreen.lineUp` - one row towards the top.
+    LineUp,
+    /// `tui.altScreen.lineDown` - one row towards the live bottom.
+    LineDown,
 }
 
 /// Rows a page scroll overlaps so a reader keeps their place (pi's
@@ -31,13 +39,20 @@ pub fn page_scroll_rows(window: usize) -> u16 {
         .min(u16::MAX as usize) as u16
 }
 
+/// Half a viewport's scroll distance: half the window, never less than one
+/// row (gh #375).
+pub fn half_page_scroll_rows(window: usize) -> u16 {
+    (window / 2).max(1).min(u16::MAX as usize) as u16
+}
+
 /// The scroll a viewport-scroll key asks for, given the current scroll, the
 /// content extent and the window height (gh #375 gaps 4 + 5).
 ///
-/// One place decides what each target means, so the four cases cannot drift from
-/// pi's arithmetic: `top` is content-less-window, `bottom` is the live end, and a
-/// page is [`page_scroll_rows`] clamped to the scrollable range, so repeated
-/// presses stop at the edge rather than running past it.
+/// One place decides what each target means, so every case cannot drift from
+/// pi's arithmetic: `top` is content-less-window, `bottom` is the live end, a
+/// page is [`page_scroll_rows`], a half page is [`half_page_scroll_rows`], and
+/// a line is one row - all clamped to the scrollable range, so repeated presses
+/// stop at the edge rather than running past it.
 pub fn scroll_target(target: ViewportScroll, current: u16, content: usize, window: usize) -> u16 {
     let max = content.saturating_sub(window).min(u16::MAX as usize) as u16;
     match target {
@@ -45,6 +60,12 @@ pub fn scroll_target(target: ViewportScroll, current: u16, content: usize, windo
         ViewportScroll::Top => max,
         ViewportScroll::PageUp => current.saturating_add(page_scroll_rows(window)).min(max),
         ViewportScroll::PageDown => current.saturating_sub(page_scroll_rows(window)),
+        ViewportScroll::HalfPageUp => current
+            .saturating_add(half_page_scroll_rows(window))
+            .min(max),
+        ViewportScroll::HalfPageDown => current.saturating_sub(half_page_scroll_rows(window)),
+        ViewportScroll::LineUp => current.saturating_add(1).min(max),
+        ViewportScroll::LineDown => current.saturating_sub(1),
     }
 }
 
@@ -139,10 +160,9 @@ impl Chat {
     /// `tui.altScreen.top` was declared but never acted on, which is how `Home`
     /// came to be claimed by two actions whose matchers disagreed.
     ///
-    /// Returns `ViewportScroll::Top` for `tui.altScreen.top`,
-    /// `ViewportScroll::Bottom` for `tui.altScreen.bottom`, and the paging
-    /// variants for `tui.altScreen.pageUp`/`pageDown`. Named without intra-doc
-    /// links because the module is private, so a link to a variant is a
+    /// Returns the matching variant for `tui.altScreen.top`/`bottom`, page,
+    /// half-page, and line bindings. Named without intra-doc links because the
+    /// module is private, so a link to a variant is a
     /// `private_intra_doc_links` error under `-D warnings`.
     pub fn viewport_scroll(&self, data: &str) -> Option<ViewportScroll> {
         if !self.viewport_owns(data) {
@@ -160,7 +180,44 @@ impl Chat {
         if self.keybindings.matches(data, "tui.altScreen.pageDown") {
             return Some(ViewportScroll::PageDown);
         }
+        if self.keybindings.matches(data, "tui.altScreen.halfPageUp") {
+            return Some(ViewportScroll::HalfPageUp);
+        }
+        if self.keybindings.matches(data, "tui.altScreen.halfPageDown") {
+            return Some(ViewportScroll::HalfPageDown);
+        }
+        if self.keybindings.matches(data, "tui.altScreen.lineUp") {
+            return Some(ViewportScroll::LineUp);
+        }
+        if self.keybindings.matches(data, "tui.altScreen.lineDown") {
+            return Some(ViewportScroll::LineDown);
+        }
         None
+    }
+
+    /// The viewport's semantic prompt-jump keys (`tui.altScreen.previousPrompt`
+    /// and `nextPrompt`), returning the jump delta when the viewport owns them
+    /// otherwise `None` (gh #375).
+    pub fn viewport_prompt_jump(&self, data: &str) -> Option<i32> {
+        if !self.viewport_owns(data) {
+            return None;
+        }
+        if self
+            .keybindings
+            .matches(data, "tui.altScreen.previousPrompt")
+        {
+            return Some(-1);
+        }
+        if self.keybindings.matches(data, "tui.altScreen.nextPrompt") {
+            return Some(1);
+        }
+        None
+    }
+
+    /// Whether the fullscreen viewport's search-open key is pressed
+    /// (`tui.altScreen.search`, gh #375).
+    pub fn viewport_search_key(&self, data: &str) -> bool {
+        self.viewport_owns(data) && self.keybindings.matches(data, "tui.altScreen.search")
     }
 
     /// The text a copy request names when nothing is selected (gh #9,
