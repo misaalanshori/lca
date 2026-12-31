@@ -181,7 +181,7 @@ fn live_tool_output_is_masked_with_the_strict_scanner_for_every_consumer() {
     );
     for (path, needle) in [
         (
-            "crates/lca-cli/src/headless.rs",
+            "crates/lca-protocol/src/envelope.rs",
             "TurnEvent::ToolOutputChunk { call_id, chunk }",
         ),
         (
