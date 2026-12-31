@@ -17,6 +17,7 @@
 mod config;
 mod install;
 mod manage;
+mod session_override;
 
 // The per-project resource-selection seam (gh #59): `read_all_selections` is
 // read crate-wide; `config` is dispatched through `install.rs`'s router rather
@@ -141,6 +142,7 @@ pub(crate) use install::prepare_installed;
 pub use install::{confirm_with, install_tree, load_extra, load_installed, run};
 pub(crate) use manage::{builtin_names, not_installed};
 pub use manage::{set_extension_enabled, update_all};
+pub(crate) use session_override::{cycle_override, effective_enabled};
 
 #[cfg(test)]
 mod tests {

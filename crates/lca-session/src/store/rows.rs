@@ -7,6 +7,8 @@
 //! formatting rules a picker row or a footer needs. No I/O lives here: the
 //! contract these shapes describe is `docs/session-log-format.md`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// How a session log read ended.
@@ -62,6 +64,11 @@ pub struct SessionMeta {
     /// with `false` (the unknown-fields rule).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated_session: bool,
+    /// Per-session extension overrides (gh #3): `true` forces an extension
+    /// on for this session only, `false` forces it off, and an absent name
+    /// follows the project setting.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, bool>,
 }
 
 /// One line of `index.json`; a cache rebuilt from the directories.

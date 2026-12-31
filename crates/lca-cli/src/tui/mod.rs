@@ -814,6 +814,13 @@ impl Ui {
         // value through the same slot, so a reload replaces it rather than
         // leaving a dead copy to move.
         let backend = lca_core::ext_provider::BackendSlot::new();
+        let session_overrides = {
+            let session = current_session
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            store.extension_overrides(&session)
+        };
         crate::registry::register_compaction(
             &mut registry,
             &backend,
@@ -824,6 +831,7 @@ impl Ui {
             shared_prompt.clone(),
             &grants,
             &temp_dir,
+            &session_overrides,
         );
         // The turn's nested-completion backend (#49) is the same owner: a tool
         // guest asking for a completion follows the live model too, so `/model`
@@ -832,7 +840,7 @@ impl Ui {
             .current()
             .map(|_| Arc::new(backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
         crate::apply_enablement(&mut registry, |name| {
-            lock(&grants).extension_enabled(cwd, name) == Some(false)
+            !crate::ext::effective_enabled(&session_overrides, &lock(&grants), cwd, name)
         });
         startup::install_handle_sources(
             &registry,

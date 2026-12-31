@@ -348,6 +348,7 @@ fn a_click_on_a_panel_item_selects_it() {
                     name: "word-count".to_string(),
                     enabled: true,
                     compaction: false,
+                    session_override: None,
                 },
             ],
             selected: 0,

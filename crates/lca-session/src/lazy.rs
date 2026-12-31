@@ -27,6 +27,9 @@ pub(crate) struct PendingSpec {
     pub model: Option<String>,
     /// Provider last used, when chosen pre-materialize.
     pub provider: Option<String>,
+    /// Per-session extension overrides (gh #3), written with the meta on
+    /// materialization.
+    pub extensions: std::collections::BTreeMap<String, bool>,
 }
 
 impl SessionStore {
@@ -85,6 +88,7 @@ impl SessionStore {
                 display_dir: display,
                 model: None,
                 provider: None,
+                extensions: std::collections::BTreeMap::new(),
             },
         );
         // `register_pending`'s two callers guarantee a legal id: one generated
@@ -147,6 +151,7 @@ impl SessionStore {
             parent_session: None,
             parent_record: None,
             truncated_session: false,
+            extensions: spec.extensions.clone(),
         };
         super::store::write_atomic(&session.meta_path(), &serde_json::to_vec_pretty(&meta)?)?;
         // The header is written through the line path, not `append`: `append`

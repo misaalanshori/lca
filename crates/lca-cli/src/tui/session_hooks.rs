@@ -429,7 +429,8 @@ impl Ui {
         })
     }
 
-    pub(super) fn switch_session(&self) -> lca_ui::state::SwitchSession {
+    pub(super) fn switch_session(self: &Arc<Self>) -> lca_ui::state::SwitchSession {
+        let ui = self.clone();
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let data = self.data.clone();
@@ -453,6 +454,9 @@ impl Ui {
             if !opened.iter().any(|open| open == id) {
                 opened.push(id.to_string());
             }
+            drop(opened);
+            // Gh #3: the newly visible session's extension overrides take effect.
+            ui.apply_session_enablement();
             Some(read.records)
         })
     }

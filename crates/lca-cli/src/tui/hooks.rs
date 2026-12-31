@@ -677,15 +677,19 @@ impl Ui {
             // grant store + config), so every hook is synchronous.
             // Built beside the row assembly; assigned here.
             list_managed: {
-                let (list, _, _) = self.extman_hooks();
+                let (list, _, _, _) = self.extman_hooks();
                 Some(list)
             },
             toggle_managed: {
-                let (_, toggle, _) = self.extman_hooks();
+                let (_, toggle, _, _) = self.extman_hooks();
                 Some(toggle)
             },
+            cycle_managed: {
+                let (_, _, cycle, _) = self.extman_hooks();
+                Some(cycle)
+            },
             set_managed_strategy: {
-                let (_, _, strategy) = self.extman_hooks();
+                let (_, _, _, strategy) = self.extman_hooks();
                 Some(strategy)
             },
             // #227: the hub fetches rows on the chat-spawned worker

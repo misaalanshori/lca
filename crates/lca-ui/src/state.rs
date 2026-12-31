@@ -824,6 +824,9 @@ pub struct UiHooks {
     pub list_managed: Option<crate::chat_extman::ListManaged>,
     /// Toggle one managed extension, persist + apply (gh #3).
     pub toggle_managed: Option<crate::chat_extman::ToggleManaged>,
+    /// Cycle one extension's per-session override (gh #3): this session on,
+    /// this session off, as in the project.
+    pub cycle_managed: Option<crate::chat_extman::CycleManaged>,
     /// Pick the compaction strategy (gh #3).
     pub set_managed_strategy: Option<crate::chat_extman::SetManagedStrategy>,
     /// `/config`: resources grouped by owner and scope (gh #397 slice 3).

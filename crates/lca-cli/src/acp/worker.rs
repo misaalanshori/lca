@@ -325,6 +325,7 @@ fn open_session(
         &temp_path,
         &options.flags,
         None,
+        &std::collections::BTreeMap::new(),
     );
     for warning in warnings {
         eprintln!("{warning}");

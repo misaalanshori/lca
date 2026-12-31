@@ -49,6 +49,7 @@ pub(crate) fn assemble(
     temp: &Path,
     flags: &crate::CliFlags,
     freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
+    session_overrides: &std::collections::BTreeMap<String, bool>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -117,8 +118,11 @@ pub(crate) fn assemble(
     // disabled, so a disabled MCP still started its children and connected to
     // its remotes. Asking here means a disabled MCP spawns nothing at all -
     // the guard the turn-level test asserts with a spawn marker.
-    let mcp_enabled =
-        !flags.no_mcp && crate::lock(grants).extension_enabled(cwd, "mcp") != Some(false);
+    let mcp_enabled = !flags.no_mcp
+        && session_overrides
+            .get("mcp")
+            .copied()
+            .unwrap_or_else(|| crate::lock(grants).extension_enabled(cwd, "mcp") != Some(false));
     // gh #481: the fourth path with #463's root cause. `plan` reads
     // `<data>/mcp.json` (the user file) and, when trusted,
     // `<cwd>/.lca/mcp.json` (the project file). From `$HOME` those are the same
@@ -212,7 +216,7 @@ pub(crate) fn assemble(
             // disabled to everything downstream (`/ext`, the crash file).
             return !mcp_enabled;
         }
-        crate::lock(grants).extension_enabled(cwd, name) == Some(false)
+        !super::ext::effective_enabled(session_overrides, &crate::lock(grants), cwd, name)
     });
     // gh #81: the crash file names what actually loaded.
     lca_tui::set_crash_extensions(
@@ -314,6 +318,7 @@ pub(crate) fn register_compaction(
     shared_prompt: SharedPrompt,
     grants: &Arc<Mutex<GrantStore>>,
     temp: &Path,
+    session_overrides: &std::collections::BTreeMap<String, bool>,
 ) {
     let backend = Arc::new(lca_core::ext_provider::ProviderBackend::new(
         provider.clone(),
@@ -343,7 +348,7 @@ pub(crate) fn register_compaction(
     register_gated(
         registry,
         Arc::new(compaction_default::CompactionDefault::new(cap)),
-        &|name| crate::lock(grants).extension_enabled(cwd, name) == Some(false),
+        &|name| !super::ext::effective_enabled(session_overrides, &crate::lock(grants), cwd, name),
     );
 }
 
@@ -359,6 +364,7 @@ pub(crate) fn register_compaction(
     _shared_prompt: SharedPrompt,
     _grants: &Arc<Mutex<GrantStore>>,
     _temp: &Path,
+    _session_overrides: &std::collections::BTreeMap<String, bool>,
 ) {
 }
 
@@ -390,6 +396,7 @@ mod tests {
             &root.join("tmp"),
             &crate::CliFlags::default(),
             None,
+            &std::collections::BTreeMap::new(),
         );
         assert!(
             registry.provider("openai-compatible").is_none(),

@@ -50,6 +50,47 @@ pub(super) struct RegistryChangeReport {
 }
 
 impl Ui {
+    /// The current session's extension overrides (gh #3), read from its meta
+    /// or its pending creation spec.
+    pub(super) fn session_extension_overrides(&self) -> std::collections::BTreeMap<String, bool> {
+        let session = crate::lock(&self.current_session).clone();
+        self.store.extension_overrides(&session)
+    }
+
+    /// Apply the live session's overrides to the shared registry after a
+    /// session switch (gh #3), then refresh the next turn's agent config and
+    /// the listener exactly as a toggle does.
+    pub(super) fn apply_session_enablement(&self) -> RegistryChangeReport {
+        let _live_change = crate::lock(&self.live_change);
+        let registry = self.registry();
+        let overrides = self.session_extension_overrides();
+        let grants = crate::lock(&self.grants);
+        for name in registry.registered_names() {
+            let enabled = crate::ext::effective_enabled(&overrides, &grants, &self.cwd, &name);
+            registry.set_enabled(&name, enabled);
+        }
+        drop(grants);
+        self.offered_cache
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
+        if let Err(err) = self.refresh_live_agent_config_locked() {
+            return RegistryChangeReport {
+                extensions: registry.registered_names().len(),
+                warnings: Vec::new(),
+                notices: Vec::new(),
+                error: Some(err),
+            };
+        }
+        let notices = self.reconcile_http_notice();
+        RegistryChangeReport {
+            extensions: registry.registered_names().len(),
+            warnings: Vec::new(),
+            notices,
+            error: None,
+        }
+    }
+
     /// Apply one live registry change through the single activation path
     /// (gh #664): persist-visible enablement, registry swap, handle sources,
     /// cache/agent-config refresh, then listener reconciliation.
@@ -312,6 +353,12 @@ impl Ui {
                     fresh.set_enabled(name, false);
                 }
             }
+            // A session override still wins over a grant change that arrived
+            // while the registry was loading (gh #3).
+            let overrides = self.session_extension_overrides();
+            for (name, enabled) in &overrides {
+                fresh.set_enabled(name, *enabled);
+            }
             fresh.set_preferred_compaction(now_config.compaction_strategy().map(str::to_string));
             warnings.extend(crate::invoke::apply_tool_selection(&fresh, &self.flags));
             // Gh #662: a persona loadout lives in the ActiveSet, not in persisted
@@ -322,6 +369,7 @@ impl Ui {
                 crate::invoke::apply_tool_selection_to_registry(&fresh, &selection);
             }
             let session_id = crate::lock(&self.current_session).id().to_string();
+            let session_overrides = self.session_extension_overrides();
             crate::registry::register_compaction(
                 &mut fresh,
                 &self.backend,
@@ -332,6 +380,7 @@ impl Ui {
                 self.shared_prompt.clone(),
                 &self.grants,
                 &temp_dir,
+                &session_overrides,
             );
             let fresh = Arc::new(fresh);
             super::startup::install_handle_sources(

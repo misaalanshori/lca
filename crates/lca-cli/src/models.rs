@@ -752,6 +752,7 @@ pub(super) fn list_models_command(
         &lca_protocol::temp_root(),
         cli,
         None,
+        &std::collections::BTreeMap::new(),
     );
     // Gh #456: the same allowance the interactive paths make - a host inside
     // the provider manifest's own `net-local` range is covered at load, so a

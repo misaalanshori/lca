@@ -19,6 +19,9 @@ pub struct ManagedEntry {
     pub enabled: bool,
     /// Implements the compaction world (strategy-pickable).
     pub compaction: bool,
+    /// The per-session override: `Some(true)`/`Some(false)` for this session,
+    /// `None` follows the project setting (gh #3).
+    pub session_override: Option<bool>,
 }
 
 /// One manager fetch: installed rows plus the active strategy.
@@ -37,6 +40,10 @@ pub type ListManaged = Arc<dyn Fn() -> ManagedData + Send + Sync>;
 /// Toggle one extension (persist per project + apply live): returns
 /// the notice to show.
 pub type ToggleManaged = Arc<dyn Fn(String, bool) -> String + Send + Sync>;
+
+/// Cycle one extension's per-session override (on, off, as the project):
+/// persists on the session and applies live, returning the notice to show.
+pub type CycleManaged = Arc<dyn Fn(String) -> String + Send + Sync>;
 
 /// Pick the compaction strategy (`None` is automatic): persists and
 /// applies; returns the notice to show.
@@ -61,6 +68,8 @@ pub enum ManagedRow {
         enabled: bool,
         /// Implements the compaction world.
         compaction: bool,
+        /// This session's override, when one is set (gh #3).
+        session_override: Option<bool>,
     },
 }
 
@@ -93,6 +102,7 @@ impl ExtensionManager {
                 name: entry.name.clone(),
                 enabled: entry.enabled,
                 compaction: entry.compaction,
+                session_override: entry.session_override,
             });
         }
         ExtensionManager { rows, selected: 0 }
@@ -142,7 +152,7 @@ impl Chat {
                 self.world.overlays.set(manager);
                 Some(Action::Continue)
             }
-            Some("enter") => {
+            Some("enter") | Some("space") => {
                 let row = manager.rows.get(manager.selected).cloned();
                 self.world.overlays.set(manager);
                 match row {
@@ -153,6 +163,14 @@ impl Chat {
                         self.toggle_managed_extension(&name, !enabled);
                     }
                     None => {}
+                }
+                Some(Action::Continue)
+            }
+            Some("s") => {
+                let row = manager.rows.get(manager.selected).cloned();
+                self.world.overlays.set(manager);
+                if let Some(ManagedRow::Extension { name, .. }) = row {
+                    self.cycle_managed_extension(&name);
                 }
                 Some(Action::Continue)
             }
@@ -170,6 +188,17 @@ impl Chat {
             return;
         };
         self.say(toggle(name.to_string(), enabled));
+        self.refresh_registry_views();
+        self.refresh_extension_manager();
+    }
+
+    /// Cycle the session override through the host hook, then refresh the
+    /// rows and the registry-backed views (gh #3).
+    fn cycle_managed_extension(&mut self, name: &str) {
+        let Some(cycle) = self.world.options.hooks.cycle_managed.clone() else {
+            return;
+        };
+        self.say(cycle(name.to_string()));
         self.refresh_registry_views();
         self.refresh_extension_manager();
     }

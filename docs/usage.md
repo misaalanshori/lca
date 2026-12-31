@@ -880,6 +880,15 @@ call that is running on one ends, and the old process has exited before the new
 one starts. `/config` toggling a packaged skill changes the next turn
 immediately; no manual reload is needed.
 
+**`/ext` toggles the project setting, and `s` cycles a session override** (gh #3).
+Enter or Space switches an extension on or off for the project, writing
+`grants.json` as before. `s` cycles just this session: on, off, then back to the
+project setting; an off row reads `off (this session)`. The override lives in
+the session's `meta.json`, leaves the grant store untouched, takes effect live
+through the same registry-change path as a project toggle, and follows the
+session through `/resume`, `--continue` and forks; `/new` starts without one.
+`--no-extensions` still wins over both.
+
 **`/extensions` offers only what the running version can install** (gh #745).
 A release reads its catalog at its own tag and hides rows whose `min_host` is
 newer, so a later commit cannot change what a released version shows; the

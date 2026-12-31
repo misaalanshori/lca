@@ -66,7 +66,8 @@ impl Ui {
 
     /// Create a fresh session for a new tab (gh #209): same project
     /// and working directory, current from here on, like a switch.
-    pub(super) fn new_session(&self) -> lca_ui::state::NewSession {
+    pub(super) fn new_session(self: &Arc<Self>) -> lca_ui::state::NewSession {
+        let ui = self.clone();
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let data = self.data.clone();
@@ -87,6 +88,9 @@ impl Ui {
             if !opened.iter().any(|open| open == session.id()) {
                 opened.push(session.id().to_string());
             }
+            drop(opened);
+            // Gh #3: a new session starts without overrides.
+            ui.apply_session_enablement();
             Some(session.id().to_string())
         })
     }

@@ -448,6 +448,13 @@ pub(super) fn load_registry(
     // the session this interface is showing.
     let stats_store = store.clone();
     let stats_session = session_cell.clone();
+    let session_overrides = {
+        let session = session_cell
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        store.extension_overrides(&session)
+    };
     let (registry, manager, warnings) = crate::registry::assemble(
         cwd,
         config,
@@ -465,6 +472,7 @@ pub(super) fn load_registry(
         temp,
         flags,
         freshness,
+        &session_overrides,
     );
     (registry, manager, warnings)
 }

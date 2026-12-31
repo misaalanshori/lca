@@ -313,6 +313,7 @@ pub(crate) fn assemble_for_cli(
         &lca_protocol::temp_root(),
         flags,
         None,
+        &std::collections::BTreeMap::new(),
     );
     Ok(CliRegistry {
         registry,

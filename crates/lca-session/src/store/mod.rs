@@ -268,6 +268,66 @@ impl SessionStore {
         Ok(serde_json::from_str(&text)?)
     }
 
+    /// The session's extension overrides (gh #3): the map stored in its
+    /// `meta.json`, or the pending spec before the session materializes.
+    pub fn extension_overrides(
+        &self,
+        session: &Session,
+    ) -> std::collections::BTreeMap<String, bool> {
+        if !session.meta_path().is_file() {
+            let pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            return pending
+                .get(session.id())
+                .map(|spec| spec.extensions.clone())
+                .unwrap_or_default();
+        }
+        self.meta(session)
+            .map(|meta| meta.extensions)
+            .unwrap_or_default()
+    }
+
+    /// Set one session-scoped extension override (gh #3): `Some(true)` or
+    /// `Some(false)` records it in this session's `meta.json`, `None` removes
+    /// it so the project setting applies again. A pending session keeps the
+    /// choice in its creation spec and writes it on materialization.
+    pub fn set_extension_override(
+        &self,
+        session: &Session,
+        name: &str,
+        enabled: Option<bool>,
+    ) -> Result<()> {
+        if !session.meta_path().is_file() {
+            let mut pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(spec) = pending.get_mut(session.id()) {
+                match enabled {
+                    Some(value) => {
+                        spec.extensions.insert(name.to_string(), value);
+                    }
+                    None => {
+                        spec.extensions.remove(name);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        let mut meta = self.meta(session)?;
+        match enabled {
+            Some(value) => {
+                meta.extensions.insert(name.to_string(), value);
+            }
+            None => {
+                meta.extensions.remove(name);
+            }
+        }
+        write_atomic(&session.meta_path(), &serde_json::to_vec_pretty(&meta)?)
+    }
+
     /// Record the model and provider last used on this session - the two
     /// fields `docs/session-log-format.md` promises `meta.json` carries
     /// (they were documented but never written). Called where they are

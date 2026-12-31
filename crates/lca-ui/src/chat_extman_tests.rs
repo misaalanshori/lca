@@ -2,7 +2,7 @@
 //! extensions with states, toggle enable/disable, pick the compaction
 //! strategy. Uses the `chat_tests` fixtures like the other journeys.
 
-use super::chat;
+use super::{chat, strip};
 use crate::chat_extman::{ManagedData, ManagedEntry};
 use std::sync::{Arc, Mutex};
 
@@ -22,11 +22,13 @@ fn managed_chat() -> ProbeCalls {
             name: "alpha".to_string(),
             enabled: true,
             compaction: false,
+            session_override: None,
         },
         ManagedEntry {
             name: "compacter".to_string(),
             enabled: true,
             compaction: true,
+            session_override: None,
         },
     ];
     chat.world.options.hooks.list_managed = Some(Arc::new(move || ManagedData {
@@ -111,4 +113,56 @@ fn the_ext_manager_consumes_its_keys_and_never_leaks_to_the_composer() {
         "Enter picked the selected strategy row, not an extension"
     );
     assert_eq!(chat.editor.text(), "", "Enter never leaked");
+}
+
+// Verifies: gh #3 - Space keeps the project toggle, `s` cycles the session
+// override through its own host hook, and an off override row says so.
+#[test]
+fn space_toggles_the_project_and_s_cycles_the_session_override() {
+    let (mut chat, toggles, _) = managed_chat();
+    let cycled = Arc::new(Mutex::new(Vec::new()));
+    let seen = cycled.clone();
+    chat.world.options.hooks.cycle_managed = Some(Arc::new(move |name| {
+        seen.lock().expect("cycles").push(name.clone());
+        format!("cycled {name}")
+    }));
+    chat.open_extension_manager();
+    chat.handle_extension_manager_key("", Some("down"));
+    chat.handle_extension_manager_key("", Some("down"));
+    chat.handle_extension_manager_key("", Some("space"));
+    assert_eq!(
+        *toggles.lock().expect("toggles"),
+        vec![("alpha".to_string(), false)],
+        "space kept its project meaning"
+    );
+    chat.handle_extension_manager_key("", Some("s"));
+    assert_eq!(
+        *cycled.lock().expect("cycles"),
+        vec!["alpha".to_string()],
+        "s reached the session-override hook"
+    );
+}
+
+// Verifies: gh #3 - a row with a session off-override shows `off (this session)`.
+#[test]
+fn an_off_session_override_row_says_off_this_session() {
+    let mut chat = chat();
+    chat.world
+        .overlays
+        .set(crate::chat_extman::ExtensionManager::ready(ManagedData {
+            extensions: vec![ManagedEntry {
+                name: "alpha".to_string(),
+                enabled: false,
+                compaction: false,
+                session_override: Some(false),
+            }],
+            strategy: None,
+        }));
+    chat.screen_mode = true;
+    chat.world.size = (100, 30);
+    let text = strip(&chat.viewport(100, 30, 0)).join("\n");
+    assert!(
+        text.contains("off (this session)"),
+        "the row names the session override:\n{text}"
+    );
 }

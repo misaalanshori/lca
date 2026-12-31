@@ -456,6 +456,7 @@ pub(crate) async fn setup(
     // lookup.
     let stats_store = store.clone();
     let stats_session = session.clone();
+    let session_overrides = store.extension_overrides(&session);
     let (registry, mcp_manager, mcp_warnings) = crate::registry::assemble(
         cwd,
         &config,
@@ -467,6 +468,7 @@ pub(crate) async fn setup(
         &temp_dir,
         flags,
         Some(tools.freshness()),
+        &session_overrides,
     );
     // gh #53: MCP load warnings surface like the tool-selection
     // ones (invalid entries never block the valid ones, silently or
@@ -495,6 +497,7 @@ pub(crate) async fn setup(
         return Err(exit::PERMISSION);
     }
     let delegate_policy = crate::run_policy::delegate_policy(flags, yolo, &config, allow_host);
+    let session_overrides = store.extension_overrides(&session);
     let (agent_config, provider) = match wire(
         cwd,
         &config,
@@ -508,6 +511,7 @@ pub(crate) async fn setup(
         registry,
         &temp_dir,
         delegate_policy,
+        &session_overrides,
     ) {
         Ok(wired) => wired,
         Err(code) => return Err(code),
@@ -744,6 +748,7 @@ fn wire(
     mut registry: lca_core::ExtensionRegistry,
     temp: &Path,
     delegate_policy: lca_tools::DelegatePolicy,
+    session_overrides: &std::collections::BTreeMap<String, bool>,
 ) -> Result<(AgentConfig, std::sync::Arc<dyn lca_provider::Provider>), i32> {
     // Without the compaction strategy neither the prompt nor the session
     // feeds anything downstream; the bindings stay for the default build.
@@ -753,11 +758,14 @@ fn wire(
     // (FR-PROV-9/FR-PERM-19); applied again after the two
     // completion-dependent handles register below.
     let disabled = |name: &str| {
-        grants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .extension_enabled(cwd, name)
-            == Some(false)
+        !crate::ext::effective_enabled(
+            session_overrides,
+            &grants
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            cwd,
+            name,
+        )
     };
     // FR-PROV-6: the configured provider must resolve to an enabled
     // handle; zero providers is an ordinary, reportable state. Resolved

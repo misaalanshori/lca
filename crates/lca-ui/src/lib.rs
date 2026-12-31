@@ -171,7 +171,8 @@ pub use chat_config::{
     ResourceRuleWrite, ResourceScope, ScopeResources,
 };
 pub use chat_extman::{
-    ExtensionManager, ListManaged, ManagedData, ManagedEntry, SetManagedStrategy, ToggleManaged,
+    CycleManaged, ExtensionManager, ListManaged, ManagedData, ManagedEntry, SetManagedStrategy,
+    ToggleManaged,
 };
 pub use chat_hub::{ConfirmInstall, FetchExtensions, HubData, InstallConsent, InstallPoll};
 pub use chat_mcp::{

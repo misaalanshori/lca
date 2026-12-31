@@ -244,6 +244,7 @@ pub(super) fn run(cmd: &AuthCmd, allow_host: &[String]) -> i32 {
         &lca_protocol::temp_root(),
         &flags,
         None,
+        &std::collections::BTreeMap::new(),
     );
     match cmd {
         AuthCmd::Check {

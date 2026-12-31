@@ -1044,16 +1044,23 @@ impl Chat {
                         name,
                         enabled,
                         compaction,
+                        session_override,
                     } => {
                         let mark = if *enabled { "  ✓" } else { "  ✗" };
+                        let scope = match session_override {
+                            Some(true) => " on (this session)",
+                            Some(false) => " off (this session)",
+                            None => "",
+                        };
                         let kind = if *compaction { " [compaction]" } else { "" };
                         (
                             "EXTENSIONS".to_string(),
                             format!(
-                                "{} {}{}{}",
+                                "{} {}{}{}{}",
                                 if row == manager.selected { '>' } else { ' ' },
                                 name,
                                 mark,
+                                scope,
                                 kind
                             ),
                         )
@@ -1079,7 +1086,7 @@ impl Chat {
                 height,
                 "extensions",
                 &body,
-                "enter toggle/pick · esc close",
+                "enter/space project · s session · esc close",
                 &self.theme,
                 None,
             );
