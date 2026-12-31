@@ -611,14 +611,15 @@ character that is not invalid, merely late — and once the bytes are decoded th
 information needed to fix it is gone, because the leading bytes were replaced rather than
 kept.
 
-Measured on this box, before the fix, on the two paths that read bytes:
+Measured on this box, before the fix, on the three paths that read bytes:
 
 | path | input | before |
 |---|---|---|
 | tool output (`lca-core`) | `"日本語の日本語の日本語の日本語"` in 8-byte reads | **10** × `U+FFFD`, painted in the bash card |
 | keyboard (`stdin_buffer`) | `"日本語"` split after byte 2 | `"��本語"` |
+| `!` command output (`lca-cli` `tui/hooks.rs` `read_into`) | `"日"` split after one byte | **3** × `U+FFFD` in the card |
 
-Both now decode through `lca_protocol::Utf8Stream`, which holds a partial codepoint until
+All three now decode through `lca_protocol::Utf8Stream`, which holds a partial codepoint until
 the next read completes it. Three states, deliberately distinguishable:
 
 - **incomplete** — a valid prefix of a codepoint. Held, silent, and `has_pending()` says so

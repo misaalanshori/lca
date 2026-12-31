@@ -61,16 +61,21 @@ fn read_into<R: std::io::Read>(
         return;
     };
     let mut buf = [0u8; 4096];
+    let mut utf8 = lca_protocol::Utf8Stream::new();
     loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let text = lca_ui::sanitize_block(&String::from_utf8_lossy(&buf[..n]));
-                if sink.send(ShellEvent::Chunk(text)).is_err() {
-                    break;
+                let text = lca_ui::sanitize_block(&utf8.push(&buf[..n]));
+                if !text.is_empty() && sink.send(ShellEvent::Chunk(text)).is_err() {
+                    return;
                 }
             }
         }
+    }
+    let tail = lca_ui::sanitize_block(&utf8.finish());
+    if !tail.is_empty() {
+        let _ = sink.send(ShellEvent::Chunk(tail));
     }
 }
 
@@ -1068,6 +1073,49 @@ pub(crate) mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct Chunks(std::vec::IntoIter<Vec<u8>>);
+
+    impl std::io::Read for Chunks {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.0.next() else {
+                return Ok(0);
+            };
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    fn collect_chunks(pieces: Vec<&[u8]>) -> String {
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        let reader = Chunks(pieces.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>().into_iter());
+        read_into(Some(reader), &tx);
+        drop(tx);
+        rx.iter()
+            .filter_map(|event| match event {
+                ShellEvent::Chunk(text) => Some(text),
+                ShellEvent::Done(_) => None,
+            })
+            .collect()
+    }
+
+    // Verifies: gh #405 gap 4 - a `!` command's output split mid-codepoint
+    // reassembles instead of painting replacement characters.
+    #[test]
+    fn a_split_codepoint_in_shell_output_reassembles() {
+        let got = collect_chunks(vec![b"\xe6", b"\x97\xa5"]);
+        assert_eq!(got, "日");
+        assert!(!got.contains('\u{FFFD}'));
+    }
+
+    // Verifies: gh #405 gap 4 - an invalid byte is replaced exactly once and the
+    // rest of the output survives.
+    #[test]
+    fn an_invalid_byte_in_shell_output_is_one_replacement() {
+        let got = collect_chunks(vec![b"a\xffb"]);
+        assert_eq!(got.matches('\u{FFFD}').count(), 1, "{got:?}");
+        assert!(got.contains('a') && got.contains('b'), "{got:?}");
     }
 
     // The python probe mirrors scripts/traceability.sh: the repo already
