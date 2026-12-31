@@ -549,6 +549,25 @@ mod live_mount_rows {
         )
     }
 
+    /// Retry the listener start past a sibling test process's temporary grab
+    /// of the shared 8080..8089 fallback range (the same reason the reconcile
+    /// row retries; gh #664).
+    fn wait_for_listener(http: &mut SessionHttp) -> &Listener {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if http.listener().is_some() {
+                return http.listener().expect("the listener mounted one handle");
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the listener mounted one handle: {:?}",
+                http.unavailable()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            http.reconcile();
+        }
+    }
+
     // Verifies: gh #626 defect 4 - **a disabled extension's route is not
     // served.** The shipped listener mounted a snapshot taken at startup, so
     // `/ext` disable left the route answering from the old mount: a revoked
@@ -561,8 +580,8 @@ mod live_mount_rows {
         let _port = super::test_port_lock();
         let handle = ServingHandle::new("probe");
         let (registry, open, session_id) = cells(handle);
-        let http = start_for_session(Arc::clone(&registry), open);
-        let listener = http.listener().expect("the listener mounted one handle");
+        let mut http = start_for_session(Arc::clone(&registry), open);
+        let listener = wait_for_listener(&mut http);
         let addr = listener.bound().addr;
         let token = listener.token().expose().to_string();
         let path = format!("/{session_id}/probe/x");
@@ -597,8 +616,8 @@ mod live_mount_rows {
         let handle = ServingHandle::new("probe");
         let (registry, open, first) = cells(handle);
         let store = lca_session::SessionStore::new(lca_testkit::scratch_path("lca-626-http"));
-        let http = start_for_session(Arc::clone(&registry), Arc::clone(&open));
-        let listener = http.listener().expect("the listener mounted one handle");
+        let mut http = start_for_session(Arc::clone(&registry), Arc::clone(&open));
+        let listener = wait_for_listener(&mut http);
         let addr = listener.bound().addr;
         let token = listener.token().expose().to_string();
 
@@ -811,7 +830,7 @@ mod live_mount_rows {
         let open = Arc::new(Mutex::new(BTreeSet::from([session_id.clone()])));
 
         let mut http = start_for_session(Arc::clone(&registry), open);
-        let listener = http.listener().expect("first handle started listener");
+        let listener = wait_for_listener(&mut http);
         let addr = listener.bound().addr;
         let token = listener.token().expose().to_string();
         assert_eq!(
