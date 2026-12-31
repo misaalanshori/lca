@@ -425,6 +425,11 @@ impl<'a> Agent<'a> {
         // previous one read - a read there must never authorise a write here.
         tools.enter_session(session.id());
         tools.set_auto_resize_images(config.auto_resize_images);
+        // Gh #687: built-ins this build cannot run are never offered, declared
+        // or executed. Set for every turn so the registry and the executor agree.
+        config
+            .extensions
+            .set_unavailable_builtins(tools.unavailable_builtins());
         // gh #129: shell children see the session context as `LCA_*`
         // (identifiers and names only, never secrets).
         tools.set_session_env(Some(lca_tools::SessionEnv {

@@ -30,6 +30,10 @@ pub(crate) struct ActiveSet {
     /// standing rule (while undisclosed tools exist); a tool-selection
     /// flag pins it (only an explicit `--tools` naming shows it).
     pub(crate) tool_search: Option<bool>,
+    /// Built-ins this build cannot run at all (gh #687): `shell` without a
+    /// command runner, `delegate` without native workers. Checked before the
+    /// selection so no flag can bring one back.
+    pub(crate) unavailable: std::collections::HashSet<&'static str>,
 }
 
 impl ExtensionRegistry {
@@ -120,18 +124,41 @@ impl ExtensionRegistry {
             .builtin = names;
     }
 
+    /// Mark built-ins this build cannot run (gh #687). Like
+    /// [`Self::set_builtin_active`], run-start state - it never bumps the
+    /// revision.
+    pub fn set_unavailable_builtins(&self, names: &[&'static str]) {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .unavailable = names.iter().copied().collect();
+    }
+
+    /// Whether a built-in is unavailable in this build (gh #687).
+    pub(crate) fn is_builtin_unavailable(&self, name: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .unavailable
+            .contains(name)
+    }
+
     /// Whether a built-in tool shows (gh #67).
     ///
     /// The default set (`None`) is every built-in **except** the opt-in ones
     /// (gh #409 §4.2): `delegate` is reserved and selectable, but is declared
     /// only when the user names it in `--tools`. A pinned selection
     /// (`Some`) is exact, so `--no-builtin-tools` and `--exclude-tools` switch
-    /// it off through the same path as every other built-in.
+    /// it off through the same path as every other built-in. A built-in this
+    /// build cannot run is never active (gh #687).
     pub fn is_builtin_active(&self, name: &str) -> bool {
         let active = self
             .active
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        if active.unavailable.contains(name) {
+            return false;
+        }
         match &active.builtin {
             None => !super::registry::is_opt_in_builtin(name),
             Some(names) => names.contains(name),

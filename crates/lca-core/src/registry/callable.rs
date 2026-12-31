@@ -114,6 +114,11 @@ pub(crate) enum Refusal {
         /// The name that was called.
         name: String,
     },
+    /// This build cannot run the built-in at all (gh #687).
+    NotInThisBuild {
+        /// The name that was called.
+        name: String,
+    },
 }
 
 impl std::fmt::Display for Refusal {
@@ -147,6 +152,10 @@ impl std::fmt::Display for Refusal {
                 f,
                 "`{name}` can change files or run commands, and plan mode is on; nothing \
                  ran. Leave plan mode with /plan (or Ctrl+Alt+P), then call it again."
+            ),
+            Refusal::NotInThisBuild { name } => write!(
+                f,
+                "`{name}` cannot run here: this build cannot start programs; nothing ran"
             ),
         }
     }
@@ -287,6 +296,14 @@ impl ExtensionRegistry {
                 name: name.to_string(),
             });
         };
+        // Gh #687: unavailable in this build is checked before the selection,
+        // so the aliases are covered and `--tools delegate` cannot bring one
+        // back.
+        if self.is_builtin_unavailable(canonical) {
+            return Err(Refusal::NotInThisBuild {
+                name: name.to_string(),
+            });
+        }
         if !self.is_builtin_active(canonical) {
             if super::is_opt_in_builtin(canonical) && self.builtin_selection_is_default() {
                 return Err(Refusal::BuiltinNotEnabled {

@@ -20,11 +20,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::CollectingSink;
-use common::hooks::{harness, turn};
+use common::hooks::{harness, turn, turn_answering};
 use lca_core::{ExtensionRegistry, TurnEvent};
 use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
 use lca_protocol::{CommandEffect, CommandSpec, DispatchError, ToolExposure, ToolResult, ToolSpec};
 use lca_testkit::{FakeProvider, fake_usage};
+use lca_tools::{ExecOutcome, HostExecRequest, HostExecutor, HostOps, ToolExecutor};
 
 /// One tool, one exposure, and a counter for "did it run?".
 struct ToolExt {
@@ -340,5 +341,191 @@ fn the_declared_tool_set_and_the_runnable_set_come_from_one_predicate() {
             && execute_source.contains("DispatchOrigin::of_depth(depth)")
             && execute_source.contains("self.config.plan_mode"),
         "execution reads the one predicate, with the turn's plan mode"
+    );
+}
+
+// Verifies: gh #687 - a build with no command runner declares neither `shell`
+// nor `delegate`, and a model call for `shell` is refused by name.
+#[tokio::test]
+async fn a_build_without_a_shell_declares_and_runs_neither_shell_nor_delegate() {
+    let registry = ExtensionRegistry::new();
+    let provider = FakeProvider::builder()
+        .turn(|turn| turn.tool_call("shell", "{}").usage(fake_usage(10, 5, 0, 0)))
+        .turn(|turn| turn.text("done").usage(fake_usage(20, 5, 0, 0)))
+        .turn(|turn| turn.tool_call("bash", "{}").usage(fake_usage(10, 5, 0, 0)))
+        .turn(|turn| turn.text("done").usage(fake_usage(20, 5, 0, 0)))
+        .build();
+    let mut h = harness("no-runner-declares", provider, registry);
+    h.tools = ToolExecutor::new(
+        Arc::new(HostOps::files_only()),
+        h.root.join("project"),
+        h.root.join("project"),
+        65536,
+        Some(std::time::Duration::from_secs(30)),
+    );
+    let mut sink = CollectingSink::default();
+    let outcome = turn(&mut h, "try a command", &mut sink).await;
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+
+    let requests = h.provider.requests();
+    let declared: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(
+        !declared.contains(&"shell") && !declared.contains(&"delegate"),
+        "neither built-in is offered without a runner: {declared:?}"
+    );
+    let result = only_result(&sink);
+    assert_eq!(result.status, lca_protocol::ToolResultStatus::Error);
+    assert!(
+        result.content.contains("`shell` cannot run here"),
+        "the refusal names the tool: {}",
+        result.content
+    );
+    assert!(
+        result.content.contains("this build cannot start programs")
+            && result.content.contains("nothing ran"),
+        "and says what happened: {}",
+        result.content
+    );
+
+    let mut bash_sink = CollectingSink::default();
+    let bash_outcome = turn(&mut h, "try the alias", &mut bash_sink).await;
+    assert!(bash_outcome.error.is_none(), "{:?}", bash_outcome.error);
+    let bash_result = only_result(&bash_sink);
+    assert_eq!(bash_result.status, lca_protocol::ToolResultStatus::Error);
+    assert!(
+        bash_result.content.contains("`shell` cannot run here")
+            && bash_result.content.contains("nothing ran"),
+        "the alias reaches the same canonical refusal: {}",
+        bash_result.content
+    );
+    assert!(!h.config.extensions.is_model_callable("bash"));
+}
+
+// Verifies: gh #687 - selecting `delegate` explicitly cannot bring it back on a
+// build without workers; the selection does not override unavailability.
+#[tokio::test]
+async fn selecting_delegate_cannot_bring_it_back() {
+    let registry = ExtensionRegistry::new();
+    registry.set_builtin_active(Some(
+        ["delegate".to_string(), "shell".to_string()]
+            .into_iter()
+            .collect(),
+    ));
+    let mut h = harness(
+        "no-runner-delegate-selection",
+        calling("delegate"),
+        registry,
+    );
+    h.tools = ToolExecutor::new(
+        Arc::new(HostOps::files_only()),
+        h.root.join("project"),
+        h.root.join("project"),
+        65536,
+        Some(std::time::Duration::from_secs(30)),
+    );
+    let mut sink = CollectingSink::default();
+    let _ = turn(&mut h, "try to delegate", &mut sink).await;
+    let requests = h.provider.requests();
+    let declared: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(
+        !declared.contains(&"delegate") && !declared.contains(&"shell"),
+        "unavailable beats the explicit selection: {declared:?}"
+    );
+    assert!(!h.config.extensions.is_builtin_active("delegate"));
+    assert!(!h.config.extensions.is_model_callable("delegate"));
+    let result = only_result(&sink);
+    assert_eq!(result.status, lca_protocol::ToolResultStatus::Error);
+    assert!(
+        result.content.contains("`delegate` cannot run here"),
+        "{}",
+        result.content
+    );
+}
+
+struct EchoExecutor;
+
+impl HostExecutor for EchoExecutor {
+    fn run<'a>(
+        &'a self,
+        _request: HostExecRequest,
+        on_output: &'a mut (dyn FnMut(&[u8]) + Send),
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = std::io::Result<ExecOutcome>> + Send + 'a>,
+    > {
+        on_output(b"host ran");
+        Box::pin(std::future::ready(Ok(ExecOutcome::Exit { code: 0 })))
+    }
+}
+
+// Verifies: gh #687 - an embedder-supplied executor brings `shell` back and
+// never `delegate`; the supplied shell runs through the host.
+#[tokio::test]
+async fn an_executor_brings_shell_back_and_not_delegate() {
+    let registry = ExtensionRegistry::new();
+    registry.set_builtin_active(Some(
+        ["delegate".to_string(), "shell".to_string()]
+            .into_iter()
+            .collect(),
+    ));
+    let provider = FakeProvider::builder()
+        .turn(|turn| {
+            turn.tool_call("shell", r#"{"command":"echo hi"}"#)
+                .usage(fake_usage(10, 5, 0, 0))
+        })
+        .turn(|turn| turn.text("done").usage(fake_usage(20, 5, 0, 0)))
+        .build();
+    let mut h = harness("runner-restores-shell", provider, registry);
+    h.tools = ToolExecutor::new(
+        Arc::new(HostOps::with_executor(Arc::new(EchoExecutor))),
+        h.root.join("project"),
+        h.root.join("project"),
+        65536,
+        Some(std::time::Duration::from_secs(30)),
+    );
+    let mut sink = CollectingSink::default();
+    let outcome = turn_answering(
+        &mut h,
+        "run it",
+        &mut sink,
+        lca_permissions::Decision::Always,
+    )
+    .await;
+    assert!(outcome.error.is_none(), "{:?}", outcome.error);
+
+    let requests = h.provider.requests();
+    let declared: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(
+        declared.contains(&"shell"),
+        "the runner makes shell declared: {declared:?}"
+    );
+    assert!(
+        !declared.contains(&"delegate"),
+        "delegate stays unavailable: {declared:?}"
+    );
+    assert!(h.config.extensions.is_model_callable("bash"));
+    assert!(!h.config.extensions.is_model_callable("delegate"));
+    let result = only_result(&sink);
+    assert_eq!(
+        result.status,
+        lca_protocol::ToolResultStatus::Ok,
+        "{}",
+        result.content
+    );
+    assert!(
+        result.content.contains("host ran"),
+        "the host executor ran the command: {}",
+        result.content
     );
 }
