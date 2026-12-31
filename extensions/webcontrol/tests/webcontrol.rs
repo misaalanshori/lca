@@ -712,10 +712,7 @@ fn the_page_has_auth_setup_touch_typing_and_modified_named_keys() {
 #[test]
 fn the_public_settings_include_view_only_requires_password() {
     let backend = FakeBackend::default();
-    let updated = set_public_settings(
-        &backend,
-        r#"{"username":"alice","password":"secret","auth_enabled":true,"view_only_requires_password":false}"#,
-    );
+    let updated = set_public_settings(&backend, r#"{"view_only_requires_password":false}"#);
     assert_eq!(updated.status, 200, "{}", body(&updated));
     let got = call(&backend, "GET", SETTINGS_PATH, &[], b"");
     assert_eq!(got.status, 200);
