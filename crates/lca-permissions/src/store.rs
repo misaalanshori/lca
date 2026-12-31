@@ -212,9 +212,9 @@ impl GrantStore {
     }
 
     /// Tell the analyzer which shell runs commands (gh #756). Process state;
-    /// never saved.
-    pub fn set_shell(&mut self, shell: shell::Reading) {
-        self.shell = Some(shell);
+    /// never saved. `None` clears it when the backend has no shell.
+    pub fn set_shell(&mut self, shell: Option<shell::Reading>) {
+        self.shell = shell;
     }
 
     /// An empty in-memory store: grants nothing (NFR-13, deny by default).

@@ -774,3 +774,74 @@ fn a_cancel_listener_may_cancel_the_session_again() {
         .expect("cancel must not deadlock on the state lock");
     assert_eq!(reason, lca_protocol::StopReason::Cancelled);
 }
+
+// Verifies: gh #688 - a PowerShell backend's analyzer reading reaches the
+// final grant store whichever order `with_grants` and `with_tool_ops` run in,
+// so the curly-quote command is asked about exactly once (denied).
+async fn powershell_reading_reaches_the_final_store(name: &str, ops_first: bool) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = scratch(name);
+    let project = project_of(&root);
+    let provider = Arc::new(
+        FakeProvider::builder()
+            .turn(|t| {
+                t.tool_call(
+                    "shell",
+                    r#"{"command":"echo \"a“; Remove-Item -Recurse sub; echo ”b\""}"#,
+                )
+                .usage(Usage {
+                    input: 5,
+                    output: 1,
+                    ..Usage::default()
+                })
+            })
+            .turn(|t| {
+                t.text("done").usage(Usage {
+                    input: 5,
+                    output: 1,
+                    ..Usage::default()
+                })
+            })
+            .build(),
+    );
+    let mut store =
+        lca_permissions::GrantStore::open(&root.join("data/host-grants.json")).expect("store");
+    store.trust_for_session(&project);
+    let grants = Arc::new(std::sync::Mutex::new(store));
+    let ops: Arc<dyn lca_tools::ToolOps> = Arc::new(lca_tools::NativeOps::new(lca_tools::Shell {
+        program: "sh".to_string(),
+        kind: lca_tools::ShellKind::Pwsh,
+        explicit: true,
+        transport: lca_tools::Transport::Argv,
+        command_prefix: None,
+    }));
+    let session = Session::create(project.clone(), root.join("data"), provider, "faux-1")
+        .expect("session starts");
+    let session = if ops_first {
+        session.with_tool_ops(ops).with_grants(grants)
+    } else {
+        session.with_grants(grants).with_tool_ops(ops)
+    };
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = asked.clone();
+    let session = session.with_permission_prompt(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        lca_permissions::Decision::Denied
+    });
+    session.send("run it").await;
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "the PowerShell reading asks once about the curly-quote command"
+    );
+}
+
+#[tokio::test]
+async fn a_powershell_reading_reaches_the_store_with_grants_then_ops() {
+    powershell_reading_reaches_the_final_store("sdk-pwsh-reading-1", false).await;
+}
+
+#[tokio::test]
+async fn a_powershell_reading_reaches_the_store_with_ops_then_grants() {
+    powershell_reading_reaches_the_final_store("sdk-pwsh-reading-2", true).await;
+}

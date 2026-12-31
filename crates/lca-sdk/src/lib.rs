@@ -266,11 +266,6 @@ impl Session {
         grants: Arc<std::sync::Mutex<GrantStore>>,
     ) -> Session {
         let ops = lca_tools::default_ops();
-        if let Some(shell) = ops.shell()
-            && let Ok(mut store) = grants.lock()
-        {
-            store.set_shell(shell.kind.reading());
-        }
         let tools = ToolExecutor::new(
             ops,
             cwd.clone(),
@@ -501,6 +496,16 @@ impl Session {
         // The one acquisition (gh #563): holding the gate means owning this
         // session's turn *and* its tool executor.
         let mut tools = self.turn.lock().await;
+        // Gh #688: the shell reading follows the backend that runs the command
+        // and the store the turn will consult, so it is refreshed here, after
+        // both builders (`with_tool_ops`, `with_grants`) had their say.
+        if let Ok(mut store) = self.grants.lock() {
+            store.set_shell(
+                tools
+                    .resolved_shell()
+                    .map(|shell| shell.kind.reading()),
+            );
+        }
         // Re-arm the session's flag **here**, after the gate is held (gh #563),
         // so the flag always belongs to the turn inside the gate: a `send`
         // waiting its turn cannot swap the flag out from under the running

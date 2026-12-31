@@ -51,7 +51,7 @@ pub fn apply_permission_mode(config: &Config, grants: &mut GrantStore) -> Option
         .unwrap_or_default();
     grants.set_permission_mode(mode);
     if let Ok(shell) = crate::exec::resolve_shell(config) {
-        grants.set_shell(shell.kind.reading());
+        grants.set_shell(Some(shell.kind.reading()));
     }
     matches!(mode, lca_permissions::PermissionMode::Yolo).then_some(YOLO_BANNER)
 }
