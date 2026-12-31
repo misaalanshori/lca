@@ -15,7 +15,7 @@ is `LCA_TOOL_TIMEOUT_SECONDS`; `models.enabled` is a comma list in
 environment, then the project file, then the user file, then
 defaults ([configuration](configuration.md)).
 
-Five variables stand outside the scheme:
+Variables standing outside the scheme:
 
 | Variable | Meaning |
 |---|---|
