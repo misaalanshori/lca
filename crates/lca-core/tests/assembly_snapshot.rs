@@ -349,6 +349,7 @@ fn a_branch_summary_is_injected_and_the_abandoned_path_is_absent() {
             parent: Some("u1".into()),
             from_id: Some("u2".into()),
             summary: "tried X".into(),
+            usage: None,
         },
         Record::User {
             v: 1,

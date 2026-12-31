@@ -447,6 +447,18 @@ impl SessionStore {
         record_id: &str,
         summary: &str,
     ) -> Result<lca_protocol::Record> {
+        self.summarize_branch_with_usage(session, record_id, summary, None)
+    }
+
+    /// [`Self::summarize_branch`] carrying the summarization call's usage
+    /// (gh #402), stored on the branch-summary record for the cost line.
+    pub fn summarize_branch_with_usage(
+        &self,
+        session: &Session,
+        record_id: &str,
+        summary: &str,
+        usage: Option<lca_protocol::Usage>,
+    ) -> Result<lca_protocol::Record> {
         let resolved = self.resolved(session, ViewMode::Audit)?;
         if !resolved.records.iter().any(|r| r.id() == Some(record_id)) {
             return Err(crate::Error::BranchTargetMissing {
@@ -467,12 +479,13 @@ impl SessionStore {
             .find_map(|r| r.id().map(str::to_string));
         self.branch_at(session, record_id)?;
         let now = ids::now_ms();
-        let record = lca_protocol::branch_summary_record(
+        let record = lca_protocol::branch_summary_record_with_usage(
             now,
             ids::record_id(now),
             record_id,
             from.as_deref(),
             summary,
+            usage,
         );
         self.append(session, record.clone())?;
         Ok(record)

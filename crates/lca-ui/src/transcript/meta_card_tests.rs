@@ -105,9 +105,14 @@ fn a_compaction_paints_as_one_collapsed_card_with_grouped_tokens() {
         "and a key that reveals it:\n{text}"
     );
 
-    // One content row: a band row above, the claim, a band row below.
+    // One content row: a band row above, the claim, a band row below; the
+    // usage record adds the muted cost line beneath (gh #402).
     let rows = transcript.render(100, &Theme::default()).len();
-    assert_eq!(rows, 3, "a collapsed card is one content row:\n{text}");
+    assert_eq!(rows, 5, "a collapsed card plus its cost line:\n{text}");
+    assert!(
+        text.contains("Compaction: 128,450 tokens billed"),
+        "the usage record's muted cost line is there:\n{text}"
+    );
 }
 
 // Verifies: gh #393's grouping is a function of the number alone, with its own edges.
@@ -319,6 +324,7 @@ fn a_branch_switch_paints_as_a_branch_card() {
             parent: None,
             from_id: None,
             summary: "WHAT-THE-BRANCH-LEARNED".to_string(),
+            usage: None,
         }],
         None,
     );
@@ -467,17 +473,24 @@ fn a_replayed_compaction_paints_the_same_collapsed_card() {
     )));
     let live_frame = frame(&live);
 
-    for (name, text) in [("replay", &replay_frame), ("live", &live_frame)] {
+    for (name, text, max) in [
+        ("replay", &replay_frame, 5usize),
+        ("live", &live_frame, 4usize),
+    ] {
         assert!(
             text.contains("[compaction]"),
             "{name} names itself:\n{text}"
         );
         let rows = text.lines().count();
         assert!(
-            rows <= 4,
+            rows <= max,
             "{name} is a collapsed card, {rows} rows:\n{text}"
         );
     }
+    assert!(
+        replay_frame.contains("Compaction: 9,500 tokens billed"),
+        "the resumed card carries the same cost line (gh #402): {replay_frame}"
+    );
     assert!(
         live_frame.contains("summarised (threshold)"),
         "{live_frame}"
@@ -654,7 +667,7 @@ fn the_record_range_distinguishes_ids_that_share_a_timestamp_prefix() {
 fn the_meta_card_band_carries_no_all_channel_reset() {
     let mut transcript = replay_compaction(
         "A summary with `code` and **bold** text\n\n- a list item",
-        Some(128_450),
+        None,
         None,
     );
     transcript.toggle_entry_meta(0);

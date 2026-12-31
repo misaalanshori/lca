@@ -159,7 +159,7 @@ impl Chat {
                     Some(cycle) => cycle(forward),
                     None => "model cycling is not available in this host".to_string(),
                 });
-            self.say(crate::state::sanitize_block(&notice));
+            self.say_command_output(crate::state::sanitize_block(&notice));
             return Action::Continue;
         }
         // Ctrl+X Ctrl+E opens the external editor (FR-UI-15).

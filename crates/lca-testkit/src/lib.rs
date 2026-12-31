@@ -140,6 +140,7 @@ pub fn every_turn_event() -> Vec<TurnEvent> {
         TurnEvent::CompactionEnded {
             reason: "manual".to_string(),
             success: true,
+            usage: None,
         },
         TurnEvent::ExtensionEvent {
             extension: "conformance".to_string(),

@@ -139,6 +139,7 @@ fn queue_and_compaction_events_name_their_modes() {
     sink.on_event(TurnEvent::CompactionEnded {
         reason: "threshold".into(),
         success: true,
+        usage: None,
     });
     sink.on_event(TurnEvent::RetryScheduled {
         attempt: 1,

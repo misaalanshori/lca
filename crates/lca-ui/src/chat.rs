@@ -857,17 +857,62 @@ impl Chat {
         self.transcript.push_notice(text);
     }
 
+    /// Say a coalescing status line (gh #402).
+    pub fn say_status(&mut self, key: &str, text: impl Into<String>) {
+        self.transcript.push_status(key, text);
+    }
+
+    /// Say a setting-change notice: the four live changes (model, thinking,
+    /// permission mode, theme) coalesce under their own status key (gh #402).
+    pub(crate) fn say_setting_change(&mut self, key: &str, text: impl Into<String>) {
+        let text = text.into();
+        let status = match key {
+            "provider.model" => Some("model"),
+            "thinking" => Some("thinking"),
+            "permissions.mode" => Some("permission"),
+            "ui.theme" => Some("theme"),
+            _ => None,
+        };
+        match status {
+            Some(status) => self.say_status(status, text),
+            None => self.say(text),
+        }
+    }
+
+    /// Say a command output, coalescing the known live-change notices
+    /// (gh #402) and keeping every other output a plain notice.
+    pub(crate) fn say_command_output(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        let key = if text.starts_with("model for this session:") || text.starts_with("model: ") {
+            Some("model")
+        } else if text.starts_with("thinking:") {
+            Some("thinking")
+        } else if text.starts_with("permissions.mode =") {
+            Some("permission")
+        } else if text.starts_with("ui.theme =") {
+            Some("theme")
+        } else {
+            None
+        };
+        match key {
+            Some(key) => self.say_status(key, text),
+            None => self.say(text),
+        }
+    }
+
     /// The latest transcript notice (gh #239: command results land
     /// in history, so readers — including tests — look them up here
     /// instead of in editor chrome, which no longer carries text).
     pub fn last_notice(&self) -> Option<String> {
-        self.transcript.entries().iter().rev().find_map(|entry| {
-            if let crate::transcript::Entry::Notice(text) = entry {
-                Some(text.clone())
-            } else {
-                None
-            }
-        })
+        self.transcript
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                crate::transcript::Entry::Notice(text) => Some(text.clone()),
+                crate::transcript::Entry::Status { text, .. } => Some(text.clone()),
+                _ => None,
+            })
     }
 
     /// Advance the separator's spinner. Returns `true` when the frame

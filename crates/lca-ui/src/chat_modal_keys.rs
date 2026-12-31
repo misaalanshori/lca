@@ -77,11 +77,13 @@ impl Chat {
             // written until both are confirmed.
             Some("thinking") => self.open_thinking_wizard(),
             _ => {
+                let key = row.as_ref().map(|row| row.key.clone()).unwrap_or_default();
                 if row.as_ref().is_some_and(|row| row.values.is_empty()) {
                     picker.editing = Some(row.map(|row| row.value).unwrap_or_default());
                 } else {
                     let notice = self.cycle_setting(&mut picker, forward);
-                    self.say(crate::state::sanitize_block(&notice));
+                    let notice = crate::state::sanitize_block(&notice);
+                    self.say_setting_change(&key, notice);
                 }
             }
         }
@@ -317,7 +319,8 @@ impl Chat {
                         // E2 + gh #397 §4.3: the commit applies the theme, shows it
                         // on the row **now**, and queues the write behind the frame
                         // - one path, so the theme row cannot lag the picker.
-                        self.choose_setting("ui.theme", Some(name.as_str()));
+                        let notice = self.choose_setting("ui.theme", Some(name.as_str()));
+                        self.say_setting_change("ui.theme", notice);
                         // Gh #397 §4.3: the row shows the commit already (the
                         // `choose_setting` above marked it), so nothing is
                         // re-read here; the flush updates the source column after
@@ -463,7 +466,8 @@ impl Chat {
                         // its default, never a request that ignores it.
                         Some(set) => {
                             let notice = self.with_live_session(|_| set(level.as_deref()));
-                            self.say(crate::state::sanitize_block(&notice));
+                            let notice = crate::state::sanitize_block(&notice);
+                            self.say_command_output(notice);
                         }
                         // A host without the seam behaves as it always did.
                         None => {
@@ -477,10 +481,13 @@ impl Chat {
                             // same queue `/settings` uses (`unset` removes the key),
                             // so the row shows this choice before the file does.
                             self.queue_setting("thinking", level.clone());
-                            self.say(match level {
-                                Some(level) => format!("thinking: {level}"),
-                                None => "thinking: provider default".to_string(),
-                            });
+                            self.say_status(
+                                "thinking",
+                                match level {
+                                    Some(level) => format!("thinking: {level}"),
+                                    None => "thinking: provider default".to_string(),
+                                },
+                            );
                         }
                     }
                     // The `/settings` selector underneath answers with
@@ -550,7 +557,7 @@ impl Chat {
                     for (wizard_key, value) in commits {
                         let Some(value) = value else { continue };
                         let notice = self.choose_setting(&wizard_key, Some(&value));
-                        changed.push(notice);
+                        changed.push((wizard_key, notice));
                     }
                     // Gh #397 §4.3: the steps' values are already on the rows and
                     // their writes are queued, so nothing is re-read here (a read
@@ -563,8 +570,9 @@ impl Chat {
                     if changed.is_empty() {
                         self.say("wizard finished - nothing changed".to_string());
                     } else {
-                        for notice in changed {
-                            self.say(crate::state::sanitize_block(&notice));
+                        for (key, notice) in changed {
+                            let notice = crate::state::sanitize_block(&notice);
+                            self.say_setting_change(&key, notice);
                         }
                     }
                 }
@@ -619,7 +627,8 @@ impl Chat {
                                     Some(buffer.trim()),
                                 )
                             };
-                            self.say(crate::state::sanitize_block(&notice));
+                            let notice = crate::state::sanitize_block(&notice);
+                            self.say_setting_change(&row.key, notice);
                         }
                         // Gh #397 §4.3: no re-read here either - the value is
                         // already on the row and the write is queued, so a read
@@ -1124,7 +1133,7 @@ impl Chat {
                             return Some(Action::Submit);
                         }
                         if silent {
-                            self.say(format!("model: {id}"));
+                            self.say_status("model", format!("model: {id}"));
                         }
                     }
                 }

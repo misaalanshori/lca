@@ -159,10 +159,16 @@ impl ResponsesStream {
                 // Gh #624 §3: the terminal event is honoured - its usage is the
                 // provider's own accounting and wins over anything the deltas
                 // estimated (`Usage::absorb` keeps the later non-zero fields).
-                if let Some(response) = value.get("response")
-                    && let Some(usage) = responses_usage(response)
-                {
-                    out.push(StreamEvent::Usage { usage });
+                if let Some(response) = value.get("response") {
+                    if let Some(usage) = responses_usage(response) {
+                        out.push(StreamEvent::Usage { usage });
+                    }
+                    if let Some(dropped) = removed_reasoning_count(response) {
+                        out.push(StreamEvent::VendorEvent {
+                            kind: lca_protocol::REASONING_DROPPED_KIND.to_string(),
+                            payload: serde_json::json!({"count": dropped}),
+                        });
+                    }
                 }
                 // An **incomplete** response is a cut, not a clean stop: the
                 // issue's row asked for the host to hear it, and the host's
@@ -205,6 +211,22 @@ impl Default for ResponsesStream {
     fn default() -> Self {
         ResponsesStream::new()
     }
+}
+
+/// How many earlier reasoning items the provider reported removing from the
+/// request that produced this response (gh #402), skipping the per-turn
+/// `turn_boundary` reports that every later turn would repeat.
+fn removed_reasoning_count(response: &serde_json::Value) -> Option<u64> {
+    let items = response.get("input_transformations")?.as_array()?;
+    let count = items
+        .iter()
+        .filter(|item| {
+            item.get("type").and_then(|kind| kind.as_str()) == Some("reasoning")
+                && item.get("action").and_then(|action| action.as_str()) == Some("removed")
+                && item.get("reason").and_then(|reason| reason.as_str()) != Some("turn_boundary")
+        })
+        .count() as u64;
+    (count > 0).then_some(count)
 }
 
 /// A top-level `{"error": ...}` frame (outside any response object).

@@ -97,7 +97,9 @@ pub fn turn_event_json(event: &TurnEvent, context: EnvelopeContext) -> Vec<Value
         TurnEvent::CompactionStarted { reason } => {
             vec![json!({ "type": "compaction-start", "reason": reason })]
         }
-        TurnEvent::CompactionEnded { reason, success } => vec![json!({
+        TurnEvent::CompactionEnded {
+            reason, success, ..
+        } => vec![json!({
             "type": "compaction-end",
             "reason": reason,
             "success": success,

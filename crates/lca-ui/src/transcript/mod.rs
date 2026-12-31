@@ -176,6 +176,17 @@ pub enum Entry {
     },
     /// A transient notice (command output, info).
     Notice(String),
+    /// A coalescing status line (gh #402): consecutive statuses with the same
+    /// key replace the last one instead of stacking.
+    Status {
+        /// What changed (model, thinking, permission, theme, ...).
+        key: String,
+        /// The current line for that key.
+        text: String,
+    },
+    /// One muted informational line (gh #402): the cost line after a
+    /// compaction or branch summary.
+    Muted(String),
     /// An error.
     Error(String),
     /// A pre-rendered line from a resumed session (displayed verbatim).
@@ -848,6 +859,32 @@ impl Transcript {
         self.entries.push(Entry::Notice(text.into()));
     }
 
+    /// Append or coalesce a status line (gh #402): when the last entry is a
+    /// status with the same `key`, replace its text in place; otherwise add a
+    /// new line.
+    pub fn push_status(&mut self, key: &str, text: impl Into<String>) {
+        let text = text.into();
+        if let Some(Entry::Status {
+            key: last_key,
+            text: last_text,
+        }) = self.entries.last_mut()
+            && last_key == key
+        {
+            *last_text = text;
+            self.invalidate_last();
+            return;
+        }
+        self.entries.push(Entry::Status {
+            key: key.to_string(),
+            text,
+        });
+    }
+
+    /// Append one muted informational line (gh #402).
+    pub fn push_muted(&mut self, text: impl Into<String>) {
+        self.entries.push(Entry::Muted(text.into()));
+    }
+
     /// Every notice line, oldest first (gh #462: the tab-move refusals are
     /// notices, and a callerasserting one should not have to parse the frame).
     pub fn notices(&self) -> Vec<String> {
@@ -855,6 +892,7 @@ impl Transcript {
             .iter()
             .filter_map(|entry| match entry {
                 Entry::Notice(text) => Some(text.clone()),
+                Entry::Status { text, .. } => Some(text.clone()),
                 _ => None,
             })
             .collect()
@@ -1138,7 +1176,7 @@ mod paint;
 pub use image_blocks::RowStage;
 mod measure;
 pub use measure::image_label;
-pub use meta_card::{Compacted, Custom, MetaCard, MetaKind, skill_block};
+pub use meta_card::{Compacted, Custom, MetaCard, MetaKind, skill_block, usage_cost_line};
 mod nested;
 mod startup_header;
 pub use RowStage as TranscriptStage;

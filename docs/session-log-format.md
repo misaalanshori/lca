@@ -94,7 +94,7 @@ parent's `Model calls: $…` and each child states its own duration. `truncated 
 
 `branch-point` navigates within one log (gh #37): it names the record the branch continues from (`target_id`). Later records chain through it; the ancestry walk treats it as transparent (jumps to the target, never follows a parent of its own - it carries none). Skipped in display reads, carried in audit and exports.
 
-`branch-summary` records what an abandoned path learned (gh #37, pi's `branch_summary` shape): `parent` names the navigation point explicitly, `from_id` the abandoned tip (`None` when the old path was empty), `summary` the lesson. Assembly injects the summary as context where the new branch continues, like a compaction summary. Carried in display reads, audit, and exports.
+`branch-summary` records what an abandoned path learned (gh #37, pi's `branch_summary` shape): `parent` names the navigation point explicitly, `from_id` the abandoned tip (`None` when the old path was empty), `summary` the lesson, and optional `usage` is the summarization call's own usage (gh #402), so its cost line restores on resume. Assembly injects the summary as context where the new branch continues, like a compaction summary. Carried in display reads, audit, and exports.
 
 `session-end` is written on a clean exit. Its absence means the session ended without one, which is normal after a crash and is not an error.
 

@@ -722,6 +722,7 @@ fn role_records() -> Vec<Record> {
         parent: None,
         from_id: Some("r2".to_string()),
         summary: "the abandoned path taught us this".to_string(),
+        usage: None,
     });
     records
 }
@@ -912,6 +913,7 @@ fn a_forked_sessions_export_marks_its_branch_points() {
                 parent: None,
                 from_id: Some("r2".to_string()),
                 summary: "the abandoned path taught us this".to_string(),
+                usage: None,
             },
         )
         .expect("summary");

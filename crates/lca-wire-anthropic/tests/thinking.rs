@@ -173,3 +173,27 @@ fn adaptive_thinking_sends_display_and_binding_controls() {
     assert!(plain.get("output_config").is_none());
     assert!(plain["thinking"].get("budget_tokens").is_none());
 }
+
+// Verifies: gh #402 - Anthropic's input_transformations report of withheld
+// thinking blocks becomes one vendor event with the count.
+#[test]
+fn input_transformations_report_dropped_thinking() {
+    let mut stream = lca_wire_anthropic::AnthropicStream::new();
+    let events = stream.feed(&serde_json::json!({
+        "type": "message_delta",
+        "input_transformations": [
+            {"type": "thinking_dropped", "reason": "prefix_mismatch"},
+            {"type": "thinking_dropped", "reason": "org_mismatch"},
+            {"type": "other"}
+        ]
+    }));
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            lca_protocol::StreamEvent::VendorEvent { kind, payload }
+                if kind == lca_protocol::REASONING_DROPPED_KIND
+                    && payload["count"] == 2
+        )),
+        "the dropped count rides a vendor event: {events:?}"
+    );
+}

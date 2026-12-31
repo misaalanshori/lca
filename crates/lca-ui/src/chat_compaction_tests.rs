@@ -49,6 +49,7 @@ fn a_live_compaction_leaves_a_marker_in_the_transcript() {
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
 
     let after = chat.rendered_frame();
@@ -75,6 +76,7 @@ fn the_marker_names_why_the_compaction_fired() {
         chat.event(lca_protocol::TurnEvent::CompactionEnded {
             reason: reason.to_string(),
             success: true,
+            usage: None,
         });
         let frame = chat.rendered_frame();
         assert!(
@@ -94,12 +96,14 @@ fn a_failed_compaction_renders_distinctly_from_a_successful_one() {
     ok.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
 
     let mut failed = chat();
     failed.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: false,
+        usage: None,
     });
 
     assert_ne!(
@@ -147,6 +151,7 @@ fn the_marker_lands_in_chronological_position() {
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
     chat.event(lca_protocol::TurnEvent::TextDelta("second".to_string()));
 
@@ -174,10 +179,12 @@ fn a_repeated_end_event_does_not_twice_mark_one_compaction() {
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
     let frame = chat.rendered_frame();
     assert_eq!(
@@ -200,6 +207,7 @@ fn a_second_compaction_gets_its_own_marker() {
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "threshold".to_string(),
         success: true,
+        usage: None,
     });
     chat.event(lca_protocol::TurnEvent::TextDelta("between".to_string()));
     // A second compaction, shaped the way `compact_candidate` really emits one:
@@ -211,6 +219,7 @@ fn a_second_compaction_gets_its_own_marker() {
     chat.event(lca_protocol::TurnEvent::CompactionEnded {
         reason: "overflow".to_string(),
         success: true,
+        usage: None,
     });
     let frame = chat.rendered_frame();
     assert_eq!(

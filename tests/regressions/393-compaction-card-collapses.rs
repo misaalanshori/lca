@@ -188,6 +188,7 @@ fn a_branch_summary_is_handled_rather_than_dropped() {
             parent: None,
             from_id: None,
             summary: "BRANCH-TEXT".to_string(),
+            usage: None,
         }],
         None,
     );

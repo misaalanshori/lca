@@ -97,9 +97,11 @@ impl Chat {
                 // A new compaction begins, so the *next* end gets its own row.
                 self.compaction_marked = false;
             }
-            TurnEvent::CompactionEnded { reason, success } => {
-                self.note_live_compaction(&reason, success)
-            }
+            TurnEvent::CompactionEnded {
+                reason,
+                success,
+                usage,
+            } => self.note_live_compaction(&reason, success, usage.as_ref()),
             TurnEvent::TextDelta(delta) => {
                 self.plan_text.push_str(&delta);
                 self.transcript.append_text(&delta);
@@ -264,7 +266,15 @@ impl Chat {
                 // able to find again (`/trust` is the fix, and it may be minutes
                 // later), so it lands in the transcript like a host notice
                 // rather than fading with the toasts.
-                if event == "notice" {
+                if event == "thinking-dropped" {
+                    let count = detail.parse::<u64>().unwrap_or(0);
+                    if count > self.live.dropped_thinking_seen {
+                        self.live.dropped_thinking_seen = count;
+                        self.say(format!(
+                            "the provider dropped thinking from {count} earlier answers"
+                        ));
+                    }
+                } else if event == "notice" {
                     self.say(detail);
                 } else {
                     self.toast(format!("[{extension}] {event}: {detail}"));
@@ -355,7 +365,12 @@ impl Chat {
     /// transcript is the record, and two rows read as two summaries. The
     /// `CompactionStarted` arm clears `compaction_marked` so a *real* second
     /// compaction still gets its own marker.
-    fn note_live_compaction(&mut self, reason: &str, success: bool) {
+    fn note_live_compaction(
+        &mut self,
+        reason: &str,
+        success: bool,
+        usage: Option<&lca_protocol::Usage>,
+    ) {
         if self.compaction_marked {
             return;
         }
@@ -369,5 +384,11 @@ impl Chat {
             .push_meta_card(crate::transcript::MetaCard::compaction(
                 &crate::transcript::Compacted::live(reason, success),
             ));
+        if success
+            && let Some(line) =
+                usage.and_then(|usage| crate::transcript::usage_cost_line("Compaction", usage))
+        {
+            self.transcript.push_muted(line);
+        }
     }
 }

@@ -514,6 +514,9 @@ impl Agent<'_> {
         // Gh #624: the stream was cut mid-call (the truncation the length banner
         // would mis-describe).
         let mut cut_call = false;
+        // Gh #402: the provider reported how many earlier thinking blocks it
+        // withheld from this request; the latest count wins.
+        let mut dropped_thinking: Option<u64> = None;
         let mut usage = Usage::default();
         let mut failure: Option<(String, &'static str, bool)> = None;
         // Gh #45's stream observation buffers the normalized events
@@ -593,7 +596,9 @@ impl Agent<'_> {
                     Some(StreamEvent::VendorEvent { kind, payload }) => {
                         stream_log.push(StreamEvent::VendorEvent { kind: kind.clone(), payload: payload.clone() });
                         note_reasoning_vendor(&mut reasoning, &kind, &payload);
-                        if kind != lca_protocol::THINKING_SIGNATURE_KIND
+                        if kind == lca_protocol::REASONING_DROPPED_KIND {
+                            dropped_thinking = payload.get("count").and_then(|v| v.as_u64());
+                        } else if kind != lca_protocol::THINKING_SIGNATURE_KIND
                             && kind != lca_protocol::THINKING_START_KIND
                         {
                             tracing::debug!(%kind, %payload, "vendor event");
@@ -674,7 +679,9 @@ impl Agent<'_> {
                             StreamEvent::VendorEvent { kind, payload } => {
                                 stream_log.push(StreamEvent::VendorEvent { kind: kind.clone(), payload: payload.clone() });
                                 note_reasoning_vendor(&mut reasoning, &kind, &payload);
-                                if kind != lca_protocol::THINKING_SIGNATURE_KIND
+                                if kind == lca_protocol::REASONING_DROPPED_KIND {
+                                    dropped_thinking = payload.get("count").and_then(|v| v.as_u64());
+                                } else if kind != lca_protocol::THINKING_SIGNATURE_KIND
                                     && kind != lca_protocol::THINKING_START_KIND
                                 {
                                     tracing::debug!(%kind, %payload, "vendor event");
@@ -753,6 +760,7 @@ impl Agent<'_> {
                 usage,
                 truncated,
                 cut_call,
+                dropped_thinking,
             }),
             committed,
             accepted,

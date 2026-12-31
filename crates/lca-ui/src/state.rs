@@ -207,16 +207,17 @@ pub enum BugSummaryState {
 /// is a meta event - the wall gh #393 was filed about - and belongs in the transcript
 /// folded, exactly as a turn-driven compaction's marker does. A failure is a refusal
 /// to act, which the dock states once and the transcript does not keep.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CompactOutcome {
-    /// The summary the run wrote: a card, with the prose behind the fold.
-    Summary(String),
+    /// The summary the run wrote: a card, with the prose behind the fold, plus
+    /// the summarization call's own usage for the cost line (gh #402).
+    Summary(String, Option<lca_protocol::Usage>),
     /// Why nothing was written; the dock line, because it asks the reader to act.
     Failed(String),
 }
 
 /// The background compaction's state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum CompactState {
     /// Nothing in flight.
     #[default]

@@ -38,6 +38,12 @@ pub const THINKING_SIGNATURE_KIND: &str = "thinking-signature";
 /// A provider that never sends the kind keeps the old single-run behavior.
 pub const THINKING_START_KIND: &str = "thinking-start";
 
+/// The vendor-event kind a provider kit uses when the vendor reported that
+/// earlier thinking blocks were withheld from the request (gh #402): payload
+/// `{"count": n}`. The host paints one line and suppresses repeats until the
+/// count grows.
+pub const REASONING_DROPPED_KIND: &str = "reasoning-dropped";
+
 /// The vendor-event kind a guest uses to replace a tool call's arguments (gh
 /// #624) with `{"call_id": ..., "arguments": ...}`.
 ///

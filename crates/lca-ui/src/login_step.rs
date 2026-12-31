@@ -306,7 +306,7 @@ impl crate::chat::Chat {
             self.say(trail);
         }
         if let Some(message) = message {
-            self.say(message);
+            self.say_command_output(message);
         }
     }
 }

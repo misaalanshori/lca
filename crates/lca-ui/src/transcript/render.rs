@@ -178,8 +178,15 @@ pub(super) fn render_entry(
             );
             0
         }
-        Entry::Notice(text) => {
+        Entry::Notice(text) | Entry::Status { text, .. } => {
             render_custom(text, width, theme, out);
+            0
+        }
+        Entry::Muted(text) => {
+            out.extend(wrap_text_with_ansi(
+                &(theme.role(Role::Muted))(text),
+                width as usize,
+            ));
             0
         }
         // Gh #393: the collapsed card. `expanded` is the per-entry override over

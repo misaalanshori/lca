@@ -355,6 +355,30 @@ impl Compacted {
     }
 }
 
+/// One muted cost line for a compaction or branch summary (gh #402), from the
+/// call's own usage record: tokens billed, and the cost when the provider
+/// reported a non-zero price.
+///
+/// `None` when the usage record is absent or says nothing (no tokens and no
+/// cost), so an old log or a mechanical strategy adds no invented zero line.
+#[must_use]
+pub fn usage_cost_line(label: &str, usage: &lca_protocol::Usage) -> Option<String> {
+    let tokens =
+        usage.input + usage.output + usage.cache_read + usage.cache_write + usage.cache_write_1h;
+    if tokens == 0 && usage.cost == 0.0 {
+        return None;
+    }
+    let cost = if usage.cost > 0.0 {
+        format!(" (~{})", lca_protocol::format_cost(usage.cost))
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{label}: {} tokens billed{cost}",
+        group_thousands(tokens)
+    ))
+}
+
 /// The headline's first clause: pi's token sentence when the record knows the count,
 /// this tree's verb when it does not.
 ///

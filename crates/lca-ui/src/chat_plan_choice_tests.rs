@@ -326,7 +326,7 @@ fn clear_context_first_keeps_the_plan_across_compaction() {
     // The compaction ends (the host's poll hands over `Done`): the queued
     // prompt becomes the execution turn, and the plan is still tracked.
     *state.lock().unwrap_or_else(|p| p.into_inner()) = CompactState::Done(
-        crate::state::CompactOutcome::Summary("the summary".to_string()),
+        crate::state::CompactOutcome::Summary("the summary".to_string(), None),
     );
     assert!(chat.poll_compact(), "the end is a repaint");
     let submitted = chat.take_submitted().expect("the execution turn starts");

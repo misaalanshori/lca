@@ -204,7 +204,7 @@ fn the_compaction_end_event_routes_to_the_marker() {
     ))
     .expect("the event applier is readable");
     let arm = source
-        .find("TurnEvent::CompactionEnded { reason, success }")
+        .find("TurnEvent::CompactionEnded {")
         .expect("`CompactionEnded` has its own arm, not the no-op group");
     let tail = &source[arm..];
     let end = tail.find("TurnEvent::TextDelta").unwrap_or(tail.len());

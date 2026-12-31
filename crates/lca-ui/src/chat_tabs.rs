@@ -147,6 +147,9 @@ pub struct TabState {
     /// The current assistant message's reasoning, for the same fold: models
     /// that reason at length draft the plan and the marker there.
     pub plan_reasoning: String,
+    /// The highest dropped-thinking count the provider reported for this
+    /// session (gh #402): repeats do not repeat the line.
+    pub dropped_thinking_seen: u64,
     /// Messages parked while **this tab's** compaction runs (gh #401, pi's
     /// `compactionQueuedMessages`): a compaction is a model round-trip that owns
     /// the session, so a submit during it cannot start a turn - but refusing
@@ -183,6 +186,7 @@ impl Default for TabState {
             turn_error_painted: false,
             plan_text: String::new(),
             plan_reasoning: String::new(),
+            dropped_thinking_seen: 0,
             compaction_queued: Vec::new(),
         }
     }

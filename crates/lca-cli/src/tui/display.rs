@@ -147,13 +147,17 @@ pub(crate) fn session_stats(store: &SessionStore, session: &Session) -> String {
     let mut cache_read = 0u64;
     let mut cache_write = 0u64;
     let mut cost = 0.0f64;
-    // FR-UI-19: tokens per model, keyed by `provider/model`.
-    let mut per_model: std::collections::BTreeMap<String, (u64, u64)> =
+    // FR-UI-19: tokens per model, keyed by `provider/model`; gh #402 adds each
+    // model's wasted cache tokens and their cost from the recorded misses.
+    let mut per_model: std::collections::BTreeMap<String, (u64, u64, u64, f64)> =
+        std::collections::BTreeMap::new();
+    let mut record_model: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
     for record in &read.records {
         match record {
             Record::User { .. } => messages += 1,
             Record::Assistant {
+                id,
                 model,
                 provider,
                 usage,
@@ -166,9 +170,9 @@ pub(crate) fn session_stats(store: &SessionStore, session: &Session) -> String {
                     cache_read += usage.cache_read;
                     cache_write += usage.cache_write;
                     cost += usage.cost;
-                    let entry = per_model
-                        .entry(model_label_for(provider.as_deref(), model.as_deref()))
-                        .or_insert((0, 0));
+                    let label = model_label_for(provider.as_deref(), model.as_deref());
+                    record_model.insert(id.clone(), label.clone());
+                    let entry = per_model.entry(label).or_insert((0, 0, 0, 0.0));
                     // Cache reads/writes are billed as input on most
                     // endpoints, so they count toward the input side.
                     entry.0 += usage.input + usage.cache_read + usage.cache_write;
@@ -176,6 +180,13 @@ pub(crate) fn session_stats(store: &SessionStore, session: &Session) -> String {
                 }
             }
             _ => {}
+        }
+    }
+    for miss in lca_session::collect_cache_misses(&read.records, 1024) {
+        if let Some(label) = record_model.get(&miss.record_id) {
+            let entry = per_model.entry(label.clone()).or_insert((0, 0, 0, 0.0));
+            entry.2 += miss.missed_tokens;
+            entry.3 += miss.missed_cost;
         }
     }
     // Gh #42: refresh usage counts toward session totals (pi's
@@ -195,7 +206,7 @@ pub(crate) fn session_stats(store: &SessionStore, session: &Session) -> String {
             cost += usage.cost;
             let entry = per_model
                 .entry(model_label_for(provider.as_deref(), model.as_deref()))
-                .or_insert((0, 0));
+                .or_insert((0, 0, 0, 0.0));
             entry.0 += usage.input + usage.cache_read + usage.cache_write;
             entry.1 += usage.output;
         }
@@ -218,7 +229,14 @@ pub(crate) fn session_stats(store: &SessionStore, session: &Session) -> String {
     let per_model_part = if per_model.len() > 1 {
         let parts: Vec<String> = per_model
             .iter()
-            .map(|(model, (i, o))| format!("{model}: in {i}, out {o}"))
+            .map(|(model, (i, o, waste_tokens, waste_cost))| {
+                let cost = if *waste_cost > 0.0 {
+                    format!(" (${waste_cost:.4})")
+                } else {
+                    String::new()
+                };
+                format!("{model}: in {i}, out {o}, waste {waste_tokens} tokens{cost}")
+            })
             .collect();
         format!("; by model: {}", parts.join("; "))
     } else {
@@ -866,6 +884,75 @@ mod tests {
         assert!(
             text.contains("$12.5000") && !text.contains("$12.5001"),
             "the unpriced record adds tokens, not cost: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: gh #402 - `/session` breaks the by-model table down with each
+    // model's wasted cache tokens and their cost from the recorded misses.
+    #[test]
+    fn the_session_model_table_reports_wasted_cache_tokens_and_cost() {
+        let root = lca_testkit::scratch_path("lca-stats-model-waste");
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let store = SessionStore::new(root.join("data"));
+        let session = store.create_session(&project, "test").expect("session");
+        let assistant = |id: &str, ts: u64, model: &str, usage: lca_protocol::Usage| {
+            lca_protocol::Record::Assistant {
+                v: lca_protocol::FORMAT_VERSION,
+                ts,
+                id: id.to_string(),
+                parent: None,
+                content: Vec::new(),
+                reasoning: None,
+                reasoning_signature: None,
+                provider_thinking_level: None,
+                model: Some(model.to_string()),
+                provider: Some("test".to_string()),
+                usage: Some(usage),
+            }
+        };
+        store
+            .append(
+                &session,
+                assistant(
+                    "a1",
+                    1,
+                    "one",
+                    lca_protocol::Usage {
+                        input: 100,
+                        cache_write: 50_000,
+                        cost_cache_write: 0.0,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .expect("append a1");
+        store
+            .append(
+                &session,
+                assistant(
+                    "a2",
+                    2,
+                    "two",
+                    lca_protocol::Usage {
+                        input: 50_000,
+                        cost: 0.02,
+                        cost_input: 0.02,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .expect("append a2");
+        let text = session_stats(&store, &session);
+        assert!(
+            text.contains("test/one: in 50100, out 0, waste 0 tokens"),
+            "first model row:\n{text}"
+        );
+        assert!(
+            text.contains("test/two: in 50000, out 0, waste 50000 tokens ($0.0200)"),
+            "second model row carries waste tokens and cost:\n{text}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -68,6 +68,9 @@ pub(super) struct CallResponse {
     /// The provider reported that it hit its output-token limit (gh #390 gap 1),
     /// so this response is a prefix of what the model was producing.
     pub(super) truncated: bool,
+    /// How many earlier thinking blocks the provider reported dropping from
+    /// this request (gh #402), when it reported any.
+    pub(super) dropped_thinking: Option<u64>,
     /// The stream was cut with a tool call still open (gh #624), so this response
     /// is a prefix too - but by a broken transport, not by the model's budget.
     ///

@@ -537,6 +537,10 @@ pub enum Record {
         from_id: Option<String>,
         /// The summary text.
         summary: String,
+        /// Usage of the summarization call, when the strategy made one
+        /// (gh #402): the cost line after a branch card reads this record.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
     },
     /// Written on a clean exit; absence is normal after a crash.
     SessionEnd {
@@ -591,6 +595,6 @@ mod methods;
 pub use kind::RecordKind;
 pub use methods::{
     COMPACT_INSTRUCTIONS_TYPE, PREVIOUS_SUMMARY_TYPE, branch_point_record, branch_summary_record,
-    context_edit_record, custom_record, is_compact_instructions, is_previous_summary, label_record,
-    session_info_record, tool_call_record, usage_record,
+    branch_summary_record_with_usage, context_edit_record, custom_record, is_compact_instructions,
+    is_previous_summary, label_record, session_info_record, tool_call_record, usage_record,
 };

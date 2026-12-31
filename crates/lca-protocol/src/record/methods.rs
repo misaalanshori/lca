@@ -3,6 +3,7 @@
 //! into gate 11's ceiling).
 
 use crate::tool::ToolCall;
+use crate::usage::Usage;
 
 use super::{FORMAT_VERSION, Record, RecordKind, ToolSource};
 
@@ -344,6 +345,19 @@ pub fn branch_summary_record(
     from_id: Option<&str>,
     summary: &str,
 ) -> Record {
+    branch_summary_record_with_usage(ts, id, parent, from_id, summary, None)
+}
+
+/// [`branch_summary_record`] carrying the summarization call's usage (gh #402),
+/// so a resume can paint the same cost line the live session did.
+pub fn branch_summary_record_with_usage(
+    ts: u64,
+    id: impl Into<String>,
+    parent: &str,
+    from_id: Option<&str>,
+    summary: &str,
+    usage: Option<Usage>,
+) -> Record {
     Record::BranchSummary {
         v: FORMAT_VERSION,
         ts,
@@ -351,6 +365,7 @@ pub fn branch_summary_record(
         parent: Some(parent.to_string()),
         from_id: from_id.map(str::to_string),
         summary: summary.to_string(),
+        usage,
     }
 }
 

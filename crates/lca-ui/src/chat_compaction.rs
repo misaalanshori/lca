@@ -63,7 +63,7 @@ impl Chat {
                 self.compacting_tab = None;
                 // Gh #369: the resting badge follows the compaction outcome.
                 self.compaction_settled =
-                    Some(matches!(outcome, crate::state::CompactOutcome::Summary(_)));
+                    Some(matches!(outcome, crate::state::CompactOutcome::Summary(..)));
                 // Gh #635: the summary card, the refusal, and the queue flush
                 // all land on the tab that started the compaction. Session 0's
                 // summary used to be painted into Tab 1's transcript.
@@ -91,15 +91,21 @@ impl Chat {
 
     /// Paint one compaction outcome into the **live** transcript (gh #635).
     fn paint_compaction_outcome(&mut self, outcome: crate::state::CompactOutcome) {
-        let succeeded = matches!(outcome, crate::state::CompactOutcome::Summary(_));
+        let succeeded = matches!(outcome, crate::state::CompactOutcome::Summary(..));
         match outcome {
             // Gh #393: the summary is a meta event, so it is painted as the
             // folded card every other meta event gets - the manual path used to
             // dump it into the dock, which is the wall this issue was filed
             // about, one channel over. pi paints the same card here.
-            crate::state::CompactOutcome::Summary(summary) => {
+            crate::state::CompactOutcome::Summary(summary, usage) => {
                 self.transcript
                     .push_meta_card(MetaCard::compaction(&Compacted::manual(&summary)));
+                if let Some(line) = usage
+                    .as_ref()
+                    .and_then(|usage| crate::transcript::usage_cost_line("Compaction", usage))
+                {
+                    self.transcript.push_muted(line);
+                }
             }
             // A failure is a refusal to act, not history: the dock says it once,
             // where the reader is looking.

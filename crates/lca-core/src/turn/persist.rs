@@ -190,6 +190,13 @@ impl Agent<'_> {
         }
         sink.on_event(TurnEvent::MessageEnded { role: "assistant" });
         sink.on_event(TurnEvent::Usage(response.usage.clone()));
+        if let Some(count) = response.dropped_thinking {
+            sink.on_event(TurnEvent::ExtensionEvent {
+                extension: "provider".to_string(),
+                event: "thinking-dropped".to_string(),
+                detail: count.to_string(),
+            });
+        }
         TurnStep::Continue(())
     }
 

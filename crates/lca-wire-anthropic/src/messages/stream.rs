@@ -53,6 +53,15 @@ impl AnthropicStream {
         let Some(event_type) = value.get("type").and_then(|kind| kind.as_str()) else {
             return out;
         };
+        let transformations = value
+            .pointer("/message/input_transformations")
+            .or_else(|| value.get("input_transformations"));
+        if let Some(dropped) = dropped_thinking_count(transformations) {
+            out.push(StreamEvent::VendorEvent {
+                kind: lca_protocol::REASONING_DROPPED_KIND.to_string(),
+                payload: serde_json::json!({"count": dropped}),
+            });
+        }
         match event_type {
             "message_start" => {
                 if let Some(message) = value.get("message")
@@ -302,6 +311,17 @@ impl Default for AnthropicStream {
     fn default() -> Self {
         AnthropicStream::new()
     }
+}
+
+/// How many transformations in an Anthropic `input_transformations` list
+/// withheld a thinking block (gh #402).
+fn dropped_thinking_count(transformations: Option<&serde_json::Value>) -> Option<u64> {
+    let items = transformations?.as_array()?;
+    let count = items
+        .iter()
+        .filter(|item| item.get("type").and_then(|kind| kind.as_str()) == Some("thinking_dropped"))
+        .count() as u64;
+    (count > 0).then_some(count)
 }
 
 /// The token counts off a `message_start` message object, including

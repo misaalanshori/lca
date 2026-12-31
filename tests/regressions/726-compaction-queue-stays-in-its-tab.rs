@@ -200,7 +200,10 @@ fn a_prompt_typed_beside_another_tabs_compaction_stays_in_its_own_tab() {
         Some(("prompt in tab two".to_string(), 1)),
         "the prompt belongs to tab 1 and starts at once"
     );
-    f.finish_compaction(CompactOutcome::Summary("summary for tab zero".to_string()));
+    f.finish_compaction(CompactOutcome::Summary(
+        "summary for tab zero".to_string(),
+        None,
+    ));
     assert_eq!(
         f.chat.submitted_for_test().map(|(text, _)| text),
         Some("prompt in tab two".to_string()),
@@ -269,7 +272,7 @@ fn a_prompt_typed_in_the_compacting_tab_waits_for_it() {
         "the dock says it is queued: {:?}",
         f.chat.notice_log()
     );
-    f.finish_compaction(CompactOutcome::Summary("summary".to_string()));
+    f.finish_compaction(CompactOutcome::Summary("summary".to_string(), None));
     assert_eq!(
         f.chat.submitted_for_test(),
         Some(("wait for tab zero".to_string(), 0)),
@@ -288,7 +291,7 @@ fn a_prompt_typed_in_the_compacting_tab_waits_for_it() {
         None,
         "tab 0's compaction parks its prompt even while tab 1 runs"
     );
-    f.finish_compaction(CompactOutcome::Summary("summary".to_string()));
+    f.finish_compaction(CompactOutcome::Summary("summary".to_string(), None));
     assert!(
         f.chat
             .visible_pending_texts()

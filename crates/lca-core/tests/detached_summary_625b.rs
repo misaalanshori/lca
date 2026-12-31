@@ -70,6 +70,7 @@ impl Provider for SummarizesMidTurn {
                         parent: None,
                         from_id: Some(anchor.clone()),
                         summary: "the abandoned path learned X".to_string(),
+                        usage: None,
                     },
                 )
                 .expect("branch summary");
@@ -305,6 +306,7 @@ fn a_mid_turn_compaction_continues_the_chain_but_a_summary_does_not() {
                 parent: None,
                 from_id: Some("u-turn".to_string()),
                 summary: "abandoned".to_string(),
+                usage: None,
             },
         )
         .expect("summary");

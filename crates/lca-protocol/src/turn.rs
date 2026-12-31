@@ -213,6 +213,8 @@ pub enum TurnEvent {
         reason: String,
         /// Whether a summary record was written.
         success: bool,
+        /// The summarization call's own usage, when a call was made (gh #402).
+        usage: Option<Usage>,
     },
     /// An error surfaced to the interface (headless `error` envelope).
     Error {

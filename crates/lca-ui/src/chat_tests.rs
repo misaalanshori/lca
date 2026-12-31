@@ -1198,3 +1198,7 @@ mod composer_tests;
 #[cfg(test)]
 #[path = "chat_dialog_gap_398_tests.rs"]
 mod dialog_gap_398_tests;
+
+#[cfg(test)]
+#[path = "chat_status_tests.rs"]
+mod status_tests;

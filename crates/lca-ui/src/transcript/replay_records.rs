@@ -237,13 +237,24 @@ impl Transcript {
                         None,
                         tokens,
                     )));
+                    if let Some(line) = usage
+                        .as_ref()
+                        .and_then(|usage| super::meta_card::usage_cost_line("Compaction", usage))
+                    {
+                        self.push_muted(line);
+                    }
                 }
                 // Gh #393 gap 2: a branch summary is the same wall-of-text
                 // problem in a different record. Before this it rendered
                 // **nowhere** - `BranchSummary` fell into the `_ => {}` arm below,
                 // so a resumed fork silently lost the text that explained it.
-                Record::BranchSummary { summary, .. } => {
+                Record::BranchSummary { summary, usage, .. } => {
                     self.push_meta_card(MetaCard::branch(summary));
+                    if let Some(line) = usage.as_ref().and_then(|usage| {
+                        super::meta_card::usage_cost_line("Branch summary", usage)
+                    }) {
+                        self.push_muted(line);
+                    }
                 }
                 // Gh #393 gap 3: an extension's injected message, when it asked to be
                 // shown. `display: false` is the record's own contract - the model

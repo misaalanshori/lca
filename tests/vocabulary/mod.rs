@@ -202,6 +202,7 @@ fn every_record() -> Vec<Record> {
             parent: Some("a".into()),
             from_id: Some("z".into()),
             summary: "tried X".into(),
+            usage: None,
         },
     ]
 }

@@ -159,7 +159,9 @@ invocation and an extension's own message are all prose you have already watched
 happen, so each one is a card that names itself in one line — `[compaction] Compacted
 from 128,450 tokens via llm (ctrl+o to expand)` — instead of a wall in the transcript.
 `ctrl+o` opens every card at once (it is the key that already expands a tool card's
-output), and clicking anywhere on one card opens just that one. The prose is the record
+output), and clicking anywhere on one card opens just that one. A compaction or
+branch summary with a usage record also adds one muted line underneath with its
+tokens and cost, and that line returns on `/resume`. The prose is the record
 you already have: a compaction's summary is still in the session log, reached through the
 card, and a skill's instructions still reach the model in full — only the view folds.
 Folded is not hidden: the line names the kind, the strategy that produced it, the record

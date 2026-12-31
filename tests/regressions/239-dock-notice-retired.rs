@@ -120,6 +120,7 @@ fn compaction_summary_lands_in_the_transcript() {
     );
     *state.lock().unwrap() = lca_ui::CompactState::Done(lca_ui::CompactOutcome::Summary(
         "42 tokens were summarised".to_string(),
+        None,
     ));
     assert!(chat.poll_compact(), "the summary repaints");
     let frame = chat

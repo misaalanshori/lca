@@ -118,7 +118,7 @@ fn compaction_and_shell_runs_report_working_and_drive_progress() {
     assert!(term.progress());
 
     *state.lock().unwrap_or_else(|p| p.into_inner()) =
-        CompactState::Done(CompactOutcome::Summary("summary".to_string()));
+        CompactState::Done(CompactOutcome::Summary("summary".to_string(), None));
     assert!(turns.poll_compact(&mut chat), "the run finishes");
     turns.sync_program_status(&chat, &mut term);
     let out = term.take_output();
@@ -186,7 +186,7 @@ fn a_finished_compaction_settles_the_badge_to_done_or_error() {
         );
 
         *state.lock().unwrap_or_else(|p| p.into_inner()) = CompactState::Done(if summary {
-            CompactOutcome::Summary("the summary".to_string())
+            CompactOutcome::Summary("the summary".to_string(), None)
         } else {
             CompactOutcome::Failed("nothing was compacted: refused".to_string())
         });

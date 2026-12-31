@@ -318,6 +318,7 @@ fn sample_records() -> Vec<(Record, &'static str)> {
                 parent: Some("a".into()),
                 from_id: Some("z".into()),
                 summary: "tried X".into(),
+                usage: None,
             },
             "branch-summary",
         ),

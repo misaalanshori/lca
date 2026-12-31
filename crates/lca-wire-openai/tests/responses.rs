@@ -356,3 +356,29 @@ fn the_terminal_usage_wins() {
     assert_eq!(usage.input, 40, "the last word wins");
     assert_eq!(usage.output, 9);
 }
+
+// Verifies: gh #402 - OpenAI's terminal input_transformations report of removed
+// reasoning items becomes a vendor event, skipping turn-boundary noise.
+#[test]
+fn input_transformations_report_removed_reasoning() {
+    let mut stream = ResponsesStream::new();
+    let events = stream.feed(&serde_json::json!({
+        "type": "response.completed",
+        "response": {
+            "input_transformations": [
+                {"type": "reasoning", "action": "removed", "reason": "prefix_mismatch"},
+                {"type": "reasoning", "action": "removed", "reason": "turn_boundary"},
+                {"type": "reasoning", "action": "removed", "reason": "other_org"}
+            ]
+        }
+    }));
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            lca_protocol::StreamEvent::VendorEvent { kind, payload }
+                if kind == lca_protocol::REASONING_DROPPED_KIND
+                    && payload["count"] == 2
+        )),
+        "two real removals count; turn_boundary is ignored: {events:?}"
+    );
+}

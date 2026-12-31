@@ -182,7 +182,8 @@ impl Chat {
             applied += 1;
             match effect {
                 CommandEffect::ShowWidget(text) => {
-                    self.say(crate::state::sanitize_block(&text));
+                    let text = crate::state::sanitize_block(&text);
+                    self.say_command_output(text);
                 }
                 CommandEffect::AttachImage {
                     media_type,

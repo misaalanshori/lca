@@ -73,13 +73,14 @@ pub use provider::{
 pub use record::{
     COMPACT_INSTRUCTIONS_TYPE, FORMAT_VERSION, NestedCallRecord, PREVIOUS_SUMMARY_TYPE,
     PermissionDecision, Record, RecordKind, ToolSource, branch_point_record, branch_summary_record,
-    is_compact_instructions, is_previous_summary, session_info_record,
+    branch_summary_record_with_usage, is_compact_instructions, is_previous_summary,
+    session_info_record,
 };
 pub use response_guard::ResponseGuard;
 pub use retry_after::{append_retry_after, requested_delay};
 pub use stream::{
-    StreamEvent, THINKING_SIGNATURE_KIND, THINKING_START_KIND, TOOL_CALL_ARGS_REPLACE_KIND,
-    TRUNCATED_KIND,
+    REASONING_DROPPED_KIND, StreamEvent, THINKING_SIGNATURE_KIND, THINKING_START_KIND,
+    TOOL_CALL_ARGS_REPLACE_KIND, TRUNCATED_KIND,
 };
 pub use stream_failure::{AttemptFailure, StreamFailure};
 pub use tool::{

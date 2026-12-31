@@ -612,8 +612,10 @@ fn a_background_compaction_drives_the_working_state() {
 
     // The summary lands: gh #393 paints it as the folded card every other meta event
     // gets, not as a dock line carrying the whole summary (the wall, one channel over).
-    *state.lock().unwrap() =
-        CompactState::Done(crate::CompactOutcome::Summary("THE-SUMMARY".to_string()));
+    *state.lock().unwrap() = CompactState::Done(crate::CompactOutcome::Summary(
+        "THE-SUMMARY".to_string(),
+        None,
+    ));
     assert!(chat.poll_compact());
     assert_eq!(chat.separator.state(), &crate::SeparatorState::Idle);
     let frame = chat

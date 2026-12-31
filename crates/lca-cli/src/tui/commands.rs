@@ -215,6 +215,8 @@ impl Ui {
                 let state = self.compact_state.clone();
                 let store = self.store.clone();
                 let session = self.session();
+                let usage_store = self.store.clone();
+                let usage_session = session.clone();
                 let live = crate::lock(&self.live).agent_config.clone();
                 let extensions = live.extensions.clone();
                 let backend = live.completion_backend.clone();
@@ -235,7 +237,20 @@ impl Ui {
                         system_prompt,
                         instructions,
                     ) {
-                        Ok(summary) => lca_ui::CompactOutcome::Summary(summary),
+                        Ok(summary) => {
+                            let usage = usage_store
+                                .resolved(&usage_session, lca_session::ViewMode::Display)
+                                .ok()
+                                .and_then(|read| {
+                                    read.records.iter().rev().find_map(|record| match record {
+                                        lca_protocol::Record::Compaction { usage, .. } => {
+                                            usage.clone()
+                                        }
+                                        _ => None,
+                                    })
+                                });
+                            lca_ui::CompactOutcome::Summary(summary, usage)
+                        }
                         Err(detail) => lca_ui::CompactOutcome::Failed(format!(
                             "nothing was compacted: {detail}"
                         )),

@@ -136,6 +136,7 @@ pub(super) async fn compact_candidate(request: CompactRequest<'_>) -> Result<Str
             sink.on_event(TurnEvent::CompactionEnded {
                 reason: reason.to_string(),
                 success: false,
+                usage: None,
             });
             sink.on_event(TurnEvent::ExtensionEvent {
                 extension: strategy.name().to_string(),
@@ -198,7 +199,7 @@ pub(super) async fn compact_candidate(request: CompactRequest<'_>) -> Result<Str
             first_kept_id,
             summary: summary.clone(),
             strategy: strategy.name().to_string(),
-            usage,
+            usage: usage.clone(),
             read_files: meta.read_files,
             modified_files: meta.modified_files,
             system_prompt: meta.system_prompt,
@@ -213,12 +214,14 @@ pub(super) async fn compact_candidate(request: CompactRequest<'_>) -> Result<Str
         sink.on_event(TurnEvent::CompactionEnded {
             reason: reason.to_string(),
             success: false,
+            usage: None,
         });
         return Err(detail);
     }
     sink.on_event(TurnEvent::CompactionEnded {
         reason: reason.to_string(),
         success: true,
+        usage: usage.clone(),
     });
     Ok(summary)
 }
@@ -315,9 +318,9 @@ pub fn summarize_branch_now(
         // provider that answered with an error after billing, a strategy that gave up
         // mid-stream). Leaving the cell occupied made the next `/compact` fold this
         // call's tokens into its own totals, which is the #49 per-call-drain class.
-        if let Some(backend) = completion_backend.as_ref() {
-            let _ = backend.take_usage();
-        }
+        let usage = completion_backend
+            .as_ref()
+            .and_then(|backend| backend.take_usage());
         let summary = summary.map_err(|err| {
             format!(
                 "the branch summary failed in strategy `{}`: {err}",
@@ -328,7 +331,7 @@ pub fn summarize_branch_now(
             return Err("the branch summary came back empty; nothing was recorded".to_string());
         }
         store
-            .summarize_branch(&session, &record_id, summary.trim())
+            .summarize_branch_with_usage(&session, &record_id, summary.trim(), usage)
             .map_err(|err| format!("cannot write the branch summary record: {err}"))?;
         Ok(summary.trim().to_string())
     })
