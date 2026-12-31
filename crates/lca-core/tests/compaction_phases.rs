@@ -435,6 +435,7 @@ fn file_lists_union_across_two_compactions() {
         h.config.extensions.clone(),
         h.config.completion_backend.clone(),
         Some("prompt".to_string()),
+        None,
     )
     .expect("first compaction runs");
     store.append(&session, user("u2")).expect("append");
@@ -447,6 +448,7 @@ fn file_lists_union_across_two_compactions() {
         h.config.extensions.clone(),
         h.config.completion_backend.clone(),
         Some("prompt".to_string()),
+        None,
     )
     .expect("second compaction runs");
     let records = store
@@ -537,6 +539,7 @@ fn checkpoint_records_and_detects_a_move() {
             h.config.extensions.clone(),
             h.config.completion_backend.clone(),
             prompt,
+            None,
         )
         .expect("compaction runs")
     };
@@ -624,6 +627,7 @@ fn manual_compaction_anchors_its_own_id() {
         session.clone(),
         h.config.extensions.clone(),
         h.config.completion_backend.clone(),
+        None,
         None,
     )
     .expect("compaction runs");
@@ -943,5 +947,153 @@ async fn split_usage_still_crosses_the_compaction_threshold() {
             .iter()
             .any(|record| matches!(record, Record::Compaction { .. })),
         "the threshold compaction wrote its record"
+    );
+}
+
+// ---- audit batch 2: gh #36 instructions + gh #45 manual compaction hooks ----
+
+use common::compact_audit::{
+    FailingCompact, RecordingHook, compact_with, default_fixture, manual_fixture, summary_request,
+};
+
+// Verifies: gh #36 - `/compact focus on X` reaches the summary request as
+// the instruction line and leaves no compact-instructions record in the log;
+// without instructions the request is byte-for-byte the unchanged shape.
+#[test]
+fn manual_compaction_instructions_reach_the_summary_request_and_never_the_log() {
+    let focused = FakeProvider::builder()
+        .turn(|t| t.text("FOCUSED SUMMARY").usage(fake_usage(10, 2, 0, 0)))
+        .build();
+    let f = default_fixture("instructions-focus", focused);
+    compact_with(&f, Some("  focus on the API design  ")).expect("focused compaction runs");
+    let prompted = summary_request(&f.provider);
+    assert!(
+        prompted.contains("The user asked to keep in particular: focus on the API design"),
+        "the focused summary request carries the instruction: {prompted}"
+    );
+    assert!(
+        !prompted.contains("custom: [custom]"),
+        "the instructions marker is not rendered as an unknown excerpt: {prompted}"
+    );
+    let read = f
+        .store
+        .read_with(&f.session, ViewMode::Audit)
+        .expect("read")
+        .records;
+    assert!(
+        !read.iter().any(|record| matches!(
+            record,
+            Record::Custom { custom_type, .. }
+                if custom_type == lca_protocol::COMPACT_INSTRUCTIONS_TYPE
+        )),
+        "the instructions marker never lands in the session log"
+    );
+
+    let plain = FakeProvider::builder()
+        .turn(|t| t.text("PLAIN SUMMARY").usage(fake_usage(10, 2, 0, 0)))
+        .build();
+    let p = default_fixture("instructions-plain", plain);
+    compact_with(&p, None).expect("plain compaction runs");
+    let baseline = summary_request(&p.provider);
+    assert!(
+        !baseline.contains("The user asked to keep in particular")
+            && !baseline.contains("compact-instructions")
+            && !baseline.contains("custom: [custom]"),
+        "without instructions the request has no marker or instruction text: {baseline}"
+    );
+    assert_eq!(
+        prompted.replacen(
+            "The user asked to keep in particular: focus on the API design\n",
+            "",
+            1
+        ),
+        baseline,
+        "the instruction line is the only difference from the unchanged request"
+    );
+}
+
+// Verifies: gh #45 - a manual `/compact` asks `session_before_compact` with
+// `manual`, returns the veto reason, writes no compaction record, and tells
+// `session_compact_failed` about the veto with no error.
+#[test]
+fn a_manual_compaction_veto_returns_the_reason_writes_nothing_and_reports_it() {
+    let failures = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(SeeingDouble {
+        calls: calls.clone(),
+        saw_previous: Arc::new(Mutex::new(Vec::new())),
+    }));
+    registry.register(Arc::new(RecordingHook {
+        deny: Some("vetoed for the journey"),
+        failures: failures.clone(),
+    }));
+    let (store, session, h) = manual_fixture("manual-veto", registry);
+    let err = lca_core::compact_now(
+        store.clone(),
+        session.clone(),
+        h.config.extensions.clone(),
+        h.config.completion_backend.clone(),
+        None,
+        None,
+    )
+    .expect_err("veto refuses the compaction");
+    assert!(
+        err.contains("compaction vetoed: vetoed for the journey"),
+        "the refusal names the veto: {err}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "strategy never ran");
+    let read = store.read_with(&session, ViewMode::Audit).expect("read");
+    assert!(
+        !read
+            .records
+            .iter()
+            .any(|record| matches!(record, Record::Compaction { .. })),
+        "no compaction record was written"
+    );
+    assert_eq!(
+        *failures.lock().expect("failures"),
+        vec![("manual".to_string(), None)],
+        "the failure hook observed the manual veto"
+    );
+}
+
+// Verifies: gh #45 - a strategy failure during a manual compaction reports
+// `session_compact_failed("manual", some(err))` with the returned error.
+#[test]
+fn a_manual_compaction_strategy_failure_reports_the_manual_failure_hook() {
+    let failures = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(FailingCompact));
+    registry.register(Arc::new(RecordingHook {
+        deny: None,
+        failures: failures.clone(),
+    }));
+    let (store, session, h) = manual_fixture("manual-strategy-failure", registry);
+    let err = lca_core::compact_now(
+        store.clone(),
+        session.clone(),
+        h.config.extensions.clone(),
+        h.config.completion_backend.clone(),
+        None,
+        None,
+    )
+    .expect_err("strategy failure fails the compaction");
+    assert!(
+        err.contains("summary exploded"),
+        "the error names the failure: {err}"
+    );
+    let read = store.read_with(&session, ViewMode::Audit).expect("read");
+    assert!(
+        !read
+            .records
+            .iter()
+            .any(|record| matches!(record, Record::Compaction { .. })),
+        "no compaction record was written"
+    );
+    assert_eq!(
+        *failures.lock().expect("failures"),
+        vec![("manual".to_string(), Some(err))],
+        "the failure hook got manual with the error"
     );
 }

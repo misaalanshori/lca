@@ -160,6 +160,18 @@ Incorporate the new messages below into the existing summary: preserve its goals
 decisions, and critical context unless contradicted or completed, mark finished items done, and \
 update next steps. Use the same structured format.";
 
+/// The manual `/compact <instructions>` text a custom record carries, or
+/// `None` for every other record (gh #36).
+fn compact_instructions_text(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let custom_type = value.get("custom_type")?.as_str()?;
+    if custom_type != lca_protocol::COMPACT_INSTRUCTIONS_TYPE {
+        return None;
+    }
+    let text = value.get("data")?.get("text")?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// The model-facing prompt: every excerpt's text, each capped so one
 /// enormous tool result cannot crowd out the rest. One call over the
 /// whole range: the range is the resolved view, bounded by the window
@@ -167,11 +179,26 @@ update next steps. Use the same structured format.";
 /// bounded passes only if an endpoint ever proves one call cannot).
 /// A previous summary rides tagged (gh #36 phase 2) with the iteration
 /// instruction appended; the pinned SUMMARY_PROMPT sections stay first.
+/// Manual `/compact <instructions>` focus rides as one instruction line
+/// (gh #36) and is not repeated as an excerpt.
 fn build_prompt(excerpts: &[Excerpt]) -> String {
     let mut prompt = String::from(SUMMARY_PROMPT);
     prompt.push_str("\n\n");
+    let instructions = excerpts.iter().find_map(|(kind, body)| {
+        (kind == "custom")
+            .then(|| compact_instructions_text(body))
+            .flatten()
+    });
+    if let Some(text) = instructions {
+        prompt.push_str("The user asked to keep in particular: ");
+        prompt.push_str(&text);
+        prompt.push('\n');
+    }
     let mut iterating = false;
     for (kind, body) in excerpts {
+        if kind == "custom" && compact_instructions_text(body).is_some() {
+            continue;
+        }
         let text = record_text(kind, body);
         let tagged = kind == "custom" && is_previous_summary_body(body);
         iterating = iterating || tagged;

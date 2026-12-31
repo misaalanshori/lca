@@ -410,6 +410,22 @@ impl PlanMode {
         });
     }
 
+    /// Undo an execute-choice that never started (gh #45): a compaction the
+    /// `clear` answer ran was vetoed or failed, so the plan returns to
+    /// planning (the plan itself stays) and the choice is forgotten. Returns
+    /// whether the mode was executing.
+    pub fn revert_execution_choice(&self) -> bool {
+        if self.phase() != PlanPhase::Executing {
+            return false;
+        }
+        *self
+            .choice
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.set_phase(PlanPhase::Planning);
+        true
+    }
+
     /// Store a phase directly, clearing the plan when the mode goes off.
     fn set_phase(&self, phase: PlanPhase) {
         self.phase

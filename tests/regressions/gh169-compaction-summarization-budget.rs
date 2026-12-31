@@ -173,6 +173,7 @@ fn compact(f: &Fixture) -> String {
         Some(f.backend.clone() as Arc<dyn CompletionBackend>),
         // The budget under test, not the prompt checkpoint.
         None,
+        None,
     )
     .expect("compaction runs")
 }

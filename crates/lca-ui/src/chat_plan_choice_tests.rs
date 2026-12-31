@@ -632,3 +632,68 @@ fn the_toggle_stops_tracking_from_the_executing_phase() {
         "no HUD after it:\n{hud}"
     );
 }
+
+// Verifies: gh #45 - a vetoed `clear context first` compaction does not start
+// the execution turn; the plan returns to planning and the refusal text is
+// shown.
+#[test]
+fn a_plan_clear_after_a_compaction_veto_does_not_start_the_plan() {
+    use crate::state::{CompactOutcome, CompactPoll, CompactState};
+    let mut opts = options();
+    opts.plain = true;
+    let commands = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let seen = commands.clone();
+    opts.invoke_command = Arc::new(move |name, argument| {
+        seen.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((name.to_string(), argument.to_string()));
+        vec![lca_protocol::CommandEffect::None]
+    });
+    let state = Arc::new(std::sync::Mutex::new(CompactState::Idle));
+    let slot = state.clone();
+    opts.hooks.poll_compact = Some(Arc::new(move || {
+        let mut guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.clone() {
+            CompactState::Done(outcome) => {
+                *guard = CompactState::Idle;
+                CompactState::Done(outcome)
+            }
+            ongoing => ongoing,
+        }
+    }) as CompactPoll);
+    let mut chat = Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+    chat.world.options.hooks.plan_mode.set_enabled(true);
+    run_plan_turn(&mut chat, THREE_STEPS);
+    // The clear choice is row 1.
+    assert_eq!(chat.handle_key("\x1b[B"), Action::Continue);
+    assert_eq!(chat.handle_key("\r"), Action::Continue, "no turn yet");
+    assert!(
+        chat.take_submitted().is_none(),
+        "nothing submitted while compacting"
+    );
+    *state.lock().unwrap_or_else(|p| p.into_inner()) = CompactState::Done(CompactOutcome::Failed(
+        "nothing was compacted: compaction vetoed: not now".to_string(),
+    ));
+    assert!(chat.poll_compact(), "the failure is a repaint");
+    assert!(
+        chat.take_submitted().is_none(),
+        "a vetoed compaction does not start the plan"
+    );
+    let snapshot = chat.world.options.hooks.plan_mode.snapshot();
+    assert_eq!(
+        snapshot.phase,
+        PlanPhase::Planning,
+        "the plan returns to planning"
+    );
+    assert_eq!(snapshot.plan.as_ref().map(|p| p.steps.len()), Some(3));
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("compaction vetoed: not now")),
+        "the deduction names why: {:?}",
+        chat.last_notice()
+    );
+}

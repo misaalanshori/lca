@@ -479,6 +479,7 @@ fn compact(f: &Fixture) -> String {
         f.extensions.clone(),
         Some(f.backend.clone() as Arc<dyn CompletionBackend>),
         None,
+        None,
     )
     .expect("the strategy never fails a turn: compaction still lands")
 }

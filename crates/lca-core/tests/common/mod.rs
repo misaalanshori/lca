@@ -137,5 +137,6 @@ pub async fn turn(
 // 122-line `ExtensionDispatch` impl is exactly the drift these cycles keep paying
 // for. They are submodules, not targets: nothing declares `common/phases.rs` as a
 // test binary, so it is an ordinary module of this one.
+pub mod compact_audit;
 pub mod hooks;
 pub mod phases;

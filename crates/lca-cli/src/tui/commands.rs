@@ -221,6 +221,8 @@ impl Ui {
                 // Gh #36 phase 3: the manual checkpoint records the
                 // prompt the turn would have used.
                 let system_prompt = Some(live.system_prompt.clone());
+                let instructions =
+                    (!argument.trim().is_empty()).then(|| argument.trim().to_string());
                 std::thread::spawn(move || {
                     // Gh #393: a summary is a folded card (the interface paints it),
                     // so the summary text travels as itself and a failure travels as
@@ -231,6 +233,7 @@ impl Ui {
                         extensions,
                         backend,
                         system_prompt,
+                        instructions,
                     ) {
                         Ok(summary) => lca_ui::CompactOutcome::Summary(summary),
                         Err(detail) => lca_ui::CompactOutcome::Failed(format!(

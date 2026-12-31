@@ -574,7 +574,7 @@ answers do different things:
 | answer | what happens |
 |---|---|
 | **Track progress as it executes** | leaves plan mode, keeps the plan and the HUD, and starts the execution turn. The badge keeps counting `[plan: n/m]` and `[DONE:n]` keeps flipping rows. |
-| **Clear context first, then execute** | the same, but the conversation is compacted first (`/compact`'s own path). The plan is not part of what the summary replaces: the HUD, the badge and the remaining steps are still there, and the execution turn starts when the compaction finishes. |
+| **Clear context first, then execute** | the same, but the conversation is compacted first (`/compact`'s own path). The plan is not part of what the summary replaces: the HUD, the badge and the remaining steps are still there, and the execution turn starts when the compaction finishes. If the compaction is vetoed or fails, nothing is compacted, the plan stays in planning mode, and the reason is shown. |
 | **Stay in plan mode** | nothing runs. The next turn is still read-only, and the question is asked again when that turn ends with a plan. |
 | **Refine the plan** | nothing runs, and the editor is yours again with the plan above it — LCA never submits a refinement for you. |
 
@@ -843,7 +843,7 @@ everyday set:
 
 - `/model`, `/thinking` — model and reasoning level.
 - `/login`, `/logout`, `/usage` — provider access and spend.
-- `/compact` — shrink the history the model sees.
+- `/compact [what to keep]` — shrink the history the model sees; the optional text (e.g. `/compact focus on the API design`) is passed to the summarizer as what to keep in particular.
 - `/tree`, `/fork`, `/clone` — explore without losing the thread.
 - `/resume`, `/name`, `/session` — find and title sessions.
 - `/trust`, `/grants`, `/permissions` — what the project may do (see
@@ -940,7 +940,7 @@ their own `/`-commands to the same menu.
 | `/changelog` | show the latest released changes |
 | `/claude-plugins` | ingest Claude Code plugins: add/list/install/remove (skills + MCP servers) |
 | `/clone [name]` | duplicate this session at its tip and switch |
-| `/compact` | summarize the session to free context |
+| `/compact [what to keep]` | summarize the session to free context, optionally focusing the summary on what to keep |
 | `/config` | list resources by owner and scope; toggle packaged files with filters |
 | `/copy [N]` | copy the last assistant turn, or the last N turns, to the clipboard (native + OSC 52) |
 | `/exit` | leave the interface (`/quit` is the same) |

@@ -233,6 +233,10 @@ pub struct Chat {
     /// code branched immediately and every summary then failed with
     /// `nothing to summarize`).
     pub(crate) branch_summary_target: Option<(crate::chat_tab_ids::TabId, String)>,
+    /// Gh #45: the execution prompt waiting on a plan choice's `clear`
+    /// compaction - released only when that compaction succeeds, so a veto
+    /// leaves the plan unstarted and its reason on screen.
+    pub(crate) plan_clear_prompt: Option<String>,
     /// Gh #496: whether the *current* compaction already left its transcript
     /// marker, so a duplicate `CompactionEnded` (a retried attempt) does not
     /// append a second row for one compaction. Cleared by `CompactionStarted`,
@@ -646,6 +650,7 @@ impl Chat {
             compacting_tab: None,
             summarizing_branch: false,
             branch_summary_target: None,
+            plan_clear_prompt: None,
             compaction_marked: false,
             world,
             pending_installs: Vec::new(),

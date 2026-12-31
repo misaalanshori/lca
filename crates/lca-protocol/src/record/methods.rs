@@ -270,6 +270,18 @@ pub fn session_info_record(ts: u64, id: impl Into<String>, name: &str) -> Record
 /// the compaction strategy reads it.
 pub const PREVIOUS_SUMMARY_TYPE: &str = "previous-summary";
 
+/// The marker kind the host uses for a manual `/compact <instructions>`
+/// focus (gh #36): a `custom` record at the candidate's head, never
+/// written to the session log. Single source: the host builds it, the
+/// compaction strategy reads it.
+pub const COMPACT_INSTRUCTIONS_TYPE: &str = "compact-instructions";
+
+/// Whether a record is the host's in-band manual-compaction instructions
+/// marker.
+pub fn is_compact_instructions(record: &Record) -> bool {
+    matches!(record, Record::Custom { custom_type, .. } if custom_type == COMPACT_INSTRUCTIONS_TYPE)
+}
+
 /// Whether a record is the host's in-band previous-summary marker.
 pub fn is_previous_summary(record: &Record) -> bool {
     matches!(record, Record::Custom { custom_type, .. } if custom_type == PREVIOUS_SUMMARY_TYPE)

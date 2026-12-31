@@ -240,6 +240,7 @@ fn pi_parity_compaction_cut_never_lands_on_a_tool_result() {
         std::sync::Arc::new(registry),
         None,
         None,
+        None,
     )
     .expect("manual compaction runs");
     // Audit, not Display: the Display view suppresses the replaced range

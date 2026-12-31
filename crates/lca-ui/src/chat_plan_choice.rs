@@ -139,11 +139,14 @@ impl Chat {
                     // returning, so the owner is this tab now.
                     let _ = self.poll_compact();
                     let _ = self.run_command_effects(effects);
+                    // Gh #45: the execution prompt waits for the compaction to
+                    // succeed; a veto leaves the plan unstarted (the failure
+                    // poll reverts the phase and names the reason).
+                    self.plan_clear_prompt = Some(prompt);
                     self.say(
                         "plan mode: clearing context before executing; the plan stays tracked"
                             .to_string(),
                     );
-                    self.queue_for_compaction(prompt, lca_protocol::SubmitMode::FollowUp);
                     return Action::Continue;
                 }
                 self.say(format!(

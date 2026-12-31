@@ -50,3 +50,29 @@ pub(crate) fn previous_summary_marker(summary: &str) -> Record {
         data: serde_json::json!({ "text": text }),
     }
 }
+
+/// Whether a record is the in-band manual-compaction instructions marker
+/// (gh #36): a `custom` record handed to the strategy at the candidate's
+/// head, never written to the log.
+pub(crate) fn is_compact_instructions_marker(record: &Record) -> bool {
+    match record {
+        Record::Custom { custom_type, .. } => {
+            custom_type == lca_protocol::COMPACT_INSTRUCTIONS_TYPE
+        }
+        _ => false,
+    }
+}
+
+/// The in-band manual-compaction instructions marker (gh #36): the
+/// trimmed `/compact <instructions>` text rides in a `custom` record named
+/// `compact-instructions` at the candidate's head, with no WIT change.
+pub(crate) fn compact_instructions_marker(instructions: &str) -> Record {
+    Record::Custom {
+        v: FORMAT_VERSION,
+        ts: lca_session::now_ms(),
+        id: "compact-instructions".to_string(),
+        parent: None,
+        custom_type: lca_protocol::COMPACT_INSTRUCTIONS_TYPE.to_string(),
+        data: serde_json::json!({ "text": instructions }),
+    }
+}

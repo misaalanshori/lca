@@ -590,7 +590,7 @@ mod methods;
 
 pub use kind::RecordKind;
 pub use methods::{
-    PREVIOUS_SUMMARY_TYPE, branch_point_record, branch_summary_record, context_edit_record,
-    custom_record, is_previous_summary, label_record, session_info_record, tool_call_record,
-    usage_record,
+    COMPACT_INSTRUCTIONS_TYPE, PREVIOUS_SUMMARY_TYPE, branch_point_record, branch_summary_record,
+    context_edit_record, custom_record, is_compact_instructions, is_previous_summary, label_record,
+    session_info_record, tool_call_record, usage_record,
 };

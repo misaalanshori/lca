@@ -27,12 +27,14 @@ pub(crate) use self::cut::plan_cut;
 pub(crate) use self::files::{
     CompactMeta, accumulate_files, detect_system_change, format_file_lists,
 };
-pub(crate) use self::summary::{previous_summary_marker, previous_summary_text};
+pub(crate) use self::summary::{
+    compact_instructions_marker, previous_summary_marker, previous_summary_text,
+};
 
 // What `mod.rs` itself calls, in scope only (not re-exported). `cut_tests.rs`'s
 // `use super::*` sees all of these, which is how the test module keeps working
 // from a `#[path]` child.
-use self::summary::is_previous_summary_marker;
+use self::summary::{is_compact_instructions_marker, is_previous_summary_marker};
 
 mod cut;
 
@@ -136,13 +138,17 @@ pub(super) async fn compact_candidate(request: CompactRequest<'_>) -> Result<Str
     // replaced range: the range names real log records only.
     let replaced_from = candidate
         .iter()
-        .filter(|record| !is_previous_summary_marker(record))
+        .filter(|record| {
+            !is_previous_summary_marker(record) && !is_compact_instructions_marker(record)
+        })
         .filter_map(Record::id)
         .next()
         .unwrap_or_default();
     let replaced_to = candidate
         .iter()
-        .filter(|record| !is_previous_summary_marker(record))
+        .filter(|record| {
+            !is_previous_summary_marker(record) && !is_compact_instructions_marker(record)
+        })
         .filter_map(Record::id)
         .next_back()
         .unwrap_or_default();
@@ -345,17 +351,34 @@ pub fn compact_now(
     extensions: Arc<ExtensionRegistry>,
     completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>>,
     system_prompt: Option<String>,
+    instructions: Option<String>,
 ) -> Result<String, String> {
     drive_blocking(async move {
+        // Gh #45: a manual compaction is vetoable like an automatic one; the
+        // veto runs before any read or write, and an observed failure reports
+        // with the "manual" reason.
+        if let Err(veto) = extensions.session_before_compact("manual").await {
+            extensions.session_compact_failed("manual", None).await;
+            return Err(format!("compaction vetoed: {veto}"));
+        }
         let read = store
             .read_with(&session, ViewMode::Display)
             .map_err(|err| format!("cannot read the session: {err}"))?;
-        let candidate: Vec<Record> = read
+        let mut candidate: Vec<Record> = read
             .records
             .iter()
             .filter(|record| record.id().is_some())
             .cloned()
             .collect();
+        if let Some(text) = instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            // Gh #36: the focus text rides in-band at the candidate's head,
+            // like the previous-summary marker, and is never logged.
+            candidate.insert(0, compact_instructions_marker(text));
+        }
         let (read_files, modified_files) = accumulate_files(&candidate, &read.records);
         if let Some(change) = system_prompt
             .as_deref()
@@ -365,7 +388,7 @@ pub fn compact_now(
             // blocks the compaction the user asked for.
             let _ = store.append(&session, change);
         }
-        compact_candidate(CompactRequest {
+        let result = compact_candidate(CompactRequest {
             store: &store,
             session: &session,
             extensions: &extensions,
@@ -380,6 +403,10 @@ pub fn compact_now(
             sink: &mut NullSink,
             reason: "manual",
         })
-        .await
+        .await;
+        if let Err(err) = &result {
+            extensions.session_compact_failed("manual", Some(err)).await;
+        }
+        result
     })
 }

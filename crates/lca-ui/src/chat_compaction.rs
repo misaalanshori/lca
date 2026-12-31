@@ -91,6 +91,7 @@ impl Chat {
 
     /// Paint one compaction outcome into the **live** transcript (gh #635).
     fn paint_compaction_outcome(&mut self, outcome: crate::state::CompactOutcome) {
+        let succeeded = matches!(outcome, crate::state::CompactOutcome::Summary(_));
         match outcome {
             // Gh #393: the summary is a meta event, so it is painted as the
             // folded card every other meta event gets - the manual path used to
@@ -103,6 +104,34 @@ impl Chat {
             // A failure is a refusal to act, not history: the dock says it once,
             // where the reader is looking.
             crate::state::CompactOutcome::Failed(notice) => self.say(notice),
+        }
+        if let Some(prompt) = self.plan_clear_prompt.take() {
+            if succeeded {
+                // The clear succeeded: the plan's execution prompt now enters
+                // the ordinary compaction queue and runs through its flush.
+                let order = self.next_queue_order();
+                self.compaction_queued.insert(
+                    0,
+                    crate::chat::PendingMessage {
+                        text: prompt,
+                        mode: lca_protocol::SubmitMode::FollowUp,
+                        is_command: false,
+                        order,
+                    },
+                );
+            } else {
+                // Gh #45: the compaction was vetoed or failed - the plan does
+                // not start. Drop the pending execution prompt and return the
+                // plan to planning so it stays tracked rather than executing.
+                let plan_mode = self.world.options.hooks.plan_mode.clone();
+                if plan_mode.revert_execution_choice()
+                    && let Some(persist) = self.world.options.hooks.persist_plan_mode.clone()
+                {
+                    let _ = persist(lca_protocol::plan::PlanModeChange::Choice(
+                        lca_protocol::plan::PlanChoice::Stay,
+                    ));
+                }
+            }
         }
         // Gh #401 (pi's `flushCompactionQueue`): what the user typed while it
         // ran now goes where it belongs. Gh #726: older pending messages stay

@@ -146,6 +146,24 @@ is capped at 4000 characters (and the strategy caps every excerpt at
 `<previous-summary>` tags with an iteration instruction, and the
 mechanical fallback carries it as "Earlier summary".
 
+## Manual instructions (gh #36)
+
+`/compact <what to keep>` passes the trimmed argument to the strategy as a
+`custom` record named `compact-instructions`, placed at the head of the
+candidate list beside the previous-summary marker and never written to the
+session log. The default strategy adds `The user asked to keep in particular: …`
+to the summary prompt; a strategy that does not know the record ignores it (an
+unknown `custom` record is context the strategy may ignore). The compaction
+world and its WIT signature do not change for this.
+
+Manual compaction is vetoable like automatic compaction (gh #45): the host asks
+`session_before_compact("manual")` first, a deny returns `compaction vetoed: …`
+with no record written and calls `session_compact_failed("manual", none)`, and
+a failed strategy call reports `session_compact_failed("manual", some(err))`.
+An automatic compaction or overflow recovery uses the same hooks with its own
+reason, and a plan choice's `clear context first` compaction is the same manual
+path.
+
 ## Branch summaries (gh #601)
 
 A `branch-summary` record is what an **abandoned path** learned, written
