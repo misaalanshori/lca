@@ -57,6 +57,9 @@ One JSON object per line, each with a `type` field. Stdout carries
 records only; diagnostics go to stderr. The stream is additive: kinds
 and fields may be added, never removed or retyped (release policy).
 
+`lca_protocol::envelope` produces these rows. `--mode json`, RPC mode and
+the web SDK deliver the same ones.
+
 | `type` | Fields | Meaning |
 |---|---|---|
 | `session-start` | `id` | The session these events belong to. |
@@ -66,14 +69,14 @@ and fields may be added, never removed or retyped (release policy).
 | `text-delta` | `delta` | An assistant text chunk; concatenate to rebuild. |
 | `thinking-delta` | `delta` | A reasoning chunk. |
 | `text` | `content` | Assistant text, streamed as it completes or emitted whole. |
-| `tool-call` | `id`, `call_id`, `name`, `arguments`, `parent_call_id` | The model requested a tool call. `parent_call_id` is the calling tool's id for nested calls (gh #77), null for model-issued calls. |
+| `tool-call` | `id`, `call_id`, `name`, `arguments`, `parent_call_id` | The model requested a tool call. `parent_call_id` is the calling tool's id for nested calls (gh #77), null for model-issued calls. It comes before the permission question for that call, if there is one. |
 | `tool-update` | `call_id`, `chunk` | Live output from a running tool call, with credentials masked. A chunk normally ends at a line end. |
 | `tool-result` | `id`, `call_id`, `status`, `content`, `truncated`, `exit_code`, `full_output_path`, `nested` | A tool call finished. `status` is `ok`, `error`, `denied`, or `timeout`; the last two fields ride only shell results that spilled (gh #40). |
-| `usage` | `input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`, `cost` | The turn's usage, cache counts present when the provider reports them. |
+| `usage` | `input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`, `cost` | One provider call's usage, also for a failed call that was billed. Add the rows up for the turn. Cache counts are present when the provider reports them. |
 | `extension-event` | `extension`, `event`, `detail` | A load, disable, trap, capability denial, or cache divergence. |
 | `queue-queued` | `mode` | A `steer`/`follow_up` message was accepted into the queue (gh #426). Emitted the moment the queue takes it, so `queue-queued` always precedes the `queue-flushed` that drains it; `mode` is the ADR-0038 submit mode the message was submitted under, never a default. A message that is abandoned rather than drained (a dropped connection, a failed submit) emits this accept with no flush — so a script can tell "accepted, never entered the turn" from "never arrived". |
 | `queue-flushed` | `mode`, `text` | A queued message entered the turn. |
-| `compaction-start` | `reason` | Compaction began (`threshold` or `manual`). |
+| `compaction-start` | `reason` | Compaction began (`threshold`, `manual`, or `overflow` after the provider refused the request as too long). |
 | `compaction-end` | `reason`, `success` | Compaction finished; the record holds the summary. |
 | `retry-scheduled` | `attempt`, `max_attempts`, `delay_ms`, `error` | A provider retry was scheduled. |
 | `retry-end` | `success` | The retry round finished. |
