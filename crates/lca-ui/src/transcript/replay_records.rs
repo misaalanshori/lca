@@ -302,6 +302,32 @@ impl Transcript {
         (total > 0).then_some(total)
     }
 
+    /// Append or coalesce a status line (gh #402): when the last entry is a
+    /// status with the same `key`, replace its text in place; otherwise add a
+    /// new line.
+    pub fn push_status(&mut self, key: &str, text: impl Into<String>) {
+        let text = text.into();
+        if let Some(Entry::Status {
+            key: last_key,
+            text: last_text,
+        }) = self.entries.last_mut()
+            && last_key == key
+        {
+            *last_text = text;
+            self.invalidate_last();
+            return;
+        }
+        self.entries.push(Entry::Status {
+            key: key.to_string(),
+            text,
+        });
+    }
+
+    /// Append one muted informational line (gh #402).
+    pub fn push_muted(&mut self, text: impl Into<String>) {
+        self.entries.push(Entry::Muted(text.into()));
+    }
+
     /// Append a meta card (gh #393). A *new* card always starts collapsed: the
     /// reader's expansion belongs to the card they opened, not to the next summary
     /// that arrives.

@@ -122,3 +122,7 @@ pub(super) fn flattened(text: &str) -> String {
 pub(super) fn strip(lines: &[String]) -> Vec<String> {
     lines.iter().map(|l| strip_terminal_sequences(l)).collect()
 }
+
+#[cfg(test)]
+#[path = "chat_status_tests.rs"]
+mod status_tests;
