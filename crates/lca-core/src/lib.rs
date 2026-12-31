@@ -325,6 +325,7 @@ impl TurnSink for NullSink {
 /// this thread waits for it.
 /// ponytail: one thread per invocation; commands are human-paced, so
 /// the cost is invisible, and a concurrent caller just joins.
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::expect_used)] // startup-fatal: a runtime that cannot start, or a command thread that panicked, ends the process.
 pub fn drive_blocking<T: Send + 'static>(
     future: impl std::future::Future<Output = T> + Send + 'static,
@@ -338,6 +339,15 @@ pub fn drive_blocking<T: Send + 'static>(
     })
     .join()
     .expect("command task ended")
+}
+
+/// On wasm there is no thread to spawn: drive the future on the
+/// single-thread executor (gh #688). None of the callers is on a turn's path.
+#[cfg(target_arch = "wasm32")]
+pub fn drive_blocking<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> T {
+    lca_tools::rt::block_on(future)
 }
 
 /// One agent, bound to one session for one turn at a time.

@@ -106,13 +106,14 @@ fn keep_going(cancel: &CancelFlag) -> bool {
 }
 
 /// Run `work` on the blocking pool. `None` when the turn was cancelled first; the
-/// thread ends by itself at its next `keep_going`.
+/// thread ends by itself at its next `keep_going`. On wasm `rt::blocking` runs
+/// the work inline and its `keep_going` lets events in.
 async fn off_thread<T: Send + 'static>(
     cancel: &CancelFlag,
     work: impl FnOnce(&CancelFlag) -> T + Send + 'static,
-) -> Option<Result<T, tokio::task::JoinError>> {
+) -> Option<Result<T, crate::rt::WorkPanicked>> {
     let flag = cancel.clone();
-    let task = tokio::task::spawn_blocking(move || work(&flag));
+    let task = crate::rt::blocking(move || work(&flag));
     tokio::select! {
         biased;
         () = cancel.wait_cancelled() => None,
@@ -122,7 +123,7 @@ async fn off_thread<T: Send + 'static>(
 
 /// One text for each way a search can end without a result.
 fn finished<T>(
-    done: Option<Result<Result<T, String>, tokio::task::JoinError>>,
+    done: Option<Result<Result<T, String>, crate::rt::WorkPanicked>>,
 ) -> Result<T, String> {
     match done {
         None => Err(CANCELLED.to_string()),

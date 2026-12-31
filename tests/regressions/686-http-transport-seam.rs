@@ -146,7 +146,14 @@ fn the_registry_has_no_hyper_client_and_the_network_path_has_one_timer() {
                 walk(&path, timers);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let text = std::fs::read_to_string(&path).expect("read");
-                *timers += text.matches("tokio::time::timeout").count();
+                // Gh #688: the one timer helper now goes through `rt::timeout`.
+                assert_eq!(
+                    text.matches("tokio::time::timeout").count(),
+                    0,
+                    "{} still calls tokio's timer directly",
+                    path.display()
+                );
+                *timers += text.matches("rt::timeout(").count();
             }
         }
     }

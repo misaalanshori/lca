@@ -295,6 +295,7 @@ impl Agent<'_> {
         // retry once, then surface if still capped.
         let mut overflow_recovered = false;
         loop {
+            lca_tools::rt::checkpoint();
             if cancel.is_cancelled() {
                 return self.cancelled();
             }
@@ -524,6 +525,7 @@ impl Agent<'_> {
                 {
                     return outcome;
                 }
+                lca_tools::rt::checkpoint();
                 if cancel.is_cancelled() {
                     return self.cancelled();
                 }

@@ -41,7 +41,7 @@ mod process;
 mod process;
 pub mod prompts;
 mod pty;
-mod rt;
+pub mod rt;
 mod search;
 mod session_context;
 pub mod shell;

@@ -429,7 +429,7 @@ type Fingerprint = Vec<(PathBuf, Option<u128>, Option<usize>)>;
 /// The scan cache (gh #153): per-round `collect` walks the same trees
 /// the turn just walked. The fingerprint (mtimes plus child counts,
 /// no file reads) decides freshness; a stale cache re-scans off the
-/// runtime threads via `spawn_blocking`.
+/// runtime threads via `rt::blocking`.
 #[derive(Debug, Default)]
 pub struct SkillCache {
     fingerprint: Fingerprint,
@@ -455,14 +455,14 @@ impl SkillCache {
     /// Whether the cache matches the trees right now (blocking stat
     /// calls: tests and sync callers; the async turn uses
     /// [`SkillCache::collect_cached`], whose freshness probe runs on
-    /// `tokio::fs`).
+    /// `rt::fs`).
     pub fn is_fresh(&self, roots: &SkillsRoots) -> bool {
         self.fingerprint == fingerprint_sync(roots)
     }
 
     /// The cached skills when fresh, else a re-scan: the turn's
-    /// per-round entry point. Freshness probes run on `tokio::fs`; the
-    /// scan itself runs on the blocking pool, never a runtime thread.
+    /// per-round entry point. Freshness probes run on `rt::fs`; the
+    /// scan itself runs on `rt::blocking`, never a runtime thread.
     pub async fn collect_cached(
         cache: &std::sync::Mutex<SkillCache>,
         roots: &SkillsRoots,
@@ -477,7 +477,7 @@ impl SkillCache {
             }
         }
         let owned = roots.clone();
-        let scan = tokio::task::spawn_blocking(move || collect_with_report(&owned))
+        let scan = crate::rt::blocking(move || collect_with_report(&owned))
             .await
             .unwrap_or_default();
         if let Ok(mut guard) = cache.lock() {
@@ -583,7 +583,7 @@ fn count_sync(path: &Path) -> Option<usize> {
     std::fs::read_dir(path).ok().map(|entries| entries.count())
 }
 
-/// The async twin of [`fingerprint_sync`], on `tokio::fs`: same
+/// The async twin of [`fingerprint_sync`], on `rt::fs`: same
 /// paths, same shape, no blocking call. The two must not drift: both
 /// walk `candidate_dirs` plus two levels, dir counts included.
 async fn fingerprint_async(roots: &SkillsRoots) -> Fingerprint {
@@ -594,11 +594,8 @@ async fn fingerprint_async(roots: &SkillsRoots) -> Fingerprint {
             mtime_async(&dir).await,
             count_async(&dir).await,
         ));
-        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-            let mut names = Vec::new();
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                names.push(entry.file_name().to_string_lossy().into_owned());
-            }
+        if let Ok(entries) = crate::rt::fs::read_dir(&dir).await {
+            let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
             names.sort();
             for name in names {
                 let path = dir.join(&name);
@@ -608,12 +605,10 @@ async fn fingerprint_async(roots: &SkillsRoots) -> Fingerprint {
                     count_async(&path).await,
                 ));
                 if count_async(&path).await.is_some()
-                    && let Ok(mut inner) = tokio::fs::read_dir(&path).await
+                    && let Ok(inner) = crate::rt::fs::read_dir(&path).await
                 {
-                    let mut files = Vec::new();
-                    while let Ok(Some(entry)) = inner.next_entry().await {
-                        files.push(entry.file_name().to_string_lossy().into_owned());
-                    }
+                    let mut files: Vec<String> =
+                        inner.into_iter().map(|entry| entry.name).collect();
                     files.sort();
                     for file in files {
                         let child = path.join(&file);
@@ -627,7 +622,7 @@ async fn fingerprint_async(roots: &SkillsRoots) -> Fingerprint {
 }
 
 /// The async twin of [`candidate_dirs`]: same list, but the
-/// extensions packages list through `tokio::fs`.
+/// extensions packages list through `rt::fs`.
 async fn candidate_dirs_async(roots: &SkillsRoots) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for path in &roots.extra {
@@ -640,14 +635,13 @@ async fn candidate_dirs_async(roots: &SkillsRoots) -> Vec<PathBuf> {
         dirs.push(roots.user.clone());
     }
     if !roots.extensions.as_os_str().is_empty()
-        && let Ok(mut entries) = tokio::fs::read_dir(&roots.extensions).await
+        && let Ok(entries) = crate::rt::fs::read_dir(&roots.extensions).await
     {
-        let mut names = Vec::new();
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            if entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
-                names.push(entry.file_name().to_string_lossy().into_owned());
-            }
-        }
+        let mut names: Vec<String> = entries
+            .into_iter()
+            .filter(|entry| entry.is_dir)
+            .map(|entry| entry.name)
+            .collect();
         names.sort();
         for name in names {
             if roots.disabled.iter().any(|disabled| disabled == &name) {
@@ -666,7 +660,7 @@ async fn candidate_dirs_async(roots: &SkillsRoots) -> Vec<PathBuf> {
 }
 
 async fn mtime_async(path: &Path) -> Option<u128> {
-    tokio::fs::metadata(path)
+    crate::rt::fs::metadata(path)
         .await
         .ok()?
         .modified()
@@ -678,16 +672,10 @@ async fn mtime_async(path: &Path) -> Option<u128> {
 
 async fn count_async(path: &Path) -> Option<usize> {
     // `is_dir` would block: list instead, and read absence as not-a-dir.
-    match tokio::fs::read_dir(path).await {
-        Ok(mut entries) => {
-            let mut count = 0;
-            while let Ok(Some(_)) = entries.next_entry().await {
-                count += 1;
-            }
-            Some(count)
-        }
-        Err(_) => None,
-    }
+    crate::rt::fs::read_dir(path)
+        .await
+        .ok()
+        .map(|entries| entries.len())
 }
 
 /// The skill catalog: one advertised line per model-invocable skill -

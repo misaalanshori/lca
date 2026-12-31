@@ -11,3 +11,7 @@ lca-session
 lca-tui
 lca-wire-openai
 lca-wire-anthropic
+lca-tools
+lca-registry
+lca-core
+lca-sdk

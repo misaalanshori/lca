@@ -29,3 +29,5 @@ web_test() { cargo test --locked --no-fail-fast --target wasm32-wasip2 "$@" -- -
 
 web_test --tests -p lca-protocol -p lca-config -p lca-debug -p lca-permissions \
     -p lca-provider -p lca-session -p lca-wire-openai -p lca-wire-anthropic
+web_test -p lca-tools --test web_backend
+web_test -p lca-sdk --test wasip2_turn

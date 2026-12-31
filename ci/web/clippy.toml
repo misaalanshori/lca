@@ -22,4 +22,11 @@ disallowed-methods = [
     { path = "tokio::time::interval", reason = "traps on wasm", allow-invalid = true },
     { path = "tokio::runtime::Builder::build", reason = "no runtime on wasm; use rt::block_on", allow-invalid = true },
     { path = "tokio::runtime::Handle::current", reason = "traps on wasm", allow-invalid = true },
+    { path = "tokio::task::block_in_place", reason = "needs a multi-thread runtime; no runtime on wasm", allow-invalid = true },
+    { path = "tokio::runtime::Runtime::new", reason = "no runtime on wasm", allow-invalid = true },
+    { path = "tokio::runtime::Handle::block_on", reason = "no runtime on wasm; use rt::block_on", allow-invalid = true },
+    { path = "tokio::time::interval_at", reason = "no runtime on wasm; use rt::sleep", allow-invalid = true },
+    { path = "tokio::sync::mpsc::Receiver::blocking_recv", reason = "parks the only thread on wasm", allow-invalid = true },
+    { path = "tokio::sync::mpsc::UnboundedReceiver::blocking_recv", reason = "parks the only thread on wasm", allow-invalid = true },
+    { path = "tokio::sync::oneshot::Receiver::blocking_recv", reason = "parks the only thread on wasm", allow-invalid = true },
 ]

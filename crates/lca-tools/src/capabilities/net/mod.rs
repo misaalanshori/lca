@@ -42,13 +42,12 @@ pub(super) fn is_local_name(host: &str) -> bool {
         || lower.ends_with(".local")
 }
 
-/// `None` when `limit` passed first. The only timer in the network path;
-/// #688 changes this line to `rt::timeout`.
+/// `None` when `limit` passed first. The only timer in the network path.
 pub(super) async fn within<F: std::future::Future>(
     limit: std::time::Duration,
     future: F,
 ) -> Option<F::Output> {
-    tokio::time::timeout(limit, future).await.ok()
+    crate::rt::timeout(limit, future).await.ok()
 }
 
 /// How one request may ask for consent: the two facts that travel together.

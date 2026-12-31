@@ -52,7 +52,7 @@ pub async fn check_instructions(
 ) -> Vec<ChatMessage> {
     let mut seen: HashMap<PathBuf, String> = HashMap::new();
     for path in sources {
-        if let Ok(body) = tokio::fs::read_to_string(path).await {
+        if let Ok(body) = lca_tools::rt::fs::read_to_string(path).await {
             seen.insert(path.clone(), body);
         }
     }

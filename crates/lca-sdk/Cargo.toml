@@ -19,6 +19,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 lca-testkit = { path = "../lca-testkit" }
+lca-ext-abi = { path = "../lca-ext-abi" }
 
 [lints]
 workspace = true

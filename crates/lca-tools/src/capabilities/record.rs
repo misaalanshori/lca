@@ -1,36 +1,10 @@
-//! Process-long runtime access and the extension denial journal (gh #771 split
-//! these out of `mod.rs` for gate 11's ceiling): one shared runtime for
-//! capability work that outlives a turn, and one recorder every refusal path
-//! (main thread or spawned task) writes through.
+//! The extension denial journal (gh #771 split this out of `mod.rs` for gate
+//! 11's ceiling): one recorder every refusal path writes through.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::{Denial, SHARED_RUNTIME, lock};
-
-/// The shared runtime browse request tasks outlive a turn on.
-#[allow(clippy::expect_used)] // startup-fatal: a capability runtime that cannot start leaves no host calls runnable.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn shared_runtime() -> &'static tokio::runtime::Runtime {
-    SHARED_RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("capability runtime")
-    })
-}
-
-/// On wasm there is no multi-thread flavour; #688 replaces this with `rt`.
-#[allow(clippy::expect_used)] // startup-fatal: a capability runtime that cannot start leaves no host calls runnable.
-#[cfg(target_arch = "wasm32")]
-pub(super) fn shared_runtime() -> &'static tokio::runtime::Runtime {
-    SHARED_RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("capability runtime")
-    })
-}
+use super::{Denial, lock};
 
 /// Record one refusal in memory and in the extension's journal (FR-EXT-9).
 /// Free so a spawned browse task can record without holding the engine.

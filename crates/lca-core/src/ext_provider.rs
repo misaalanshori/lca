@@ -131,10 +131,16 @@ impl Provider for ExtensionProvider {
         // failure is warned loudly, never swallowed: an empty list
         // with no diagnostic is exactly how a fuel trap became
         // "offers no models" (gh #236).
-        match self
-            .handle
-            .provider_models(&self.settings.lock().unwrap_or_else(|p| p.into_inner()))
-        {
+        // Clone the pairs under the lock and release it before the call
+        // (gh #688): a std lock must not be held across anything that can
+        // wait, because on wasm a second acquisition panics instead of
+        // deadlocking.
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        match self.handle.provider_models(&settings) {
             Ok(models) => models,
             Err(err) => {
                 tracing::warn!(
@@ -496,21 +502,10 @@ impl lca_tools::CompletionBackend for ProviderBackend {
             }
             collected
         };
-        let (text, usage, failure) = match tokio::runtime::Handle::try_current() {
-            Ok(handle) => handle.block_on(run),
-            Err(_) => {
-                // ponytail: a fresh current-thread runtime outside any
-                // async context (tests, synchronous host calls); the
-                // ambient-handle path is the one production uses.
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|err| {
-                        lca_tools::CompletionError::Provider(format!("runtime: {err}"))
-                    })?;
-                runtime.block_on(run)
-            }
-        };
+        // Gh #688: the same seam as capability calls; natively this gains
+        // `block_in_place` on the poll path, which is a no-op on the pool
+        // thread that calls this, and on wasm it is the nested executor.
+        let (text, usage, failure) = lca_tools::rt::block_on(run);
         if let Some(message) = failure {
             return Err(lca_tools::CompletionError::Provider(message));
         }

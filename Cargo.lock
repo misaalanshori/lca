@@ -1818,6 +1818,7 @@ name = "lca-sdk"
 version = "0.7.0"
 dependencies = [
  "lca-core",
+ "lca-ext-abi",
  "lca-permissions",
  "lca-protocol",
  "lca-provider",

@@ -728,7 +728,7 @@ impl Agent<'_> {
                     biased;
                     result = &mut run => break result,
                     // A prompt or a progress line has no newline to wait for.
-                    () = tokio::time::sleep(LIVE_TICK) => crate::lock(&live).tick(),
+                    () = lca_tools::rt::sleep(LIVE_TICK) => crate::lock(&live).tick(),
                 }
             }
         };

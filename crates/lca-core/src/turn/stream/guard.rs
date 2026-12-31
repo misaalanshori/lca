@@ -116,7 +116,7 @@ impl StreamGuardRun {
                 continue;
             }
             let started = std::time::Instant::now();
-            let outcome = tokio::time::timeout(
+            let outcome = lca_tools::rt::timeout(
                 STREAM_GUARD_TIMEOUT,
                 handle.stream_guard_check(&self.tail, self.window_dropped),
             )

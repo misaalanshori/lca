@@ -41,7 +41,7 @@ use std::time::Duration;
 use lca_core::{Agent, AgentConfig, TurnSink};
 use lca_permissions::{Decision, GrantStore, PermissionPrompt};
 use lca_session::SessionStore;
-use lca_tools::{CancelFlag, NativeOps, ToolExecutor};
+use lca_tools::{CancelFlag, ToolExecutor, ToolOps};
 
 pub use lca_core::{TurnEvent, TurnOutcome};
 
@@ -265,12 +265,14 @@ impl Session {
         model: String,
         grants: Arc<std::sync::Mutex<GrantStore>>,
     ) -> Session {
-        let native = NativeOps::default();
-        if let Ok(mut store) = grants.lock() {
-            store.set_shell(native.shell().kind.reading());
+        let ops = lca_tools::default_ops();
+        if let Some(shell) = ops.shell()
+            && let Ok(mut store) = grants.lock()
+        {
+            store.set_shell(shell.kind.reading());
         }
         let tools = ToolExecutor::new(
-            Arc::new(native),
+            ops,
             cwd.clone(),
             cwd.clone(),
             TOOL_RESULT_LIMIT,
@@ -336,6 +338,15 @@ impl Session {
         callback: impl Fn(String) -> Decision + Send + Sync + 'static,
     ) -> Self {
         self.approval = Some(Arc::new(callback));
+        self
+    }
+
+    /// Replace the tool backend. Call before the first turn.
+    ///
+    /// Swaps the backend only, so the freshness record `freshness()` may
+    /// already have handed out stays the same object (gh #688).
+    pub fn with_tool_ops(mut self, ops: Arc<dyn ToolOps>) -> Session {
+        self.turn.get_mut().set_ops(ops);
         self
     }
 
@@ -448,15 +459,21 @@ impl Session {
     /// gate, so a second `send` waiting its turn cannot swap the flag out from
     /// under the running one.
     pub fn cancel(&self) {
-        let mut state = self.state_guard();
-        match &mut *state {
-            TurnState::Running { active } => active.cancel(),
-            TurnState::Idle { staged } => {
-                let flag = staged.take().unwrap_or_else(CancelFlag::new);
-                flag.cancel();
-                *staged = Some(flag);
+        let active = {
+            let mut state = self.state_guard();
+            match &mut *state {
+                TurnState::Running { active } => active.clone(),
+                TurnState::Idle { staged } => {
+                    let flag = staged.clone().unwrap_or_else(CancelFlag::new);
+                    *staged = Some(flag.clone());
+                    flag
+                }
             }
-        }
+        };
+        // Release the state lock before `cancel()`: it runs every listener,
+        // and a listener may call back into this session (gh #688). On wasm a
+        // recursive std lock panics instead of deadlocking.
+        active.cancel();
     }
 
     /// Send one input, letting the caller own the cancel flag (gh #309): the

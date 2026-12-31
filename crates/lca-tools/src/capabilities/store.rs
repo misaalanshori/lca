@@ -398,6 +398,7 @@ struct StoreLock(std::fs::File);
 impl StoreLock {
     /// Take the lock, creating the sidecar if needed. Blocks while another writer
     /// holds it; that is the point (a read-modify-write must not interleave).
+    #[allow(clippy::disallowed_methods)] // Unsupported is handled below; no lock exists on wasm
     fn acquire(path: &Path) -> Result<StoreLock, CapabilityError> {
         if let Some(parent) = path.parent() {
             lca_permissions::ensure_private_dir(parent)

@@ -331,6 +331,7 @@ impl Capabilities {
     /// The flow is removed from the map on **every** return, so an ended or
     /// completed flow cannot be addressed again (gh #629: a lingering entry is
     /// what let a pasted callback land in a dead flow).
+    #[allow(clippy::disallowed_methods)] // not reached on wasm: oauth_begin refuses first (#687)
     pub fn oauth_await(&self, handle: u32) -> Result<Vec<(String, String)>, CapabilityError> {
         let timeout = lock(&self.oauth_timeout).unwrap_or_else(|| {
             self.grants

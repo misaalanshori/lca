@@ -475,3 +475,8 @@ mod wasm_traps_and_lockless_saves_685;
 // no-runner rule that hides shell/delegate, and the clipboard move.
 #[path = "687-unsupported-surfaces-and-no-runner.rs"]
 mod unsupported_surfaces_and_no_runner_687;
+
+// Gh #688: one place that knows how to wait, the single-thread executor, the
+// moved call sites, and the wasip2 turn.
+#[path = "688-single-thread-turn-runtime.rs"]
+mod single_thread_turn_runtime_688;

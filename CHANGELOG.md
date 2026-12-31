@@ -7,6 +7,34 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **One whole turn runs on a single-thread runtime, proven under wasmtime on
+  `wasm32-wasip2`** (gh #688). `lca_tools::rt` is the one wait seam: natively
+  it re-exports Tokio unchanged (`rt/native.rs`), and on wasm it re-exports
+  the single-thread executor in `rt/local.rs` (per-future wake flags, task
+  map, `BTreeMap` timers with a 50 ms cap, nested `block_on` without re-polling
+  a future on the stack, `spawn_local`/`LocalTask`, inline `rt::blocking`,
+  `rt::fs` over `std::fs`, and `rt::checkpoint`). Every turn-path waiter now
+  goes through `rt`: capability `drive`, `bridge_stream`, skills scan and
+  probes, net `within`, search `off_thread`, core attachments, instructions,
+  retry backoff, stream guard, live-output tick, nested provider completion,
+  `drive_blocking`, the registry's three timers and the testkit pause. No std
+  lock is held across a wait: `ExtensionProvider::list_models` clones its
+  settings before the call and `Session::cancel` releases the state lock before
+  running listeners; `Session::with_tool_ops` swaps the backend without
+  replacing the freshness record. `lca-tools`, `lca-registry`, `lca-core` and
+  `lca-sdk` join `scripts/web-crates.txt`, `scripts/web-test.sh` runs
+  `web_backend` and `wasip2_turn` (scripted write/read/answer, cancel then
+  next prompt, denied outside write, saved and reloaded grant, synchronous
+  compaction completion, retry backoff, guard deadline, gitignore search,
+  resume), and `ci/web/clippy.toml` refuses `block_in_place`, `Runtime::new`,
+  `Handle::block_on`, `interval_at` and `blocking_recv`. Pinned by the
+  `rt::local` and native rows, the nine `wasip2_turn` rows,
+  `a_provider_may_read_its_settings_while_it_lists_models`,
+  `a_cancel_listener_may_cancel_the_session_again` and
+  `tests/regressions/688-single-thread-turn-runtime.rs`; docs
+  `docs/adr/0014-async-execution-model.md` annotation,
+  `docs/platform-notes.md`, `docs/testing-plan.md` §13,
+  `docs/backlog-state.md`.
 - **Unsupported surfaces refuse cleanly on wasm, and no-runner builds hide
   `shell`/`delegate`** (gh #687). `lca_tools` has one `platform::has_os()`
   switch that selects uninhabited unsupported backends for process and pty, an

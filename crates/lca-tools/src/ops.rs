@@ -441,6 +441,15 @@ impl NativeFiles {
     }
 }
 
+impl crate::ToolExecutor {
+    /// Swap the tool backend without rebuilding the executor (gh #688): the
+    /// freshness record and every other session-scoped field stay put. Call it
+    /// before the first turn.
+    pub fn set_ops(&mut self, ops: std::sync::Arc<dyn ToolOps>) {
+        self.ops = ops;
+    }
+}
+
 impl ToolOps for NativeOps {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
         NativeFiles.read(path)
@@ -818,9 +827,9 @@ impl TempScript {
             std::io::Error::other(format!("cannot name the command script: {err}"))
         })?;
         let suffix: String = entropy.iter().map(|byte| format!("{byte:02x}")).collect();
-        let path = std::env::temp_dir().join(format!(
+        let path = lca_protocol::temp_root().join(format!(
             "lca-cmd-{}-{suffix}.{}",
-            std::process::id(),
+            lca_protocol::instance_id(),
             shell.script_extension()
         ));
         // Windows PowerShell 5.1 decodes a BOM-less `.ps1` in the ANSI

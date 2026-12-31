@@ -128,58 +128,28 @@ fn mark_staged(session: &Session, hash: &str) {
 pub(crate) const STAGED_MARKERS: &str = ".staged";
 
 /// [`store_image_bytes`] for async callers (gh #153): the same write
-/// through `tokio::fs`, so tool-result persistence never blocks a
+/// through `rt::fs`, so tool-result persistence never blocks a
 /// runtime thread.
 pub async fn store_image_bytes_async(
     session: &Session,
     bytes: &[u8],
 ) -> Result<String, AttachmentError> {
-    use tokio::io::AsyncWriteExt;
     let hash = lca_tools::sha256_hex(bytes);
     let dir = session.dir().join("attachments");
-    tokio::fs::create_dir_all(&dir)
+    lca_tools::rt::fs::create_dir_all(&dir)
         .await
         .map_err(|err| AttachmentError(format!("cannot create {}: {err}", dir.display())))?;
     let target = dir.join(&hash);
-    if !tokio::fs::try_exists(&target)
+    if !lca_tools::rt::fs::try_exists(&target)
         .await
         .map_err(|err| AttachmentError(format!("cannot stat {}: {err}", target.display())))?
     {
-        // Owner-only (0600 on Unix), like the sync writer: the
-        // `create_new` miss below races a parallel identical store,
-        // which wrote the same content-addressed bytes - ignore it.
-        let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        // Owner-only on Unix: `tokio::fs::OpenOptions` carries its
-        // own `mode`, no trait import needed.
-        #[cfg(unix)]
-        options.mode(0o600);
-        match options.open(&target).await {
-            Ok(mut file) => {
-                file.write_all(bytes).await.map_err(|err| {
-                    AttachmentError(format!("cannot write {}: {err}", target.display()))
-                })?;
-                // Gh #547: **flush before returning the hash**, because on Unix
-                // `tokio::fs` hands the write to a blocking thread and its
-                // `Drop` only *schedules* the close. Measured on this box: 100
-                // consecutive stores, 45-83 of them read back 0 bytes on the
-                // line after `Ok` - and the sync twin then sees an existing
-                // empty file and skips its own write, so the blank bytes can
-                // outlive the call that reported success. A reader that ran
-                // immediately (the assembly prefetch below does exactly that)
-                // was reading whatever the scheduler had managed.
-                file.flush().await.map_err(|err| {
-                    AttachmentError(format!("cannot write {}: {err}", target.display()))
-                })?;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(err) => {
-                return Err(AttachmentError(format!(
-                    "cannot create {}: {err}",
-                    target.display()
-                )));
-            }
-        }
+        // Owner-only (0600 on Unix), like the sync writer: a false answer
+        // means the file appeared in a parallel identical store, which wrote
+        // the same content-addressed bytes - ignore it.
+        lca_tools::rt::fs::create_new(&target, bytes)
+            .await
+            .map_err(|err| AttachmentError(format!("cannot create {}: {err}", target.display())))?;
     }
     mark_staged(session, &hash);
     Ok(hash)
@@ -220,7 +190,7 @@ fn write_attachment(path: &std::path::Path, bytes: &[u8]) -> Result<(), Attachme
 
 /// Every attachment hash the records reference (gh #153): user
 /// attachments plus tool-result images, deduplicated in first-seen
-/// order. The async turn pre-reads exactly these through `tokio::fs`
+/// order. The async turn pre-reads exactly these through `rt::fs`
 /// and hands assembly a map lookup, so no request assembly blocks a
 /// runtime thread on the filesystem.
 pub fn attachment_hashes(records: &[Record]) -> Vec<String> {
@@ -241,7 +211,7 @@ pub fn attachment_hashes(records: &[Record]) -> Vec<String> {
     hashes
 }
 
-/// Read one stored attachment through `tokio::fs` (gh #153): the
+/// Read one stored attachment through `rt::fs` (gh #153): the
 /// async half of the prefetch pair. A missing file or non-image
 /// resolves to `None`, exactly like the sync closure it replaces.
 pub async fn read_attachment_async(
@@ -250,7 +220,7 @@ pub async fn read_attachment_async(
     hash: &str,
 ) -> Option<Attachment> {
     let path = store.attachment_path(session, hash)?;
-    let bytes = tokio::fs::read(path).await.ok()?;
+    let bytes = lca_tools::rt::fs::read(path).await.ok()?;
     let media_type = lca_protocol::sniff_image_media_type(&bytes)?;
     Some(Attachment {
         media_type: media_type.to_string(),

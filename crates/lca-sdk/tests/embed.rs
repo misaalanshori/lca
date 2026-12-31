@@ -661,3 +661,116 @@ async fn a_session_uses_the_store_the_host_passed() {
         "the turn asked the host's own store for the workspace trust"
     );
 }
+
+// Gh #688: `Session::cancel` used to run the turn's cancellation listeners
+// while holding the state mutex. A listener that called back into the session
+// deadlocked natively and panicked on wasm's recursive std lock. The row runs
+// on a helper thread with a five-second limit because the old code would hang.
+struct ReentrantCancel {
+    session: std::sync::Mutex<Option<std::sync::Weak<Session>>>,
+}
+
+impl lca_ext_abi::ExtensionDispatch for ReentrantCancel {
+    fn name(&self) -> &str {
+        "reentrant-cancel"
+    }
+    fn delivery(&self) -> lca_ext_abi::DeliveryMode {
+        lca_ext_abi::DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<lca_ext_abi::World> {
+        vec![lca_ext_abi::World::Hooks]
+    }
+    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, lca_protocol::DispatchError> {
+        Ok(Vec::new())
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a lca_protocol::ToolCall,
+    ) -> lca_ext_abi::DispatchFuture<
+        'a,
+        Result<lca_protocol::ToolResult, lca_protocol::DispatchError>,
+    > {
+        Box::pin(std::future::ready(Err(
+            lca_protocol::DispatchError::MissingWorld {
+                extension: "reentrant-cancel".to_string(),
+                world: "tool",
+            },
+        )))
+    }
+    fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, lca_protocol::DispatchError> {
+        Ok(Vec::new())
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+        Ok(Vec::new())
+    }
+    fn interrupt(&self) {
+        if let Some(session) = self
+            .session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            session.cancel();
+        }
+    }
+}
+
+// Verifies: gh #688 - a cancellation listener may call `Session::cancel`
+// again without deadlocking (native) or panicking (wasm).
+#[test]
+fn a_cancel_listener_may_cancel_the_session_again() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let outcome = runtime.block_on(async {
+            let root = scratch("sdk-reentrant-cancel");
+            let provider = Arc::new(
+                FakeProvider::builder()
+                    .turn(|t| {
+                        t.pause(500).text("never").usage(Usage {
+                            input: 5,
+                            output: 1,
+                            ..Usage::default()
+                        })
+                    })
+                    .build(),
+            );
+            let extension = Arc::new(ReentrantCancel {
+                session: std::sync::Mutex::new(None),
+            });
+            let mut registry = lca_core::ExtensionRegistry::new();
+            registry.register(extension.clone());
+            let session = Arc::new(
+                Session::create(project_of(&root), root.join("data"), provider, "faux-1")
+                    .expect("session starts")
+                    .with_extensions(Arc::new(registry)),
+            );
+            *extension
+                .session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(&session));
+            let canceller = {
+                let session = session.clone();
+                async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    session.cancel();
+                }
+            };
+            let (outcome, ()) = tokio::join!(session.send("hi"), canceller);
+            outcome
+        });
+        let _ = tx.send(outcome.stop_reason);
+    });
+    let reason = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("cancel must not deadlock on the state lock");
+    assert_eq!(reason, lca_protocol::StopReason::Cancelled);
+}

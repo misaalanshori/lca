@@ -423,7 +423,7 @@ impl Agent<'_> {
                         );
                         if !delay.is_zero() {
                             tokio::select! {
-                                    _ = tokio::time::sleep(delay) => {}
+                                    _ = lca_tools::rt::sleep(delay) => {}
                                     // Gh #621 §1: the pair is closed here, not at
                                     // the turn's end, so a consumer reading the
                                     // backoff sees `retry-end` before the cancellation

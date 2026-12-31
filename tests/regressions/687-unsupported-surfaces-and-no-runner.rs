@@ -211,8 +211,11 @@ fn every_arboard_call_moved_to_native_clipboard_with_an_off_switch() {
 
 #[test]
 fn long_searches_yield_and_the_rt_checkpoint_exists() {
-    let rt = read("crates/lca-tools/src/rt/mod.rs");
-    assert!(rt.contains("pub fn checkpoint() {}"));
+    let native = read("crates/lca-tools/src/rt/native.rs");
+    assert!(native.contains("pub fn checkpoint() {}"));
+    let local = read("crates/lca-tools/src/rt/local.rs");
+    let checkpoint = function_body(&local, "pub fn checkpoint()");
+    assert!(checkpoint.contains("idle(Duration::ZERO)"));
     let search = read("crates/lca-tools/src/search.rs");
     let keep = function_body(&search, "fn keep_going(");
     assert!(keep.contains("crate::rt::checkpoint();"));

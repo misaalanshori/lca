@@ -494,7 +494,23 @@ impl Provider for FakeProvider {
         Box::pin(async move {
             for step in events {
                 match step {
-                    Step::Pause(duration) => tokio::time::sleep(duration).await,
+                    Step::Pause(duration) => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        tokio::time::sleep(duration).await;
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let deadline = std::time::Instant::now() + duration;
+                            std::future::poll_fn(move |cx| {
+                                if std::time::Instant::now() >= deadline {
+                                    std::task::Poll::Ready(())
+                                } else {
+                                    cx.waker().wake_by_ref();
+                                    std::task::Poll::Pending
+                                }
+                            })
+                            .await;
+                        }
+                    }
                     Step::Event(event) => {
                         if tx.send(event).await.is_err() {
                             return Ok(()); // host stopped listening: cancellation

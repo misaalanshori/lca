@@ -180,7 +180,7 @@ async fn bounded_head(
     label: &str,
     after: std::time::Duration,
 ) -> Result<Reply, Error> {
-    match tokio::time::timeout(after, client.get(url, headers)).await {
+    match lca_tools::rt::timeout(after, client.get(url, headers)).await {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => Err(Error::Fetch(format!("{url}: {err}"))),
         Err(_) => Err(Error::Fetch(format!(
@@ -637,7 +637,7 @@ async fn collect_body_bounded(
         }
         Ok(collected)
     };
-    match tokio::time::timeout(timeout, read).await {
+    match lca_tools::rt::timeout(timeout, read).await {
         Ok(outcome) => outcome,
         Err(_) => Err(Error::Fetch(format!(
             "{target}: the body did not arrive within {timeout:?} - the host stalled mid-transfer"

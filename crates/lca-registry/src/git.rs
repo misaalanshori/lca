@@ -106,7 +106,9 @@ fn git_within(args: &[&str], dir: Option<&Path>, timeout: Duration) -> Result<St
     // Drain both pipes on their own threads (see the doc comment).
     let stdout = child.stdout();
     let stderr = child.stderr();
+    #[allow(clippy::disallowed_methods)] // not reached on wasm: resolve_git refuses first (#685)
     let out_thread = std::thread::spawn(move || read_all(stdout));
+    #[allow(clippy::disallowed_methods)] // not reached on wasm: resolve_git refuses first (#685)
     let err_thread = std::thread::spawn(move || read_all(stderr));
     let deadline = Instant::now() + timeout;
     let status = loop {

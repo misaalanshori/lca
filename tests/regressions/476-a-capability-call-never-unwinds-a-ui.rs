@@ -53,14 +53,21 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(root.join(path)).unwrap_or_else(|err| panic!("read {path}: {err}"))
 }
 
-/// The body of `fn drive`.
+/// The body of `pub fn block_on` in `rt/native.rs` (gh #688 moved the seam).
 fn drive_body() -> String {
-    let source = read("crates/lca-tools/src/capabilities/mod.rs");
+    let source = read("crates/lca-tools/src/rt/native.rs");
     let start = source
-        .find("pub(super) fn drive<")
-        .expect("the drive seam exists");
+        .find("pub fn block_on<")
+        .expect("the block_on seam exists");
     let rest = &source[start..];
-    rest[..rest.find("\n    }\n").expect("drive has a body")].to_string()
+    let mut offset = 0usize;
+    for line in rest.split_inclusive('\n') {
+        if offset > 0 && line.trim_end() == "}" {
+            return rest[..offset].to_string();
+        }
+        offset += line.len();
+    }
+    panic!("block_on has a body");
 }
 
 // Verifies: gh #476 - **one `block_on` for the layer, and it goes through
@@ -92,18 +99,29 @@ fn the_seam_reenters_a_blocking_region_instead_of_panicking() {
 // show up in the row that covers this one.
 #[test]
 fn every_block_on_is_a_named_path_in_one_place() {
-    let source = read("crates/lca-tools/src/capabilities/mod.rs");
+    let native = read("crates/lca-tools/src/rt/native.rs");
     // Count real calls: `block_on(` with a `handle.` or `runtime.` receiver, and
     // skip doc-comment lines.
-    let calls: Vec<&str> = source
+    let calls: Vec<&str> = native
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))
         .filter(|line| line.contains(".block_on(") || line.contains("::block_on("))
         .collect();
     assert!(
         calls.len() >= 2 && calls.len() <= 4,
-        "every `block_on` sits in `drive`/`shared_drive` - the multi-threaded \
+        "every `block_on` sits in the three-shape seam - the multi-threaded \
          branch, the current-thread branch, and the no-runtime path: {calls:#?}"
+    );
+    let capabilities = read("crates/lca-tools/src/capabilities/mod.rs");
+    let seam_calls: Vec<&str> = capabilities
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .filter(|line| line.contains("rt::block_on("))
+        .collect();
+    assert_eq!(
+        seam_calls.len(),
+        1,
+        "`capabilities/mod.rs` drives through exactly one `rt::block_on`: {seam_calls:#?}"
     );
     // And the **net module** — the code with the most capability I/O — has none
     // of its own. Gh #629 split it into `net/{mod,body,oauth}.rs`; the module
@@ -155,11 +173,9 @@ fn the_flavour_decides_which_affordance_is_used() {
 /// - `lca_core::drive_blocking` - already the correct shape for this problem (a
 ///   dedicated thread with its own current-thread runtime), and it is what the
 ///   compaction and `/usage` callers use from the interface thread.
-/// - `lca_core::ext_provider::complete` - has the *same* `handle.block_on`
-///   assumption, but its only caller is compaction, which runs on the turn's own
-///   worker thread (`tui/runner.rs` spawns `turn_worker`), so there is no poll to
-///   block. Noted rather than changed: it is outside this brief's boundary, and
-///   the pattern is worth fixing with the same one-liner if a caller ever moves.
+/// - `lca_core::ext_provider::complete` - had the *same* `handle.block_on`
+///   assumption; gh #688 moved it onto `lca_tools::rt::block_on`, which gains
+///   `block_in_place` on its ambient path too.
 /// - `lca-cli/src/tui/hub.rs::install_row` and `tui/runner.rs` - both build a
 ///   runtime on a **spawned** thread (`spawn_install`, `turn_worker`), so they are
 ///   outside any poll by construction.

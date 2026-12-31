@@ -269,12 +269,28 @@ fn both_attachment_writers_treat_a_create_race_as_success() {
     let async_end = async_body.find("\n}\n").expect("the function ends");
     let async_body = &async_body[..async_end];
     assert!(
-        async_body.contains("ErrorKind::AlreadyExists"),
-        "the async twin keeps its `AlreadyExists` arm: {async_body}"
+        async_body.contains("rt::fs::create_new("),
+        "the async twin delegates its create to the shared helper: {async_body}"
+    );
+
+    // Gh #688: the create race and the flush moved to the native `create_new`
+    // in `rt/fs.rs`; read them there, where the tokio writer lives.
+    let helper = read("crates/lca-tools/src/rt/fs.rs");
+    let helper_start = helper
+        .find("pub(super) async fn create_new(")
+        .expect("the native create_new exists");
+    let helper_body = &helper[helper_start..];
+    let helper_end = helper_body
+        .find("\n    }\n")
+        .expect("create_new has a body");
+    let helper_body = &helper_body[..helper_end];
+    assert!(
+        helper_body.contains("ErrorKind::AlreadyExists"),
+        "the native helper keeps its `AlreadyExists` arm: {helper_body}"
     );
     assert!(
-        async_body.contains("file.flush()"),
+        helper_body.contains("file.flush()"),
         "and it flushes before reporting a hash, because `tokio::fs` closes \
-         asynchronously: {async_body}"
+         asynchronously: {helper_body}"
     );
 }

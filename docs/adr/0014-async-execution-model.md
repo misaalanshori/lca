@@ -98,3 +98,25 @@ instead of waiting out the running call (FR-EXT-14). No WIT or ABI change.
 On the web target there is no blocking pool and no second thread. ADR-0061
 replaces the blocking region with one completion wait. Nothing changes
 natively.
+
+
+## Annotation, 2026-12-31 (gh #688)
+
+The native execution model above is unchanged: one multi-threaded Tokio
+runtime, blocking regions for capability calls, and `block_in_place` on the
+multi-threaded poll path. The one place that knows how to wait is now
+`lca_tools::rt` (`rt/native.rs` natively). On `wasm32-wasip2` there is no
+Tokio runtime, no block pool and no second thread, so `rt` re-exports
+`rt/local.rs`: one single-thread executor with per-future wake flags, a task
+map, `BTreeMap` timers, nested `block_on` and `rt::blocking` running inline.
+`rt::sleep`, `rt::timeout`, `rt::checkpoint` and `rt::fs` replace Tokio's
+waiters on the turn path (attachments, instructions, retry backoff, stream
+guard, live-output tick, provider completion, search/tool execution and the
+registry's three timers), and `rt::checkpoint` lets cancel land between tool
+rounds. No std lock is held across a wait on that path: `ExtensionProvider`'s
+settings lock is released before `provider_models`, and `Session::cancel`
+releases its state lock before running listeners. A whole
+`lca_sdk::Session::send` turn (assemble, stream, tools, compaction with a
+nested synchronous completion, cancel, resume) is proven under wasmtime on
+`wasm32-wasip2` by `crates/lca-sdk/tests/wasip2_turn.rs`; the executor's own
+rows run natively in `rt/local.rs`. No ABI change.

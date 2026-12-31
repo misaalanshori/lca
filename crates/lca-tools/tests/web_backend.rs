@@ -122,3 +122,33 @@ fn a_pty_a_listener_and_a_link_are_refused_and_never_trap() {
         "{err:?}"
     );
 }
+
+// Verifies: gh #688 - the rt helpers the turn path uses (fs, sleep, timeout,
+// blocking) work on wasm32-wasip2 through the single-thread executor.
+#[test]
+fn rt_fs_and_timers_work_on_wasm() {
+    let root =
+        lca_protocol::temp_root().join(format!("lca-688-rt-{}", lca_protocol::instance_id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let path = root.join("file");
+    let created = lca_tools::rt::block_on(lca_tools::rt::fs::create_new(&path, b"hi"));
+    assert!(created.expect("create"));
+    let created_again = lca_tools::rt::block_on(lca_tools::rt::fs::create_new(&path, b"no"));
+    assert!(!created_again.expect("create again"));
+    let bytes = lca_tools::rt::block_on(lca_tools::rt::fs::read(&path)).expect("read");
+    assert_eq!(bytes, b"hi");
+    let items = lca_tools::rt::block_on(lca_tools::rt::fs::read_dir(&root)).expect("list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "file");
+    assert!(!items[0].is_dir);
+    lca_tools::rt::block_on(lca_tools::rt::sleep(std::time::Duration::from_millis(1)));
+    let timed = lca_tools::rt::block_on(lca_tools::rt::timeout(
+        std::time::Duration::from_millis(2),
+        std::future::pending::<()>(),
+    ));
+    assert_eq!(timed, Err(lca_tools::rt::Elapsed));
+    let work = lca_tools::rt::block_on(lca_tools::rt::blocking(|| 3u8));
+    assert_eq!(work.expect("blocking"), 3);
+    let _ = std::fs::remove_dir_all(&root);
+}

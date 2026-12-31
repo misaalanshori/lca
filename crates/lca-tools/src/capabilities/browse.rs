@@ -110,10 +110,51 @@ struct Visit {
     contacted: HashSet<String>,
 }
 
+struct BackgroundTask {
+    #[cfg(not(target_arch = "wasm32"))]
+    task: tokio::task::AbortHandle,
+    #[cfg(target_arch = "wasm32")]
+    cancel: crate::CancelFlag,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_background_send<F: std::future::Future<Output = ()> + Send + 'static>(
+    future: F,
+) -> BackgroundTask {
+    BackgroundTask {
+        task: crate::rt::shared_runtime().spawn(future).abort_handle(),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_background_send<F: std::future::Future<Output = ()> + 'static>(
+    future: F,
+) -> BackgroundTask {
+    let cancel = crate::CancelFlag::new();
+    let stop = cancel.clone();
+    crate::rt::spawn_local("browse.request", async move {
+        tokio::select! {
+            biased;
+            () = stop.wait_cancelled() => {}
+            () = future => {}
+        }
+    });
+    BackgroundTask { cancel }
+}
+
+impl BackgroundTask {
+    fn abort(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.task.abort();
+        #[cfg(target_arch = "wasm32")]
+        self.cancel.cancel();
+    }
+}
+
 enum Slot {
     Running {
         visit: u32,
-        task: tokio::task::AbortHandle,
+        task: BackgroundTask,
     },
     Done {
         visit: u32,
@@ -151,7 +192,7 @@ impl Table {
         Some(id)
     }
 
-    fn drop_slot(&mut self, id: u32) -> Option<(Option<tokio::task::AbortHandle>, bool)> {
+    fn drop_slot(&mut self, id: u32) -> Option<(Option<BackgroundTask>, bool)> {
         match self.slots.remove(&id) {
             Some(Slot::Running { task, .. }) => Some((Some(task), false)),
             Some(Slot::Done { result, .. }) => {
@@ -377,11 +418,12 @@ async fn run_task(ctx: TaskContext) {
         let addrs = match parse_ip_host(&host) {
             Some(ip) => vec![ip],
             None => {
-                let resolved = tokio::task::spawn_blocking(move || {
-                    resolve_addrs_for(&host, port, &test_resolver)
-                })
-                .await
-                .map_err(|err| BrowseError::Io(format!("resolution task failed: {err}")))??;
+                let resolved =
+                    crate::rt::blocking(move || resolve_addrs_for(&host, port, &test_resolver))
+                        .await
+                        .map_err(|err| {
+                            BrowseError::Io(format!("resolution task failed: {err}"))
+                        })??;
                 if resolved.is_empty() {
                     return Err(BrowseError::Dns(format!(
                         "cannot resolve {}: no addresses",
@@ -870,11 +912,10 @@ impl Capabilities {
             port,
             target_local,
         };
-        let join = shared_runtime().spawn(async move {
+        let abort = spawn_background_send(async move {
             let _ = rx.await;
             run_task(ctx).await;
         });
-        let abort = join.abort_handle();
         {
             let mut table = lock(&self.browse.table);
             if !table.visits.contains_key(&visit) {
@@ -986,7 +1027,7 @@ impl Capabilities {
 
     /// Stop everything and empty the table; ids are never reused.
     pub fn browse_reset(&self) {
-        let aborts: Vec<tokio::task::AbortHandle> = {
+        let aborts: Vec<BackgroundTask> = {
             let mut table = lock(&self.browse.table);
             table.visits.clear();
             table.finished.clear();

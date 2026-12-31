@@ -31,13 +31,17 @@ pub enum BridgeError<E> {
 /// the host's provider-stream bridge (ADR-0014's blocking-region rule):
 /// dropping the returned future closes the bridge, `work` sees its
 /// pushes fail, and the stream stops (FR-CONC-3).
+///
+/// On wasm there is no blocking thread: `rt::blocking` runs `work` inline
+/// at the first poll, so a finished reply arrives in one piece. No web code
+/// calls this: web providers are sibling modules.
 pub async fn bridge_stream<E: Send + 'static>(
     work: impl FnOnce(Arc<dyn EventSink>) -> Result<(), E> + Send + 'static,
     sink: &dyn EventSink,
 ) -> Result<(), BridgeError<E>> {
     let (stx, mut srx) = tokio::sync::mpsc::unbounded_channel();
-    let mut join = tokio::task::spawn_blocking(move || work(Arc::new(Bridge(stx))));
-    let mut joined: Option<Result<Result<(), E>, tokio::task::JoinError>> = None;
+    let mut join = crate::rt::blocking(move || work(Arc::new(Bridge(stx))));
+    let mut joined: Option<Result<Result<(), E>, crate::rt::WorkPanicked>> = None;
     loop {
         if joined.is_some() {
             while let Some(event) = srx.recv().await {

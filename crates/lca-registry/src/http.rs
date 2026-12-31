@@ -152,7 +152,7 @@ pub async fn plain_get_within_capped(
         }
         Ok(collected)
     };
-    match tokio::time::timeout(timeout, work).await {
+    match lca_tools::rt::timeout(timeout, work).await {
         Ok(outcome) => outcome,
         Err(_) => Err(Error::Fetch(format!(
             "GET {host}: the host did not answer within {}s - check the network, or the host may be down",
