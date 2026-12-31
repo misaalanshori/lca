@@ -303,7 +303,7 @@ jobs:
           cd dist && sha256sum * > artifacts.sha256 && cat artifacts.sha256
       - name: Sign the artifacts (provenance attestation)
         if: ${{ steps.newer.outputs.build == 'true' }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/*
