@@ -364,7 +364,60 @@ pub fn build_request(
     if system_parts.is_empty() {
         system_parts.push(serde_json::json!({ "text": "" }));
     }
-    for message in &request.messages {
+    let inline_image = |media_type: &str, bytes: &[u8]| {
+        serde_json::json!({
+            "inlineData": {
+                "mimeType": media_type,
+                "data": lca_protocol::base64_encode(bytes),
+            }
+        })
+    };
+    let mut index = 0;
+    while index < request.messages.len() {
+        let message = &request.messages[index];
+        // Gemini reports tool results on the user side; consecutive tool
+        // results share one user content, with every functionResponse before
+        // the inlineData parts they carry (gh #113).
+        if message.role == lca_protocol::MessageRole::Tool {
+            let mut responses = Vec::new();
+            let mut images = Vec::new();
+            while index < request.messages.len()
+                && request.messages[index].role == lca_protocol::MessageRole::Tool
+            {
+                let tool = &request.messages[index];
+                let text: String = tool
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        lca_protocol::ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let name = tool
+                    .tool_call_id
+                    .as_deref()
+                    .and_then(|id| call_names.get(id).copied())
+                    .unwrap_or("tool");
+                responses.push(serde_json::json!({
+                    "functionResponse": {
+                        "name": name,
+                        "response": { "result": text },
+                    }
+                }));
+                for block in &tool.content {
+                    if let lca_protocol::ContentBlock::Image { media_type, bytes } = block {
+                        images.push(inline_image(media_type, bytes));
+                    }
+                }
+                index += 1;
+            }
+            let mut parts = responses;
+            parts.extend(images);
+            if !parts.is_empty() {
+                contents.push(serde_json::json!({ "role": "user", "parts": parts }));
+            }
+            continue;
+        }
         let role = match message.role {
             // gh #280: a System message is the root prompt, never a turn. It is
             // already in `systemInstruction`, so serializing it into `contents`
@@ -374,9 +427,12 @@ pub fn build_request(
             // (the same class as gh #299). The arm is explicit, and every role
             // is named, so the next variant added to `MessageRole` cannot fall
             // into "user" the way this one silently did.
-            lca_protocol::MessageRole::System => continue,
-            // Gemini's turn vocabulary is user/model only: a tool result is
-            // reported back as the user side, a tool call as the model side.
+            lca_protocol::MessageRole::System => {
+                index += 1;
+                continue;
+            }
+            // Gemini's turn vocabulary is user/model only: a tool call as the
+            // model side is serialized from the assistant message below.
             lca_protocol::MessageRole::User | lca_protocol::MessageRole::Tool => "user",
             lca_protocol::MessageRole::Assistant => "model",
         };
@@ -389,75 +445,56 @@ pub fn build_request(
                 _ => None,
             })
             .collect();
-        if message.role == lca_protocol::MessageRole::Tool {
-            let name = message
-                .tool_call_id
-                .as_deref()
-                .and_then(|id| call_names.get(id).copied())
-                .unwrap_or("tool");
-            parts.push(serde_json::json!({
-                "functionResponse": {
-                    "name": name,
-                    "response": { "result": text },
-                }
-            }));
-        } else {
-            if !text.is_empty() {
-                parts.push(serde_json::json!({ "text": text }));
+        if !text.is_empty() {
+            parts.push(serde_json::json!({ "text": text }));
+        }
+        for block in &message.content {
+            if let lca_protocol::ContentBlock::Image { media_type, bytes } = block {
+                parts.push(inline_image(media_type, bytes));
             }
-            for block in &message.content {
-                if let lca_protocol::ContentBlock::Image { media_type, bytes } = block {
-                    parts.push(serde_json::json!({
-                        "inlineData": {
-                            "mimeType": media_type,
-                            "data": lca_protocol::base64_encode(bytes),
-                        }
-                    }));
-                }
-            }
-            // The host persists the streamed thoughtSignature as a
-            // Reasoning block (gh #41 via assemble); Gemini's
-            // generateContent API requires it echoed inside replayed
-            // functionCall parts or the call fails HTTP 400. One run
-            // carries one signature, so the message's applies to all
-            // of its calls.
-            let thought_signature: Option<&str> =
-                message.content.iter().find_map(|block| match block {
-                    lca_protocol::ContentBlock::Reasoning {
-                        signature: Some(signature),
-                        ..
-                    } => Some(signature.as_str()),
-                    _ => None,
-                });
-            for call in &message.tool_calls {
-                let args: serde_json::Value = serde_json::from_str(&call.arguments)
-                    .unwrap_or_else(|_| serde_json::json!({ "arguments": call.arguments }));
-                let mut part = serde_json::Map::new();
+        }
+        // The host persists the streamed thoughtSignature as a
+        // Reasoning block (gh #41 via assemble); Gemini's
+        // generateContent API requires it echoed inside replayed
+        // functionCall parts or the call fails HTTP 400. One run
+        // carries one signature, so the message's applies to all
+        // of its calls.
+        let thought_signature: Option<&str> =
+            message.content.iter().find_map(|block| match block {
+                lca_protocol::ContentBlock::Reasoning {
+                    signature: Some(signature),
+                    ..
+                } => Some(signature.as_str()),
+                _ => None,
+            });
+        for call in &message.tool_calls {
+            let args: serde_json::Value = serde_json::from_str(&call.arguments)
+                .unwrap_or_else(|_| serde_json::json!({ "arguments": call.arguments }));
+            let mut part = serde_json::Map::new();
+            part.insert(
+                "functionCall".to_string(),
+                serde_json::json!({
+                    "id": call.call_id,
+                    "name": call.name,
+                    "args": args,
+                }),
+            );
+            // The signature rides as a SIBLING of functionCall on
+            // the part — the exact shape the stream delivers it in.
+            // Nested inside functionCall, this gateway rejects it
+            // as an unknown field (camelCase and snake_case both).
+            if let Some(signature) = thought_signature {
                 part.insert(
-                    "functionCall".to_string(),
-                    serde_json::json!({
-                        "id": call.call_id,
-                        "name": call.name,
-                        "args": args,
-                    }),
+                    "thoughtSignature".to_string(),
+                    serde_json::Value::String(signature.to_string()),
                 );
-                // The signature rides as a SIBLING of functionCall on
-                // the part — the exact shape the stream delivers it in.
-                // Nested inside functionCall, this gateway rejects it
-                // as an unknown field (camelCase and snake_case both).
-                if let Some(signature) = thought_signature {
-                    part.insert(
-                        "thoughtSignature".to_string(),
-                        serde_json::Value::String(signature.to_string()),
-                    );
-                }
-                parts.push(serde_json::Value::Object(part));
             }
+            parts.push(serde_json::Value::Object(part));
         }
-        if parts.is_empty() {
-            continue;
+        if !parts.is_empty() {
+            contents.push(serde_json::json!({ "role": role, "parts": parts }));
         }
-        contents.push(serde_json::json!({ "role": role, "parts": parts }));
+        index += 1;
     }
     // pi-antigravity `convertTools(declaredTools, isClaude ||
     // model.id.startsWith("gpt-oss-"))`: Gemini takes the schema as-is

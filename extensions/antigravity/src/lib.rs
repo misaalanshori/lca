@@ -1022,6 +1022,85 @@ mod tests {
         assert_eq!(parts[1]["inlineData"]["data"], "AQID");
     }
 
+    fn tool_message(
+        call_id: &str,
+        text: &str,
+        image: Option<(&str, &[u8])>,
+    ) -> lca_protocol::ChatMessage {
+        let mut content = vec![lca_protocol::ContentBlock::Text {
+            text: text.to_string(),
+        }];
+        if let Some((media_type, bytes)) = image {
+            content.push(lca_protocol::ContentBlock::Image {
+                media_type: media_type.to_string(),
+                bytes: bytes.to_vec(),
+            });
+        }
+        lca_protocol::ChatMessage {
+            role: lca_protocol::MessageRole::Tool,
+            content,
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.to_string()),
+            usage: None,
+            extras: Default::default(),
+        }
+    }
+
+    fn tool_request(messages: Vec<lca_protocol::ChatMessage>) -> lca_protocol::CompletionRequest {
+        lca_protocol::CompletionRequest {
+            messages,
+            tools: Vec::new(),
+            model: "gemini".to_string(),
+            stable_prefix: 0,
+            extras: Default::default(),
+        }
+    }
+
+    // Verifies: gh #113 - a tool result image reaches Gemini as an inlineData
+    // part after the functionResponse in the same user content.
+    #[test]
+    fn a_tool_result_image_maps_to_inline_data_after_the_function_response() {
+        let request = tool_request(vec![tool_message(
+            "call-7",
+            "read shot.png",
+            Some(("image/png", &[1, 2, 3])),
+        )]);
+        let body = build_request(&request, "sys", "mock-project", "gemini-3.8-flash-low");
+        let contents = body["request"]["contents"].as_array().expect("contents");
+        assert_eq!(contents.len(), 1, "one tool result turn: {contents:?}");
+        assert_eq!(contents[0]["role"], "user");
+        let parts = contents[0]["parts"].as_array().expect("parts");
+        assert!(
+            parts[0].get("functionResponse").is_some(),
+            "the functionResponse comes first: {parts:?}"
+        );
+        assert_eq!(parts[1]["inlineData"]["mimeType"], "image/png");
+        assert_eq!(parts[1]["inlineData"]["data"], "AQID");
+    }
+
+    // Verifies: gh #113 - parallel tool results share one user content, with
+    // every functionResponse before the inlineData parts they carry.
+    #[test]
+    fn parallel_tool_result_images_follow_all_function_responses() {
+        let request = tool_request(vec![
+            tool_message("call-1", "first", Some(("image/png", &[1, 2, 3]))),
+            tool_message("call-2", "second", Some(("image/png", &[4, 5, 6]))),
+        ]);
+        let body = build_request(&request, "sys", "mock-project", "gemini-3.8-flash-low");
+        let contents = body["request"]["contents"].as_array().expect("contents");
+        assert_eq!(contents.len(), 1, "one shared user content: {contents:?}");
+        let parts = contents[0]["parts"].as_array().expect("parts");
+        assert_eq!(parts.len(), 4, "two responses then two images: {parts:?}");
+        for part in &parts[..2] {
+            assert!(
+                part.get("functionResponse").is_some(),
+                "the response parts lead: {parts:?}"
+            );
+        }
+        assert_eq!(parts[2]["inlineData"]["data"], "AQID");
+        assert_eq!(parts[3]["inlineData"]["data"], "BAUG");
+    }
+
     fn assistant_with_call(signature: Option<&str>) -> lca_protocol::ChatMessage {
         lca_protocol::ChatMessage {
             role: lca_protocol::MessageRole::Assistant,
