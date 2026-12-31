@@ -51,6 +51,7 @@ mod dialog_wait;
 pub mod ext;
 mod headless;
 mod invoke;
+mod last_version;
 mod models;
 pub(crate) mod permission_rules;
 pub(crate) mod persist;

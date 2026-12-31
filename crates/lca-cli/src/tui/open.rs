@@ -100,6 +100,13 @@ pub(super) fn open(
             lca_ui::display_path(&cwd.display().to_string())
         ));
     }
+    // Gh #400: an upgrade shows one line under the header; a first start and a
+    // resumed session show nothing. Only the interactive path reaches here.
+    let resumed = session.meta_path().is_file() || !initial_records.is_empty();
+    if let Some(line) = crate::last_version::startup_notice(&data, env!("PRODUCT_VERSION"), resumed)
+    {
+        initial_head.insert(0, line);
+    }
     // ADR-0042: the mode applies to the shared grant store, so the model's
     // tool calls and an extension's `process` calls answer alike. The banner
     // leads the transcript: hands-free must never mean invisible.

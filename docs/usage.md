@@ -177,6 +177,10 @@ shortened with an ellipsis rather than pushing the row past the pane. The header
 keeps its expanded state across `/new`, so opening a fresh session does not make you
 press it again.
 
+After an upgrade, a fresh interactive start prints one line under the header,
+`Updated to X.Y.Z. /changelog shows what is new.`, while a first start and a
+resumed session print nothing.
+
 The mark's three colours are the logo's own — they do not follow `/theme`, because
 they are icon colours rather than app colours. Every key on the hint line comes from
 your live keybindings, so a rebind changes what the header says; an action you have
