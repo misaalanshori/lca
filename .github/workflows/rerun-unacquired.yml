@@ -1,0 +1,46 @@
+name: rerun-unacquired
+
+# Gh #640: an unstable run whose legs were never acquired by a runner is tried
+# again (up to three re-attempts). A real build failure is never retried.
+on:
+  workflow_run:
+    workflows: [unstable]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: retry a run whose legs never got a runner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun only unacquired legs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "$ATTEMPT" -ge 4 ]; then
+            echo "attempt $ATTEMPT is not below 4; leaving run $ID alone"
+            exit 0
+          fi
+          jobs=$(gh api --paginate \
+            "repos/$REPO/actions/runs/$ID/attempts/$ATTEMPT/jobs" \
+            | jq -s '[.[].jobs[]]')
+          retry=$(jq -r '
+            [.[] | select(.conclusion != "success" and .conclusion != "skipped")] as $bad
+            | if ($bad | length) > 0
+                 and ($bad | all(((.runner_name // "") == "")
+                                 and ((.steps // []) | length) == 0))
+              then "yes" else "no" end
+          ' <<<"$jobs")
+          if [ "$retry" != "yes" ]; then
+            echo "run $ID has no unacquired legs to retry"
+            exit 0
+          fi
+          echo "retrying unacquired legs of run $ID (attempt $ATTEMPT)"
+          gh run rerun "$ID" --failed

@@ -84,7 +84,12 @@ fn every_unstable_job_waits_for_the_ready_check() {
         ("\n  artifacts:\n", "\n  release:\n"),
     ] {
         let job = between(&yaml, start, end);
-        assert!(job.contains("needs: ready"), "{start} waits for ready");
+        let needs_ready = if start.contains("extensions") {
+            job.contains("needs: [ready, artifacts]")
+        } else {
+            job.contains("needs: ready")
+        };
+        assert!(needs_ready, "{start} waits for ready");
         assert!(
             job.contains("if: ${{ needs.ready.outputs.build == 'true' }}"),
             "{start} builds only when ready says true"

@@ -1169,3 +1169,8 @@ mod browse_capability_771;
 // Gh #686: outbound HTTP behind one transport trait; the gate stays above it.
 #[path = "686-http-transport-seam.rs"]
 mod http_transport_seam;
+
+// Gh #640: an unstable leg that never got a runner is retried, an older
+// release refuses to upload, and extension images wait for all binaries.
+#[path = "640-unstable-unacquired-retry.rs"]
+mod unstable_unacquired_retry_640;
