@@ -241,3 +241,62 @@ fn the_accept_is_silent_outside_json_mode() {
         written(&out)
     );
 }
+
+fn golden_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/headless-envelope.jsonl")
+}
+
+// Verifies: gh #689 - every event kind's bytes match the committed golden
+// stream, so moving the envelope below `lca-cli` cannot change stdout. The
+// driver emits the three non-turn rows once, then the full event list once
+// with `session_truncated` false and once true. `LCA_UPDATE_GOLDEN=1` rewrites
+// the file; otherwise a missing or different file fails.
+#[test]
+fn every_event_kind_matches_the_golden_stream() {
+    let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    {
+        let mut sink = HeadlessSink::with_writer(true, false, Box::new(VecWriter(out.clone())));
+        sink.emit_session_start("session-1");
+        sink.emit_queue_queued(lca_protocol::SubmitMode::Steer);
+        sink.emit_queue_flushed("steer", "text");
+        for event in lca_testkit::every_turn_event() {
+            sink.on_event(event);
+        }
+    }
+    {
+        let mut sink = HeadlessSink::with_writer(true, true, Box::new(VecWriter(out.clone())));
+        for event in lca_testkit::every_turn_event() {
+            sink.on_event(event);
+        }
+    }
+    let actual = written(&out);
+    let path = golden_path();
+    if std::env::var_os("LCA_UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, &actual).expect("write the golden file");
+    }
+    let expected = std::fs::read_to_string(&path)
+        .expect("tests/golden/headless-envelope.jsonl exists (LCA_UPDATE_GOLDEN=1 creates it)");
+    assert_eq!(
+        actual, expected,
+        "the headless envelope bytes drifted from tests/golden/headless-envelope.jsonl"
+    );
+}
+
+// Verifies: gh #689 - text mode emits no JSON rows for any event kind, so the
+// envelope's `json` gate stayed in the sink when the mapping moved out.
+#[test]
+fn text_mode_writes_no_rows() {
+    let (mut sink, out) = sink_plain();
+    sink.emit_session_start("session-1");
+    sink.emit_queue_queued(lca_protocol::SubmitMode::Steer);
+    sink.emit_queue_flushed("steer", "text");
+    for event in lca_testkit::every_turn_event() {
+        sink.on_event(event);
+    }
+    assert!(
+        written(&out).is_empty(),
+        "text mode writes no rows: {:?}",
+        written(&out)
+    );
+}

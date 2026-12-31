@@ -22,10 +22,13 @@ pub mod fixture;
 pub mod loopback;
 pub use loopback::{LoopbackRequest, LoopbackResponse, LoopbackServer};
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
-use lca_protocol::{StreamEvent, Usage};
+use lca_protocol::{
+    ImageContent, NestedCallRecord, StopReason, StreamEvent, ToolCall, ToolResult,
+    ToolResultStatus, TurnEvent, TurnStatus, Usage,
+};
 use lca_provider::{CompletionRequest, EventSender, ModelInfo, ProviderError};
 
 pub use fixture::TestEnv;
@@ -61,6 +64,106 @@ pub fn fake_usage(input: u64, output: u64, cache_read: u64, cache_write: u64) ->
         cost_cache_write: 0.0,
         extras: Default::default(),
     }
+}
+
+/// One event of every [`TurnEvent`] variant, with optional fields present
+/// once and absent once, for the golden headless-envelope rows in both
+/// `lca-protocol` and `lca-cli` (gh #689).
+pub fn every_turn_event() -> Vec<TurnEvent> {
+    vec![
+        TurnEvent::TurnStarted,
+        TurnEvent::MessageStarted { role: "user" },
+        TurnEvent::MessageEnded { role: "user" },
+        TurnEvent::TextDelta("Hello ".to_string()),
+        TurnEvent::ReasoningDelta("thinking".to_string()),
+        TurnEvent::AssistantText("Hello world".to_string()),
+        TurnEvent::Usage(Usage::default()),
+        TurnEvent::Usage(Usage {
+            input: 10,
+            output: 20,
+            cache_read: 3,
+            cache_write: 4,
+            cache_write_1h: 5,
+            cost: 0.25,
+            cost_input: 0.1,
+            cost_cache_read: 0.05,
+            cost_cache_write: 0.1,
+            extras: BTreeMap::from([("note".to_string(), "kept out".to_string())]),
+        }),
+        TurnEvent::ToolStarted(ToolCall {
+            call_id: "call-1".to_string(),
+            name: "shell".to_string(),
+            arguments: r#"{"cmd":"ls"}"#.to_string(),
+            parent_call_id: None,
+        }),
+        TurnEvent::ToolStarted(ToolCall {
+            call_id: "call-1/nested-1".to_string(),
+            name: "read".to_string(),
+            arguments: r#"{"path":"a"}"#.to_string(),
+            parent_call_id: Some("call-1".to_string()),
+        }),
+        TurnEvent::ToolOutputChunk {
+            call_id: "call-1".to_string(),
+            chunk: "partial\n".to_string(),
+        },
+        TurnEvent::ToolFinished(ToolResult::ok("call-1", "done")),
+        TurnEvent::ToolFinished(ToolResult {
+            call_id: "call-2".to_string(),
+            status: ToolResultStatus::Error,
+            content: "failed".to_string(),
+            truncated: true,
+            exit_code: Some(2),
+            full_output_path: Some("/tmp/full.txt".to_string()),
+            nested: vec![NestedCallRecord {
+                name: "read".to_string(),
+                status: ToolResultStatus::Ok,
+                content_head: "head".to_string(),
+                duration_ms: Some(7),
+            }],
+            images: vec![ImageContent {
+                media_type: "image/png".to_string(),
+                bytes: vec![1, 2, 3],
+            }],
+            duration_ms: Some(42),
+            extras: BTreeMap::from([("k".to_string(), "v".to_string())]),
+        }),
+        TurnEvent::RetryScheduled {
+            attempt: 1,
+            max: 3,
+            delay_ms: 2000,
+            error: "overloaded".to_string(),
+        },
+        TurnEvent::RetryFinished { success: true },
+        TurnEvent::CompactionStarted {
+            reason: "threshold".to_string(),
+        },
+        TurnEvent::CompactionEnded {
+            reason: "manual".to_string(),
+            success: true,
+        },
+        TurnEvent::ExtensionEvent {
+            extension: "conformance".to_string(),
+            event: "disabled".to_string(),
+            detail: "tapd at call 3".to_string(),
+        },
+        TurnEvent::UserInjected {
+            text: "faster".to_string(),
+            mode: "steer".to_string(),
+        },
+        TurnEvent::Error {
+            message: "boom".to_string(),
+            class: "internal".to_string(),
+            retryable: false,
+        },
+        TurnEvent::TurnEnded {
+            status: TurnStatus::Ok,
+            stop_reason: StopReason::Stop,
+        },
+        TurnEvent::TurnEnded {
+            status: TurnStatus::Error,
+            stop_reason: StopReason::Length,
+        },
+    ]
 }
 
 /// A scratch directory that removes itself on drop, so a test leaves no
