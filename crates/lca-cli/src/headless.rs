@@ -12,6 +12,7 @@ use crate::extension_capabilities;
 use lca_config::Config;
 use lca_core::{Agent, AgentConfig, StopReason, TurnEvent, TurnOutcome, TurnSink, TurnStatus};
 use lca_permissions::GrantStore;
+use lca_protocol::envelope::{self, EnvelopeContext};
 use lca_session::SessionStore;
 use lca_tools::{CancelFlag, ToolExecutor};
 use std::path::Path;
@@ -107,10 +108,7 @@ impl HeadlessSink {
     /// emission order is arrival order (accept, then drain).
     pub fn emit_queue_queued(&mut self, mode: lca_protocol::SubmitMode) {
         if self.json {
-            self.emit(serde_json::json!({
-                "type": "queue-queued",
-                "mode": mode.marker(),
-            }));
+            self.emit(envelope::queue_queued_json(mode));
         }
     }
 
@@ -123,11 +121,7 @@ impl HeadlessSink {
     /// cannot fork a second vocabulary between `-p --mode json` and RPC.
     pub fn emit_queue_flushed(&mut self, mode: &str, text: &str) {
         if self.json {
-            self.emit(serde_json::json!({
-                "type": "queue-flushed",
-                "mode": mode,
-                "text": text,
-            }));
+            self.emit(envelope::queue_flushed_json(mode, text));
         }
     }
 
@@ -135,223 +129,49 @@ impl HeadlessSink {
     /// record shape, not pi's file shape).
     pub fn emit_session_start(&mut self, id: &str) {
         if self.json {
-            self.emit(serde_json::json!({ "type": "session-start", "id": id }));
+            self.emit(envelope::session_start_json(id));
         }
     }
 
     fn emit(&mut self, line: serde_json::Value) {
         self.emit_json(line);
     }
+
+    /// The plain-text half: the joined assistant answer and the two stderr
+    /// notices. Every other event is ignored.
+    fn on_text_event(&mut self, event: TurnEvent) {
+        match event {
+            TurnEvent::AssistantText(text) => {
+                // A tool-using turn has several assistant messages (a
+                // preamble before the tool, then the answer). Gluing
+                // them ran the sentences together.
+                if !self.plain.is_empty() {
+                    self.plain.push_str("\n\n");
+                }
+                self.plain.push_str(&text);
+            }
+            TurnEvent::Error { message, .. } => eprintln!("error: {message}"),
+            TurnEvent::TurnEnded { .. } if self.session_truncated => {
+                eprintln!("warning: session loaded with a truncation warning");
+            }
+            _ => {}
+        }
+    }
 }
 
 impl TurnSink for HeadlessSink {
     fn on_event(&mut self, event: TurnEvent) {
-        match event {
-            TurnEvent::TurnStarted => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "turn-start" }));
-                }
+        if self.json {
+            let context = EnvelopeContext {
+                truncated_session: self.session_truncated,
+            };
+            for row in envelope::turn_event_json(&event, context) {
+                self.emit(row);
             }
-            TurnEvent::MessageStarted { role } => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "message-start", "role": role }));
-                }
-            }
-            TurnEvent::MessageEnded { role } => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "message-end", "role": role }));
-                }
-            }
-            TurnEvent::TextDelta(delta) => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "text-delta", "delta": delta }));
-                }
-            }
-            TurnEvent::ReasoningDelta(delta) => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "thinking-delta", "delta": delta }));
-                }
-            }
-            TurnEvent::AssistantText(text) => {
-                if self.json {
-                    self.emit(serde_json::json!({ "type": "text", "content": text }));
-                } else {
-                    // A tool-using turn has several assistant messages (a
-                    // preamble before the tool, then the answer). Gluing
-                    // them ran the sentences together.
-                    if !self.plain.is_empty() {
-                        self.plain.push_str("\n\n");
-                    }
-                    self.plain.push_str(&text);
-                }
-            }
-            TurnEvent::ToolStarted(call) if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "tool-call",
-                    "id": call.call_id,
-                    "call_id": call.call_id,
-                    "name": call.name,
-                    "arguments": call.arguments,
-                    // Gh #77's nesting: the calling tool's id, null
-                    // for model-issued calls.
-                    "parent_call_id": call.parent_call_id,
-                }));
-            }
-            TurnEvent::ToolOutputChunk { call_id, chunk } if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "tool-update",
-                    "call_id": call_id,
-                    "chunk": chunk,
-                }));
-            }
-            TurnEvent::ToolFinished(result) if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "tool-result",
-                    "id": result.call_id,
-                    "call_id": result.call_id,
-                    "status": result.status,
-                    "content": result.content,
-                    "truncated": result.truncated,
-                    "exit_code": result.exit_code,
-                    "full_output_path": result.full_output_path,
-                    // Gh #77's bounded record rides the envelope the
-                    // session log keeps (empty for calls that nested
-                    // nothing).
-                    "nested": result.nested.iter().map(|entry| serde_json::json!({
-                        "name": entry.name,
-                        "status": entry.status,
-                        "content_head": entry.content_head,
-                    })).collect::<Vec<_>>(),
-                }));
-            }
-            TurnEvent::Usage(usage) if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "usage",
-                    "input": usage.input,
-                    "output": usage.output,
-                    "cache_read": usage.cache_read,
-                    "cache_write": usage.cache_write,
-                    "cache_write_1h": usage.cache_write_1h,
-                    "cost": usage.cost,
-                }));
-            }
-            TurnEvent::RetryScheduled {
-                attempt,
-                max,
-                delay_ms,
-                error,
-            } if self.json => {
-                // The `error` row stays: scripts may match on it, and the
-                // headless contract removes nothing.
-                self.emit(serde_json::json!({
-                    "type": "error",
-                    "message": format!("retry {attempt}/{max}: {error}"),
-                    "class": "transport",
-                    "retryable": true,
-                }));
-                self.emit(serde_json::json!({
-                    "type": "retry-scheduled",
-                    "attempt": attempt,
-                    "max_attempts": max,
-                    "delay_ms": delay_ms,
-                    "error": error,
-                }));
-            }
-            TurnEvent::RetryFinished { success } if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "retry-end",
-                    "success": success,
-                }));
-            }
-            TurnEvent::CompactionStarted { reason } if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "compaction-start",
-                    "reason": reason,
-                }));
-            }
-            TurnEvent::CompactionEnded { reason, success } if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "compaction-end",
-                    "reason": reason,
-                    "success": success,
-                }));
-            }
-            TurnEvent::ExtensionEvent {
-                extension,
-                event,
-                detail,
-            } => {
-                // Gh #264: this arm was missing, so the row `docs/headless.md`
-                // documents fell into the catch-all and every script
-                // integrating with `--mode json` silently never saw an
-                // extension's lifecycle events. One arm serves `--mode json`
-                // and `--mode rpc` - both drive this sink, so there is no
-                // second emitter to keep in step.
-                //
-                // The field names are the documented ones. The issue's sketch
-                // said `topic`/`payload`; the variant and the docs both say
-                // `event`/`detail`, and the docs are the contract scripts
-                // read, so the variant's names win and nothing is remapped.
-                if self.json {
-                    self.emit(serde_json::json!({
-                        "type": "extension-event",
-                        "extension": extension,
-                        "event": event,
-                        "detail": detail,
-                    }));
-                }
-            }
-            TurnEvent::UserInjected { text, mode } if self.json => {
-                self.emit_queue_flushed(&mode, &text);
-            }
-            TurnEvent::Error {
-                message,
-                class,
-                retryable,
-            } => {
-                if self.json {
-                    self.emit(serde_json::json!({
-                        "type": "error",
-                        "message": message,
-                        "class": class,
-                        "retryable": retryable,
-                    }));
-                } else {
-                    eprintln!("error: {message}");
-                }
-            }
-            TurnEvent::TurnEnded {
-                status,
-                stop_reason,
-            } => {
-                if self.json {
-                    self.emit(serde_json::json!({
-                        "type": "turn-end",
-                        // Gh #149: the turn-end vocabulary is stated once, on the
-                        // type, so the envelope cannot drift from the ABI's cases.
-                        "status": status.as_str(),
-                        "stop_reason": stop_reason_name(stop_reason),
-                        "truncated_session": self.session_truncated,
-                    }));
-                } else if self.session_truncated {
-                    eprintln!("warning: session loaded with a truncation warning");
-                }
-            }
-            _ => {}
+        } else {
+            self.on_text_event(event);
         }
         let _ = self.out.flush();
-    }
-}
-
-fn stop_reason_name(reason: StopReason) -> &'static str {
-    match reason {
-        StopReason::Stop => "stop",
-        StopReason::IterationLimit => "iteration-limit",
-        StopReason::Cancelled => "cancelled",
-        StopReason::Error => "error",
-        // Pi's own name for the value (`finish_reason: "length"`), so a script
-        // reading the envelope matches what the provider said.
-        StopReason::Length => "length",
     }
 }
 

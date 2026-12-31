@@ -138,7 +138,8 @@ fn every_documented_event_type_has_a_producer() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/headless.md"),
     )
     .expect("docs/headless.md is readable");
-    let source = include_str!("headless.rs");
+    // Gh #689: the mapping moved below `lca-cli`; the guard follows it.
+    let source = include_str!("../../lca-protocol/src/envelope.rs");
 
     // The event table is one section: `## The event stream` up to the
     // `### Pi-shape mapping` sub-table, whose left column is pi's names.

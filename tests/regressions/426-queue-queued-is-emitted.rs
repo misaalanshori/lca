@@ -18,6 +18,10 @@ fn headless_source() -> &'static str {
     include_str!("../../crates/lca-cli/src/headless.rs")
 }
 
+fn envelope_source() -> &'static str {
+    include_str!("../../crates/lca-protocol/src/envelope.rs")
+}
+
 fn rpc_source() -> &'static str {
     include_str!("../../crates/lca-cli/src/rpc.rs")
 }
@@ -58,12 +62,15 @@ fn one_emitter_serves_both_modes() {
         1,
         "one emitter, on the shared sink"
     );
+    // Gh #689: the record itself lives in the shared envelope; the sink still
+    // owns the one `emit_queue_queued` entry point both modes call.
+    let envelope = envelope_source();
     assert!(
-        headless.contains("\"type\": \"queue-queued\""),
+        envelope.contains("\"type\": \"queue-queued\""),
         "the documented type string"
     );
     assert!(
-        headless.contains(r#""mode": mode.marker()"#),
+        envelope.contains(r#""mode": mode.marker()"#),
         "`mode` comes from the ADR-0038 SubmitMode, never a literal default"
     );
     // Both call sites drive that one emitter; neither forks vocabulary.

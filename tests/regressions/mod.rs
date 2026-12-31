@@ -480,3 +480,8 @@ mod unsupported_surfaces_and_no_runner_687;
 // moved call sites, and the wasip2 turn.
 #[path = "688-single-thread-turn-runtime.rs"]
 mod single_thread_turn_runtime_688;
+
+// Gh #689: the headless event envelope lives in lca-protocol and the sink
+// delegates every row to it.
+#[path = "689-headless-envelope-moved.rs"]
+mod headless_envelope_moved_689;
