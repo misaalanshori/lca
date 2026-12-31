@@ -79,9 +79,18 @@ fn unstable_release_is_safe_to_rerun_and_extensions_wait_for_artifacts() {
         first_step < upload,
         "the older check runs before the upload"
     );
+    let upload_step = &release[release
+        .find("- name: Replace the rolling release's assets")
+        .expect("the upload step exists")..];
+    let upload_condition = upload_step
+        .find("if: ${{ steps.newer.outputs.build == 'true' }}")
+        .expect("the upload step is gated by the older check");
+    let upload_run = upload_step
+        .find("run: |")
+        .expect("the upload step has a run script");
     assert!(
-        release.contains("steps.newer.outputs.build == 'true'"),
-        "the upload waits for the older check"
+        upload_condition < upload_run,
+        "the upload's if: waits for the older check"
     );
     assert!(
         release.contains("git merge-base --is-ancestor"),
