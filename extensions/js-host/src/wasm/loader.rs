@@ -307,6 +307,28 @@ fn eval_promise(runtime: &Runtime, context: &Context, script: &str) -> Result<St
     }
 }
 
+fn eval_sync(runtime: &Runtime, context: &Context, script: &str) -> Result<String, String> {
+    let (timed_out, budget_hit) = install_interrupt(runtime, DEFAULT_TIMEOUT_MS);
+    let result: Result<String, JsError> = context.with(|ctx| ctx.eval(script));
+    runtime.set_interrupt_handler(None);
+    match result {
+        Ok(value) => Ok(value),
+        Err(err) => {
+            if timed_out.get() {
+                Err(format!(
+                    "Script timed out: Execution timed out after {DEFAULT_TIMEOUT_MS} ms"
+                ))
+            } else if budget_hit.get() {
+                Err(format!(
+                    "Script timed out: the sandbox CPU budget ({POLL_BUDGET} interrupt polls) was reached"
+                ))
+            } else {
+                Err(format!("script failed: {err}"))
+            }
+        }
+    }
+}
+
 fn parse_meta(raw: &str) -> Meta {
     let raw: RawMeta = match serde_json::from_str(raw) {
         Ok(meta) => meta,
@@ -391,50 +413,45 @@ fn parse_meta(raw: &str) -> Meta {
 
 fn rebuild(trusted: bool) -> Result<Loaded, String> {
     let files = collect_files(trusted);
-    let modules: Vec<Value> = files
-        .iter()
-        .map(|file| {
-            serde_json::json!({
-                "stem": file.stem,
-                "scope": file.scope,
-                "source": file.source,
-            })
-        })
-        .collect();
-    let modules_json = serde_json::to_string(&modules)
-        .map_err(|err| format!("could not encode the discovered JS extension files: {err}"))?;
-    let script = PRELUDE.replace("__MODULES_JSON__", &modules_json);
     let runtime = Runtime::new().map_err(|_| "could not create QuickJS runtime".to_string())?;
     runtime.set_memory_limit(QUICKJS_HEAP_BYTES);
     runtime.set_max_stack_size(QUICKJS_STACK_BYTES);
     let context =
         Context::full(&runtime).map_err(|_| "could not create QuickJS context".to_string())?;
-
-    let (timed_out, budget_hit) = install_interrupt(&runtime, DEFAULT_TIMEOUT_MS);
-    let result: Result<String, JsError> = context.with(|ctx| {
+    let setup: Result<(), JsError> = context.with(|ctx| {
         let bridge_fn = Function::new(ctx.clone(), |op: String, payload: String| -> String {
             bridge::bridge_op(&op, &payload)
         })?;
         ctx.globals().set("__lca_bridge", bridge_fn)?;
-        let promise: Promise = ctx.eval(script)?;
-        promise.finish::<String>()
+        Ok(())
     });
-    runtime.set_interrupt_handler(None);
-    let raw_meta = match result {
-        Ok(meta) => meta,
-        Err(err) => {
-            if timed_out.get() {
-                return Err(format!(
-                    "Script timed out: Execution timed out after {DEFAULT_TIMEOUT_MS} ms"
-                ));
-            }
-            if budget_hit.get() {
-                return Err(format!(
-                    "Script timed out: the sandbox CPU budget ({POLL_BUDGET} interrupt polls) was reached"
-                ));
-            }
-            return Err(format!("the JS loader failed: {err}"));
+    if let Err(err) = setup {
+        return Err(format!("the JS loader failed: {err}"));
+    }
+    if let Err(err) = eval_promise(&runtime, &context, PRELUDE) {
+        return Err(format!("the JS loader failed: {err}"));
+    }
+    for file in &files {
+        let expression = format!(
+            "__lca_load_module({}, {})",
+            serde_json::to_string(&file.stem)
+                .map_err(|err| format!("could not encode the JS extension file name: {err}"))?,
+            serde_json::to_string(&file.source)
+                .map_err(|err| format!("could not encode the JS extension source: {err}"))?,
+        );
+        if let Err(err) = eval_promise(&runtime, &context, &expression) {
+            report_script_error(&file.stem, &err);
+            let disable = format!(
+                "__lca_disable({}, {})",
+                serde_json::to_string(&file.stem).unwrap_or_else(|_| "\"\"".to_string()),
+                serde_json::to_string(&err).unwrap_or_else(|_| "\"\"".to_string()),
+            );
+            let _ = eval_sync(&runtime, &context, &disable);
         }
+    }
+    let raw_meta = match eval_sync(&runtime, &context, "__lca_meta()") {
+        Ok(meta) => meta,
+        Err(err) => return Err(format!("the JS loader failed: {err}")),
     };
     let meta = parse_meta(&raw_meta);
     Ok(Loaded {
@@ -476,6 +493,16 @@ fn eval_loaded(expression: &str) -> Result<String, String> {
             return Err("the JS extension loader is not initialized".to_string());
         };
         eval_promise(&loaded.runtime, &loaded.context, expression)
+    })
+}
+
+fn eval_loaded_sync(expression: &str) -> Result<String, String> {
+    LOADED.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(loaded) = borrow.as_mut() else {
+            return Err("the JS extension loader is not initialized".to_string());
+        };
+        eval_sync(&loaded.runtime, &loaded.context, expression)
     })
 }
 
@@ -585,48 +612,88 @@ pub(crate) fn invoke_command(key: &str, argument: &str) -> Result<String, String
     }
 }
 
-/// Run the JS handlers registered for one hook event, returning the first
-/// pre-tool verdict (or Allow). Handler errors disable only their own script.
+/// Run the JS handlers registered for one hook event, one handler per
+/// evaluation with its own interrupt budget, returning the first pre-tool
+/// verdict (or Allow). A failing or interrupted handler disables only its own
+/// script with one notice naming it; the next handler still runs. For
+/// `pre-tool-use` an interrupted handler blocks the call rather than turning a
+/// guard into approval.
 pub(crate) fn invoke_hook(event: &str, payload_json: &str) -> HookVerdict {
     if ensure_loaded().is_err() {
         return HookVerdict::Allow;
     }
-    let expression = format!(
-        "__lca_invoke_hook({}, {})",
+    let list_expression = format!(
+        "__lca_hook_list({})",
         serde_json::to_string(event).unwrap_or_else(|_| "\"\"".to_string()),
-        serde_json::to_string(payload_json).unwrap_or_else(|_| "\"{}\"".to_string()),
     );
-    let raw = match eval_loaded(&expression) {
-        Ok(raw) => raw,
-        Err(err) => {
-            host_ops::host_log("error", &format!("js-host: hook `{event}` failed: {err}"));
-            return HookVerdict::Allow;
+    let stems: Vec<String> = match eval_loaded_sync(&list_expression)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+    {
+        Some(stems) => stems,
+        None => return HookVerdict::Allow,
+    };
+    let mut interrupted: Option<String> = None;
+    for (index, stem) in stems.iter().enumerate() {
+        let expression = format!(
+            "__lca_invoke_hook({}, {}, {})",
+            serde_json::to_string(event).unwrap_or_else(|_| "\"\"".to_string()),
+            index,
+            serde_json::to_string(payload_json).unwrap_or_else(|_| "\"{}\"".to_string()),
+        );
+        let raw = match eval_loaded(&expression) {
+            Ok(raw) => raw,
+            Err(err) => {
+                report_script_error(stem, &err);
+                let disable = format!(
+                    "__lca_disable({}, {})",
+                    serde_json::to_string(stem).unwrap_or_else(|_| "\"\"".to_string()),
+                    serde_json::to_string(&err).unwrap_or_else(|_| "\"\"".to_string()),
+                );
+                let _ = eval_loaded_sync(&disable);
+                if event == "pre-tool-use" && is_interrupt_error(&err) {
+                    interrupted.get_or_insert_with(|| format!("the hook of {stem} did not finish"));
+                }
+                continue;
+            }
+        };
+        let value: Value = match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        match value.get("action").and_then(Value::as_str) {
+            Some("deny") if interrupted.is_none() => {
+                return HookVerdict::Deny(
+                    value
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("blocked by a JS hook")
+                        .to_string(),
+                );
+            }
+            Some("replace") if interrupted.is_none() => {
+                return HookVerdict::Replace {
+                    name: value
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    arguments: value
+                        .get("arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}")
+                        .to_string(),
+                };
+            }
+            _ => {}
         }
-    };
-    let value: Value = match serde_json::from_str(&raw) {
-        Ok(value) => value,
-        Err(_) => return HookVerdict::Allow,
-    };
-    match value.get("action").and_then(Value::as_str) {
-        Some("deny") => HookVerdict::Deny(
-            value
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("blocked by a JS hook")
-                .to_string(),
-        ),
-        Some("replace") => HookVerdict::Replace {
-            name: value
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            arguments: value
-                .get("arguments")
-                .and_then(Value::as_str)
-                .unwrap_or("{}")
-                .to_string(),
-        },
-        _ => HookVerdict::Allow,
     }
+    if let Some(reason) = interrupted {
+        return HookVerdict::Deny(reason);
+    }
+    HookVerdict::Allow
+}
+
+fn is_interrupt_error(message: &str) -> bool {
+    message.starts_with("Script timed out") || message.contains("promise that can never settle")
 }

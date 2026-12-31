@@ -387,7 +387,10 @@ two places:
 
 `/reload` re-reads the files; there is no hot watcher. Each file is one module
 with a default factory and no module loader - `import` and `require` are refused
-by name, and there are no Node or npm APIs:
+by name, and there are no Node or npm APIs. The timeout budget is per script and
+per hook handler: a looping factory or hook disables only that one script with
+one notice naming it, the other scripts and handlers still run, and an
+interrupted `pre-tool-use` hook blocks the call rather than approving it:
 
 ```js
 export default function (lca) {

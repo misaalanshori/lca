@@ -110,6 +110,50 @@ pub fn canonical_event(event: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a `/` here starts a regular-expression literal rather than a
+/// division (gh #192): nothing before it, one of the expression-starting
+/// punctuation bytes, or one of the keywords that expect an expression.
+fn regex_can_start(out: &str) -> bool {
+    let trimmed = out.trim_end();
+    let Some(last) = trimmed.chars().last() else {
+        return true;
+    };
+    if matches!(
+        last,
+        '(' | ','
+            | '='
+            | ':'
+            | '['
+            | '!'
+            | '&'
+            | '|'
+            | '?'
+            | '{'
+            | '}'
+            | ';'
+            | '+'
+            | '-'
+            | '*'
+            | '%'
+            | '~'
+            | '^'
+            | '<'
+            | '>'
+    ) {
+        return true;
+    }
+    let word_start = trimmed
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '$')
+        .last()
+        .map_or(trimmed.len(), |(index, _)| index);
+    matches!(
+        &trimmed[word_start..],
+        "return" | "typeof" | "case" | "in" | "of" | "void" | "delete"
+    )
+}
+
 /// Transform one `.js` extension file into the body of an async function that
 /// returns its factory (`export default ...` becomes `return ...`).
 ///
@@ -146,6 +190,28 @@ pub fn transform_module_source(source: &str) -> Result<String, String> {
             continue;
         }
         let ch = rest.chars().next().unwrap_or(' ');
+        if ch == '/' && regex_can_start(&out) {
+            out.push('/');
+            i += 1;
+            let mut in_class = false;
+            while i < bytes.len() {
+                let cur = source[i..].chars().next().unwrap_or(' ');
+                out.push(cur);
+                i += cur.len_utf8();
+                if cur == '\\' && i < bytes.len() {
+                    copy_char(&mut out, bytes, &mut i);
+                    continue;
+                }
+                if cur == '[' {
+                    in_class = true;
+                } else if cur == ']' {
+                    in_class = false;
+                } else if cur == '/' && !in_class {
+                    break;
+                }
+            }
+            continue;
+        }
         if ch == '"' || ch == '\'' || ch == '`' {
             out.push(ch);
             i += 1;
@@ -280,6 +346,23 @@ mod tests {
         )
         .expect("strings/comments ignored");
         assert!(text.contains("\"import require export\""), "{text}");
+    }
+
+    // Verifies: gh #192 - a regular expression literal containing a quote or a
+    // slash inside a character class is not mistaken for a string or comment.
+    #[test]
+    fn a_regex_literal_with_a_quote_survives_the_module_transform() {
+        let source = "const clean = (s) => s.replace(/'/g, \"\");\nconst path = /[a/b]/g;\nexport default function (lca) {}\n";
+        let transformed = transform_module_source(source).expect("regex transform");
+        assert!(transformed.contains("s.replace(/'/g"), "{transformed}");
+        assert!(transformed.contains("/[a/b]/g"), "{transformed}");
+        let div = "const ratio = a / b;\nexport default function (lca) {}\n";
+        assert!(
+            transform_module_source(div)
+                .expect("division transform")
+                .contains("a / b"),
+            "division is not taken as a regex"
+        );
     }
 
     #[test]

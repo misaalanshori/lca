@@ -923,3 +923,96 @@ fn js_ctx_ui_uses_host_dialogs_and_never_refuses_on_the_loop_thread() {
         again.content
     );
 }
+
+// Verifies: gh #192 - a script whose factory loops forever is disabled by
+// itself with one notice naming it, while the other scripts still load.
+#[test]
+fn a_looping_js_factory_disables_only_that_script() {
+    let fixture = Fixture::new("loop-factory", false, MANIFEST);
+    fixture.plant_private(
+        "aloop.js",
+        "export default function (lca) { while (true) {} }",
+    );
+    fixture.plant_private(
+        "good.js",
+        r#"export default function (lca) {
+  lca.registerTool({
+    name: "hello",
+    description: "still works",
+    parameters: { type: "object", properties: {} },
+    async execute() { return "hello from good"; }
+  });
+}
+"#,
+    );
+    let names = fixture.spec_names();
+    assert!(
+        names.contains(&"js.good.hello".to_string()),
+        "the good script still loads beside the looping one: {names:?}"
+    );
+    let notices = fixture.notices_matching("`aloop` failed");
+    assert_eq!(
+        notices.len(),
+        1,
+        "one notice names the looping script: {:?}",
+        fixture.notices
+    );
+    assert!(
+        notices[0].contains("timed out"),
+        "the notice names the timeout: {notices:?}"
+    );
+    let hello = fixture.tool("js.good.hello", "{}");
+    assert_eq!(hello.status, ToolResultStatus::Ok, "{}", hello.content);
+    assert_eq!(hello.content, "hello from good");
+}
+
+// Verifies: gh #192 - a looping pre-tool-use hook is disabled with one notice
+// naming its script, the next hook still runs, and the call is blocked rather
+// than allowed after the interrupted guard.
+#[test]
+fn a_looping_js_pre_tool_hook_is_disabled_while_the_next_hook_runs() {
+    let fixture = Fixture::new("loop-hook", false, MANIFEST);
+    fixture.plant_private(
+        "first.js",
+        r#"export default function (lca) {
+  lca.on("pre-tool-use", function () { while (true) {} });
+}
+"#,
+    );
+    fixture.plant_private(
+        "second.js",
+        r#"export default function (lca) {
+  lca.on("pre-tool-use", function () {
+    lca.log("second hook ran");
+    return undefined;
+  });
+}
+"#,
+    );
+    let verdict = pre_tool(&fixture.handle, "shell", "{}");
+    match verdict {
+        HookAction::Deny(reason) => assert!(
+            reason.contains("the hook of first did not finish"),
+            "the interrupted guard blocks with its name: {reason}"
+        ),
+        other => panic!("an interrupted pre-tool hook must block, got {other:?}"),
+    }
+    let logs = fixture.handle.captured_logs();
+    assert!(
+        logs.iter().any(|line| line.contains("second hook ran")),
+        "the next handler still ran after the first was disabled: logs={logs:?} notices={:?}",
+        fixture.notices
+    );
+    let notices = fixture.notices_matching("`first` failed");
+    assert_eq!(
+        notices.len(),
+        1,
+        "one notice names the interrupted hook's script: {:?}",
+        fixture.notices
+    );
+    assert_eq!(
+        pre_tool(&fixture.handle, "shell", "{}"),
+        HookAction::Allow,
+        "the disabled hook is skipped on the next call"
+    );
+}

@@ -14,7 +14,6 @@ const parse = JSON.parse;
 const ErrorCtor = Error;
 const TypeErrorCtor = TypeError;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const MODULES = __MODULES_JSON__;
 const SUPPORTED_EVENTS = [
   "pre-tool-use",
   "post-tool-use",
@@ -287,20 +286,23 @@ function metaJson() {
   return stringify({ tools: toolList, commands: commandList });
 }
 
-for (const mod of MODULES) {
-  const stem = mod.stem;
-  try {
-    const loader = new AsyncFunction("lca", mod.source);
+globalThis.__lca_load_module = function (stem, source) {
+  return (async function () {
+    const loader = new AsyncFunction("lca", source);
     const api = makeApi(stem);
     const factory = await loader(api);
     if (typeof factory !== "function") {
       throw new TypeErrorCtor("the file must `export default function (lca) { ... }`");
     }
     await factory(api);
-  } catch (error) {
-    announce(stem, formatError(error), true);
-  }
-}
+    return "ok";
+  })();
+};
+
+globalThis.__lca_disable = function (stem, reason) {
+  disabled.set(stem, String(reason));
+  return "ok";
+};
 
 globalThis.__lca_meta = function () { return metaJson(); };
 
@@ -368,31 +370,31 @@ function mapVerdict(result, payload) {
   return null;
 }
 
-globalThis.__lca_invoke_hook = function (event, payloadJson) {
+globalThis.__lca_hook_list = function (event) {
+  const list = hooks.get(event) || [];
+  return stringify(list.map(function (hook) { return hook.stem; }));
+};
+
+globalThis.__lca_invoke_hook = function (event, index, payloadJson) {
   return (async function () {
+    const list = hooks.get(event) || [];
+    const hook = list[index];
+    if (!hook || disabled.has(hook.stem)) return stringify({ action: "skipped" });
     let payload;
     try {
       payload = parse(payloadJson);
     } catch (_) {
       payload = {};
     }
-    const list = hooks.get(event) || [];
-    for (const hook of list) {
-      if (disabled.has(hook.stem)) continue;
-      try {
-        const ctx = makeCtx(hook.stem);
-        const result = await hook.handler(payload, ctx);
-        if (event === "pre-tool-use") {
-          const verdict = mapVerdict(result, payload);
-          if (verdict !== null) return stringify(verdict);
-        }
-      } catch (error) {
-        announce(hook.stem, formatError(error), true);
-      }
+    const ctx = makeCtx(hook.stem);
+    const result = await hook.handler(payload, ctx);
+    if (event === "pre-tool-use") {
+      const verdict = mapVerdict(result, payload);
+      if (verdict !== null) return stringify(verdict);
     }
     return stringify({ action: "allow" });
   })();
 };
 
-return metaJson();
+return "ready";
 })()"####;
