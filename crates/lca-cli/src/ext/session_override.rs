@@ -76,7 +76,7 @@ mod tests {
         let (_root, data, project) = scratch("lca-session-override-grants");
         let store = SessionStore::new(data);
         let session = store.create_session(&project, "one").expect("session");
-        let mut grants = GrantStore::open(&_root.path().join("grants.json")).expect("grants");
+        let grants = GrantStore::open(&_root.path().join("grants.json")).expect("grants");
         let current = store.extension_overrides(&session);
         assert_eq!(
             cycle_override(
@@ -103,34 +103,59 @@ mod tests {
                 .contains("\"webcontrol\": true"),
             "meta.json carries the override"
         );
+    }
+
+    // Verifies: gh #3 - a second session in the same folder does not see the
+    // first session's override, and still follows the project setting.
+    #[test]
+    fn a_second_session_in_the_same_folder_does_not_see_the_override() {
+        let (_root, data, project) = scratch("lca-session-override-second");
+        let store = SessionStore::new(data);
+        let first = store.create_session(&project, "one").expect("first");
+        let current = store.extension_overrides(&first);
+        assert_eq!(
+            cycle_override(
+                &store,
+                &first,
+                "webcontrol",
+                current.get("webcontrol").copied()
+            )
+            .expect("cycle"),
+            Some(true)
+        );
         let second = store.create_session(&project, "two").expect("second");
         assert!(
             store.extension_overrides(&second).is_empty(),
             "a second session in the same folder starts without the override"
         );
+        let mut grants = GrantStore::open(&_root.path().join("grants.json")).expect("grants");
         assert!(effective_enabled(
             &store.extension_overrides(&second),
             &grants,
             &project,
             "webcontrol"
         ));
-        // A project setting reaches the second session; the first session's
-        // override still wins over it.
         grants
             .set_extension_enabled(&project, "webcontrol", false)
             .expect("project setting");
-        assert!(effective_enabled(
-            &store.extension_overrides(&session),
-            &grants,
-            &project,
-            "webcontrol"
-        ));
-        assert!(!effective_enabled(
-            &store.extension_overrides(&second),
-            &grants,
-            &project,
-            "webcontrol"
-        ));
+        assert!(
+            effective_enabled(
+                &store.extension_overrides(&first),
+                &grants,
+                &project,
+                "webcontrol"
+            ),
+            "the first session's override still wins over the project setting"
+        );
+        assert!(
+            !effective_enabled(
+                &store.extension_overrides(&second),
+                &grants,
+                &project,
+                "webcontrol"
+            ),
+            "the second session follows the project setting"
+        );
     }
 
     // Verifies: gh #3 - an override survives a resume and a `/reload` (a fresh
