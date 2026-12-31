@@ -599,25 +599,57 @@ mod tests {
         assert_eq!(elapsed, Err(Elapsed));
     }
 
-    // Verifies: gh #688 - two timers fire in deadline order.
+    // Verifies: gh #688 - due timers fire in deadline order, deterministic
+    // without sleeping (real-time sleeps can make both due in one wake).
     #[test]
     fn timers_fire_in_deadline_order() {
-        reset_idle();
-        let order = Rc::new(RefCell::new(Vec::new()));
-        let first = order.clone();
-        let second = order.clone();
-        block_on(async move {
-            let late = spawn_local("late", async move {
-                sleep(Duration::from_millis(15)).await;
-                first.borrow_mut().push(2u8);
-            });
-            let early = spawn_local("early", async move {
-                sleep(Duration::from_millis(3)).await;
-                second.borrow_mut().push(1u8);
-            });
-            early.await;
-            late.await;
+        struct RecordWake {
+            label: &'static str,
+            order: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+        }
+        impl Wake for RecordWake {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.order
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(self.label);
+            }
+            fn wake_by_ref(self: &std::sync::Arc<Self>) {
+                self.order
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(self.label);
+            }
+        }
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let now = Instant::now();
+        let early = now
+            .checked_sub(Duration::from_millis(10))
+            .expect("test process has run over 10 ms");
+        let late = now
+            .checked_sub(Duration::from_millis(1))
+            .expect("test process has run over 1 ms");
+        let late_waker = Waker::from(std::sync::Arc::new(RecordWake {
+            label: "late",
+            order: order.clone(),
+        }));
+        let early_waker = Waker::from(std::sync::Arc::new(RecordWake {
+            label: "early",
+            order: order.clone(),
+        }));
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.timers.clear();
+            // Insert the later deadline first with a lower tie-breaker id, so
+            // only the deadline itself puts it after the earlier one.
+            state.timers.insert((late, 0), late_waker);
+            state.timers.insert((early, 1), early_waker);
         });
-        assert_eq!(*order.borrow(), vec![1, 2]);
+        fire_due_timers();
+        let got = order
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(got, ["early", "late"]);
     }
 }
