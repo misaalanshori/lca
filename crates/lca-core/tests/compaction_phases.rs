@@ -1018,6 +1018,7 @@ fn manual_compaction_instructions_reach_the_summary_request_and_never_the_log() 
 #[test]
 fn a_manual_compaction_veto_returns_the_reason_writes_nothing_and_reports_it() {
     let failures = Arc::new(Mutex::new(Vec::new()));
+    let before = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::new(AtomicUsize::new(0));
     let mut registry = ExtensionRegistry::new();
     registry.register(Arc::new(SeeingDouble {
@@ -1026,6 +1027,7 @@ fn a_manual_compaction_veto_returns_the_reason_writes_nothing_and_reports_it() {
     }));
     registry.register(Arc::new(RecordingHook {
         deny: Some("vetoed for the journey"),
+        before: before.clone(),
         failures: failures.clone(),
     }));
     let (store, session, h) = manual_fixture("manual-veto", registry);
@@ -1052,6 +1054,11 @@ fn a_manual_compaction_veto_returns_the_reason_writes_nothing_and_reports_it() {
         "no compaction record was written"
     );
     assert_eq!(
+        *before.lock().expect("before"),
+        vec!["manual".to_string()],
+        "the veto hook was asked with the manual reason"
+    );
+    assert_eq!(
         *failures.lock().expect("failures"),
         vec![("manual".to_string(), None)],
         "the failure hook observed the manual veto"
@@ -1063,10 +1070,12 @@ fn a_manual_compaction_veto_returns_the_reason_writes_nothing_and_reports_it() {
 #[test]
 fn a_manual_compaction_strategy_failure_reports_the_manual_failure_hook() {
     let failures = Arc::new(Mutex::new(Vec::new()));
+    let before = Arc::new(Mutex::new(Vec::new()));
     let mut registry = ExtensionRegistry::new();
     registry.register(Arc::new(FailingCompact));
     registry.register(Arc::new(RecordingHook {
         deny: None,
+        before: before.clone(),
         failures: failures.clone(),
     }));
     let (store, session, h) = manual_fixture("manual-strategy-failure", registry);
@@ -1090,6 +1099,11 @@ fn a_manual_compaction_strategy_failure_reports_the_manual_failure_hook() {
             .iter()
             .any(|record| matches!(record, Record::Compaction { .. })),
         "no compaction record was written"
+    );
+    assert_eq!(
+        *before.lock().expect("before"),
+        vec!["manual".to_string()],
+        "the before hook was asked with the manual reason"
     );
     assert_eq!(
         *failures.lock().expect("failures"),

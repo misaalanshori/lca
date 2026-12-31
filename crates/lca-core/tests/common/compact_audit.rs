@@ -131,6 +131,7 @@ pub fn summary_request(provider: &FakeProvider) -> String {
 /// observations.
 pub struct RecordingHook {
     pub deny: Option<&'static str>,
+    pub before: Arc<Mutex<Vec<String>>>,
     pub failures: FailureLog,
 }
 
@@ -158,8 +159,9 @@ impl ExtensionDispatch for RecordingHook {
     }
     fn on_session_before_compact<'a>(
         &'a self,
-        _reason: &'a str,
+        reason: &'a str,
     ) -> DispatchFuture<'a, Result<lca_protocol::CompactVerdict, DispatchError>> {
+        self.before.lock().expect("before").push(reason.to_string());
         let verdict = match self.deny {
             Some(reason) => lca_protocol::CompactVerdict::Deny(reason.to_string()),
             None => lca_protocol::CompactVerdict::Allow,
