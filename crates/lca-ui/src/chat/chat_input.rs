@@ -360,8 +360,13 @@ impl Chat {
             return Action::Continue;
         }
         // A turn needs a model; say so rather than failing deep in the
-        // provider with a transport error.
+        // provider with a transport error. Gh #401: restore the exact draft
+        // (markers/chips and paste registry) from the submit that never
+        // became a turn, merging behind any text typed meanwhile.
         if self.model_label().trim().is_empty() {
+            if !self.editor.restore_last_submitted() {
+                self.editor.set_text(&text);
+            }
             self.say(
                 "No model is active. Use /login to sign in, or /model to choose one.".to_string(),
             );

@@ -70,6 +70,13 @@ pub struct Editor {
     history: Vec<atomic::HistoryEntry>,
     history_index: Option<usize>,
     draft: String,
+    /// The prompt most recently submitted (gh #401): the marker-form text
+    /// and its paste registry, kept so a submit that never becomes a turn can
+    /// restore the exact draft.
+    last_submitted: Option<atomic::HistoryEntry>,
+    /// Whether that submit actually pushed a new history entry, so a restore
+    /// can remove exactly that entry again.
+    last_submit_pushed_history: bool,
     undo: Vec<UndoEntry>,
     kill_ring: Vec<String>,
     pastes: Vec<String>,
@@ -140,6 +147,8 @@ impl Editor {
             history: Vec::new(),
             history_index: None,
             draft: String::new(),
+            last_submitted: None,
+            last_submit_pushed_history: false,
             undo: Vec::new(),
             kill_ring: Vec::new(),
             pastes: Vec::new(),
@@ -238,19 +247,26 @@ impl Editor {
         // Gh #382: a repeated consecutive prompt is not a second history step,
         // and the list stops at 100 entries so a long session cannot grow it
         // without bound.
+        let entry = atomic::HistoryEntry {
+            text: self.text(),
+            pastes: self.pastes.clone(),
+        };
         let duplicate = self
             .history
             .last()
-            .is_some_and(|last| last.text == self.text());
-        if !text.trim().is_empty() && !duplicate {
-            self.history.push(atomic::HistoryEntry {
-                text: self.text(),
-                pastes: self.pastes.clone(),
-            });
+            .is_some_and(|last| last.text == entry.text);
+        let pushed = !text.trim().is_empty() && !duplicate;
+        if pushed {
+            self.history.push(entry.clone());
             if self.history.len() > HISTORY_MAX {
                 self.history.remove(0);
             }
         }
+        // Gh #401: keep the exact submitted draft (markers + paste registry)
+        // so a submit that never becomes a turn can put it back, and remember
+        // whether a history entry needs removing on that restore.
+        self.last_submitted = Some(entry);
+        self.last_submit_pushed_history = pushed;
         self.lines = vec![String::new()];
         self.cursor_line = 0;
         self.cursor_col = 0;

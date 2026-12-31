@@ -446,3 +446,79 @@ fn a_stream_guard_follow_up_in_the_shared_queue_is_salvaged_for_the_next_turn() 
         Some("adjust the answer")
     );
 }
+
+// ---- gh #401: a submit that never becomes a turn restores the exact draft ----
+
+// Verifies: gh #401 - on a chat with no model, Enter puts the typed text back
+// in the editor, shows the no-model notice, and submits nothing.
+#[test]
+fn a_no_model_submit_restores_the_typed_draft_and_says_why() {
+    let mut chat = new_chat();
+    chat.world.options.model_label = Arc::new(std::sync::Mutex::new(String::new()));
+    for c in "hello".chars() {
+        assert_eq!(chat.handle_key(&c.to_string()), Action::Continue);
+    }
+    assert_eq!(chat.handle_key("\r"), Action::Continue, "no turn starts");
+    assert_eq!(chat.editor.text(), "hello", "the exact draft came back");
+    assert!(chat.take_submitted().is_none(), "nothing was submitted");
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("No model is active")),
+        "the notice says why: {:?}",
+        chat.last_notice()
+    );
+}
+
+// Verifies: gh #401 - a pasted block comes back as its chip and payload, not
+// expanded text, after a no-model submit.
+#[test]
+fn a_no_model_submit_restores_a_pasted_block_as_a_chip() {
+    let mut chat = new_chat();
+    chat.world.options.model_label = Arc::new(std::sync::Mutex::new(String::new()));
+    let big = "pasted-line\n".repeat(20);
+    chat.editor.insert_paste(&big);
+    let chip = chat.editor.text();
+    assert!(chip.contains("[paste #1"), "the fixture is a chip: {chip}");
+    assert_eq!(chat.handle_key("\r"), Action::Continue);
+    assert_eq!(chat.editor.text(), chip, "the chip text is restored");
+    assert_eq!(
+        chat.editor.expanded_text(),
+        big,
+        "the paste payload survived the restore"
+    );
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("No model is active")),
+        "{:?}",
+        chat.last_notice()
+    );
+}
+
+// Verifies: gh #401 - a queued prompt on a tab whose model is gone is
+// restored ahead of the live draft and announces the missing model.
+#[test]
+fn a_queued_prompt_with_no_model_restores_ahead_of_the_tab_draft() {
+    let mut chat = new_chat();
+    chat.world.options.model_label = Arc::new(std::sync::Mutex::new(String::new()));
+    chat.queue_submit("queued ask".into(), lca_protocol::SubmitMode::FollowUp);
+    chat.editor.set_text("typed meanwhile");
+    assert!(
+        !chat.submit_next_waiting(None),
+        "no turn starts without a model"
+    );
+    assert_eq!(
+        chat.editor.text(),
+        "queued ask\n\ntyped meanwhile",
+        "the queued prompt lands ahead of the draft with an empty line"
+    );
+    assert!(chat.take_submitted().is_none());
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("No model is active")),
+        "the reason is shown: {:?}",
+        chat.last_notice()
+    );
+}

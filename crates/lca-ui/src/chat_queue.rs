@@ -52,6 +52,22 @@ impl Chat {
             let Some(tab) = self.next_waiting_tab(first) else {
                 return false;
             };
+            // Gh #401: a queued prompt for a tab whose model is gone never
+            // becomes a turn; restore it to that tab's draft (merging ahead
+            // of anything typed meanwhile) and say why, rather than starting
+            // a turn or losing it.
+            if self.model_label().trim().is_empty() {
+                let restored = self.restore_pending_for(tab);
+                if restored > 0 {
+                    let _ = self.with_tab_state(tab, |chat| {
+                        chat.say(
+                            "No model is active. Use /login to sign in, or /model to choose one."
+                                .to_string(),
+                        );
+                    });
+                }
+                return false;
+            }
             if let Some(text) = self
                 .with_tab_state(tab, |chat| chat.take_next_pending())
                 .flatten()

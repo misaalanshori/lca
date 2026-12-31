@@ -53,6 +53,7 @@ impl UndoEntry {
 /// The expanded form is deliberately *not* stored: recall re-derives it with
 /// `expand_paste_markers` from these two fields, which is the same function that
 /// produced it at submit time.
+#[derive(Clone)]
 pub(super) struct HistoryEntry {
     /// The buffer as the user left it, markers intact.
     pub(super) text: String,
@@ -331,6 +332,38 @@ impl Editor {
         // Only the payloads the text can still reach - a stale registry would let the
         // next marker reuse an id whose content does not belong to it.
         self.pastes = retain_live_payloads(&self.text(), &pastes);
+    }
+
+    /// Restore the prompt just submitted, re-chipped and with its paste
+    /// payloads, and remove the history entry that `submit` wrote for it
+    /// (gh #401). Text typed after the submit (a draft in the buffer) is kept
+    /// behind the restored text with an empty line between. Returns `false`
+    /// when no submit is pending restoration.
+    pub fn restore_last_submitted(&mut self) -> bool {
+        let Some(entry) = self.last_submitted.take() else {
+            return false;
+        };
+        if self.last_submit_pushed_history {
+            self.last_submit_pushed_history = false;
+            if self
+                .history
+                .last()
+                .is_some_and(|last| last.text == entry.text && last.pastes == entry.pastes)
+            {
+                self.history.pop();
+            }
+        }
+        let draft = self.text();
+        let merged = if draft.trim().is_empty() {
+            entry.text
+        } else if entry.text.is_empty() {
+            draft
+        } else {
+            format!("{}\n\n{draft}", entry.text)
+        };
+        self.history_index = None;
+        self.set_text_with_pastes(&merged, entry.pastes);
+        true
     }
 
     /// The live paste payloads, for a caller about to save this buffer's text and
