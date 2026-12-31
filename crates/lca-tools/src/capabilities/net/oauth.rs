@@ -142,6 +142,7 @@ impl Capabilities {
     ///
     /// The flow completes **once**: a second request on the same path is
     /// `409` and cannot overwrite the code the first one delivered.
+    #[allow(clippy::disallowed_methods)] // not reached: has_os() refused above
     pub fn oauth_begin(
         &self,
         redirect_path: &str,
@@ -164,6 +165,18 @@ impl Capabilities {
         if !redirect_path.starts_with('/') {
             return Err(CapabilityError::Invalid(
                 "redirect path must start with `/`".into(),
+            ));
+        }
+        // Gh #687: after the grant and path checks, refuse before binding or
+        // asking anything. No flow exists, so a follow-up await/end answers
+        // "unknown oauth flow" unchanged.
+        if !crate::platform::has_os() {
+            return Err(self.refused(
+                "oauth",
+                redirect_path,
+                CapabilityError::Permission(
+                    "this build cannot listen for a sign-in callback".to_string(),
+                ),
             ));
         }
         // An empty `state` means the authorization server does not echo one

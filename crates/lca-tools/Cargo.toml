@@ -31,25 +31,6 @@ lca-ext-abi = { path = "../lca-ext-abi" }
 tokio.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Gh #684: the native tokio features the host-side tools use; wasm keeps the
-# workspace base.
-tokio = { workspace = true, features = ["fs", "net", "process", "rt-multi-thread"] }
-# Dependency justification (SRDD closed list): hyper with rustls IS the
-# documented HTTPS transport; the `net` capability performs requests
-# host-side exactly like the OpenAI-compatible provider does.
-hyper.workspace = true
-hyper-util.workspace = true
-tower-service.workspace = true
-http-body-util.workspace = true
-hyper-rustls.workspace = true
-# Dependency justification (SRDD closed list + gh #94): `rustls` and
-# `webpki-roots` rebuild the HTTPS connector when a test anchor is added
-# (the offline TLS rows); same line hyper-rustls drives, no new transport.
-rustls.workspace = true
-webpki-roots.workspace = true
-
 # Dependency justification (SRDD closed list + review): `regex` powers the
 # built-in grep tool. Writing a correct regex engine is a multi-year project
 # (the same argument ADR-0001 makes for not writing a runtime), and grep
@@ -78,6 +59,24 @@ globset.workspace = true
 # generated Unicode data, not hand-writable; footprint is one tiny crate
 # (tinyvec), no C code.
 unicode-normalization.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Gh #684: the native tokio features the host-side tools use; wasm keeps the
+# workspace base.
+tokio = { workspace = true, features = ["fs", "net", "process", "rt-multi-thread"] }
+# Dependency justification (SRDD closed list): hyper with rustls IS the
+# documented HTTPS transport; the `net` capability performs requests
+# host-side exactly like the OpenAI-compatible provider does.
+hyper.workspace = true
+hyper-util.workspace = true
+tower-service.workspace = true
+http-body-util.workspace = true
+hyper-rustls.workspace = true
+# Dependency justification (SRDD closed list + gh #94): `rustls` and
+# `webpki-roots` rebuild the HTTPS connector when a test anchor is added
+# (the offline TLS rows); same line hyper-rustls drives, no new transport.
+rustls.workspace = true
+webpki-roots.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Dependency justification (SRDD closed list + review): `libc` exposes the

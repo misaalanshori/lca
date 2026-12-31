@@ -101,6 +101,7 @@ struct Found {
 }
 
 fn keep_going(cancel: &CancelFlag) -> bool {
+    crate::rt::checkpoint();
     !cancel.is_cancelled()
 }
 

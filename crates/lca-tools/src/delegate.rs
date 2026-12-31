@@ -12,6 +12,8 @@
 //! [`lca_protocol::Fleet`] as they arrive; the interface's footer and expanded
 //! reports render that snapshot.
 
+#![cfg_attr(not(any(unix, windows)), allow(dead_code, unused_imports))] // the native worker spawn is cfg-off; the refusal above is the live path
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -96,6 +98,14 @@ impl ToolExecutor {
         args: &Value,
         cancel: &CancelFlag,
     ) -> ToolResult {
+        // Gh #687: workers are native `lca` binaries reporting over two pipes,
+        // so a backend without native process spawn refuses before anything else.
+        if !self.ops.runs_workers() {
+            return ToolResult::error(
+                call.call_id.clone(),
+                crate::platform::unsupported_text("delegate"),
+            );
+        }
         // Gh #663: a volatile parent keeps no sessions after exit, and a
         // delegated worker's value includes its resumable session id. Refuse
         // honestly instead of spawning a worker whose session will vanish.
@@ -325,6 +335,7 @@ struct WorkerLaunch {
     session_id: String,
 }
 
+#[allow(clippy::disallowed_methods)] // not reached: has_os() refused above
 async fn parallel_delegate(
     call: &ToolCall,
     tasks: Vec<DelegateTask>,
@@ -499,6 +510,7 @@ async fn chain_delegate(
 /// Run one child from spawn through reap, keeping its fleet row live and
 /// returning its settled outcome. `program`/`cwd`/`session_env` are owned so a
 /// parallel bundle can spawn several of these concurrently.
+#[cfg(any(unix, windows))]
 async fn run_worker(
     program: PathBuf,
     cwd: PathBuf,
@@ -784,6 +796,31 @@ async fn run_worker(
     }
 }
 
+/// The no-operating-system twin: a worker cannot start, so it settles failed.
+/// Unreachable in practice because `delegate` refuses before dispatch.
+#[cfg(not(any(unix, windows)))]
+async fn run_worker(
+    _program: PathBuf,
+    _cwd: PathBuf,
+    _session_env: Option<SessionEnv>,
+    fleet: SharedFleet,
+    _cancel: CancelFlag,
+    launch: WorkerLaunch,
+) -> WorkerOutcome {
+    finish_worker(
+        &fleet,
+        &launch.worker_id,
+        &launch.name,
+        launch.index,
+        &launch.session_id,
+        FleetStatus::Failed,
+        Some(crate::platform::unsupported_text("delegate")),
+        None,
+        String::new(),
+        None,
+    )
+}
+
 /// Settle one fleet row and return the outcome the parent report uses.
 #[allow(clippy::too_many_arguments)]
 fn finish_worker(
@@ -859,6 +896,7 @@ fn finish_worker(
 /// The Windows job is consumed here rather than borrowed: a `&Job` held
 /// across the reap await would require `Job: Sync`, and the handle is only
 /// owned by this call anyway.
+#[cfg(any(unix, windows))]
 async fn stop_child(
     child: &mut tokio::process::Child,
     #[cfg(unix)] pgid: u32,

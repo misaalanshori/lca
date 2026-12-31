@@ -87,6 +87,9 @@ const OPENER_REAP_BUDGET: Duration = Duration::from_secs(30);
 /// one bounded thread rather than a permanent zombie. Opening returns as soon as
 /// the launcher spawns; the browser itself is the launcher's child, not ours.
 pub fn open_url(url: &str) -> Result<(), String> {
+    if !crate::platform::has_os() {
+        return Err("this build cannot open a browser; copy the link instead".to_string());
+    }
     let mut tried: Vec<String> = Vec::new();
     for launcher in url_launchers() {
         let mut command = Command::new(launcher.program);
@@ -109,6 +112,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
 ///
 /// Returns the waiter's handle so a test can join it; `open_url` drops it (the
 /// waiter must not keep the caller waiting).
+#[allow(clippy::disallowed_methods)] // not reached: open_url refused when !has_os()
 fn reap_in_background(mut child: Child, budget: Duration) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let deadline = Instant::now() + budget;
@@ -133,6 +137,18 @@ fn reap_in_background(mut child: Child, budget: Duration) -> std::thread::JoinHa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Verifies: gh #687 - with no operating system, opening a link refuses
+    // with the copy-the-link text and never tries to spawn a launcher.
+    #[test]
+    fn open_url_refuses_without_an_os() {
+        let _no_os = crate::platform::without_os();
+        let err = open_url("https://example.com/").expect_err("no browser can start");
+        assert_eq!(
+            err,
+            "this build cannot open a browser; copy the link instead"
+        );
+    }
 
     /// The OAuth authorize URL shape with everything a shell would mangle:
     /// `&`, `?`, a space, quotes, and `%`-encoding.

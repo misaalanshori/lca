@@ -94,11 +94,17 @@ impl DrainDiagnostic {
 
 #[cfg(unix)]
 mod unix;
+#[cfg(not(any(unix, windows)))]
+mod unsupported;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(unix)]
 use unix::{
+    Inner, kill_impl, read_impl, resize_impl, spawn_impl, try_wait_impl, wait_impl, write_impl,
+};
+#[cfg(not(any(unix, windows)))]
+use unsupported::{
     Inner, kill_impl, read_impl, resize_impl, spawn_impl, try_wait_impl, wait_impl, write_impl,
 };
 #[cfg(windows)]

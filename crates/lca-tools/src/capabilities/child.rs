@@ -141,6 +141,17 @@ impl Capabilities {
             );
         })?;
         let display = format!("{program} {}", args.join(" "));
+        // Gh #687: the refusal comes before the question. Grant, allowlist and
+        // scope checks above stay first so an ungranted call is still a denial;
+        // a build with no operating system must never ask about a program that
+        // cannot run, and the refusal is recorded like a declined request.
+        if !crate::platform::has_os() {
+            return Err(self.refused(
+                "process",
+                &display,
+                CapabilityError::Permission(crate::platform::unsupported_text(program)),
+            ));
+        }
         let action = Action::Shell {
             command: display.clone(),
             cwd: dir.clone(),
@@ -408,6 +419,15 @@ impl Capabilities {
             );
         })?;
         let display = format!("{program} {}", args.join(" "));
+        // Gh #687: same order as `process_spawn_in` - dimensions and scope
+        // first, then the build's refusal, before any prompt.
+        if !crate::platform::has_os() {
+            return Err(self.refused(
+                "pty",
+                &display,
+                CapabilityError::Permission(crate::platform::unsupported_text(program)),
+            ));
+        }
         let action = Action::Shell {
             command: display.clone(),
             cwd: dir.clone(),

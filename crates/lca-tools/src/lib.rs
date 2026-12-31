@@ -27,14 +27,21 @@ pub mod dialogs;
 mod diff;
 mod edit;
 mod freshness;
+mod host_ops;
 mod image;
 mod nofollow;
 mod open;
 mod ops;
 mod paths;
+mod platform;
+#[cfg(not(any(unix, windows)))]
+#[path = "process_unsupported.rs"]
+mod process;
+#[cfg(any(unix, windows))]
 mod process;
 pub mod prompts;
 mod pty;
+mod rt;
 mod search;
 mod session_context;
 pub mod shell;
@@ -80,6 +87,7 @@ pub use capabilities::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 pub use delegate::{ChildCommand, child_command};
 pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
 pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};
+pub use host_ops::{HostExecRequest, HostExecutor, HostOps, default_ops};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{
     DelegatePolicy, Entry, ExecFuture, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat,
@@ -182,6 +190,17 @@ impl ToolExecutor {
     /// The shell resolution error, when the backend is broken.
     pub fn resolved_shell_error(&self) -> Option<&str> {
         self.ops.shell_error()
+    }
+
+    /// Built-ins this backend cannot run, for the registry to hide (gh #687):
+    /// `shell` without commands, `delegate` without native workers.
+    pub fn unavailable_builtins(&self) -> &'static [&'static str] {
+        match (self.ops.runs_commands(), self.ops.runs_workers()) {
+            (true, true) => &[],
+            (true, false) => &["delegate"],
+            (false, true) => &["shell"],
+            (false, false) => &["shell", "delegate"],
+        }
     }
 
     /// Build an executor over a backend.
@@ -587,11 +606,19 @@ impl ToolExecutor {
         let window = numbered_window(&lines, offset, wanted_end);
         if end < offset {
             // #39: one line over the whole budget is not content to cut.
-            let mut out = format!(
-                "[Line {offset} is {}, exceeds {} limit. Use shell: sed -n '{offset}p' {path} | head -c {budget}]",
-                format_bytes(lines[offset - 1].len()),
-                format_bytes(budget),
-            );
+            let mut out = if self.ops.runs_commands() {
+                format!(
+                    "[Line {offset} is {}, exceeds {} limit. Use shell: sed -n '{offset}p' {path} | head -c {budget}]",
+                    format_bytes(lines[offset - 1].len()),
+                    format_bytes(budget),
+                )
+            } else {
+                format!(
+                    "[Line {offset} is {}, exceeds {} limit. Use grep to find the part you need.]",
+                    format_bytes(lines[offset - 1].len()),
+                    format_bytes(budget),
+                )
+            };
             if offset < total {
                 out.push_str(&format!(
                     "\n[Use offset={} to continue after it.]",

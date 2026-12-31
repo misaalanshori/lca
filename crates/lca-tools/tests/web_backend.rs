@@ -1,0 +1,124 @@
+#![allow(missing_docs)] // cfg-off on native leaves an empty test crate
+#![cfg(target_arch = "wasm32")]
+//! Gh #687: on wasm every unsupported surface refuses by name and never traps.
+//! These rows run under wasmtime via `scripts/web-test.sh` once #688 adds
+//! `lca-tools` to the portable test list.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use std::sync::{Arc, Mutex};
+
+use lca_permissions::{
+    Decision, FsMode, GrantStore, OAuthSettings, PermissionPrompt, ProposalDiff, ScopeGrant,
+    ScopeRoots,
+};
+use lca_protocol::CapabilityError;
+use lca_tools::serve_http::{self, SessionToken, StaticMounts};
+use lca_tools::{Capabilities, CapabilityGrants};
+
+struct Ask;
+
+impl PermissionPrompt for Ask {
+    fn ask(&mut self, _action: &lca_permissions::Action) -> Decision {
+        panic!("a build that cannot run the program must never ask about it");
+    }
+    fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
+        false
+    }
+}
+
+fn engine(name: &str, grants: CapabilityGrants) -> Capabilities {
+    let root =
+        lca_protocol::temp_root().join(format!("lca-687-{name}-{}", lca_protocol::instance_id()));
+    for dir in ["workspace", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    Capabilities::new(
+        "probe",
+        grants,
+        ScopeRoots {
+            workspace: root.join("workspace"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        Arc::new(Mutex::new(Ask)),
+        Arc::new(Mutex::new(
+            GrantStore::open(&root.join("grants.json")).expect("store"),
+        )),
+        root.join("workspace"),
+        None,
+    )
+}
+
+fn granting() -> CapabilityGrants {
+    CapabilityGrants {
+        process: true,
+        pty: true,
+        oauth: Some(OAuthSettings {
+            redirect_path: "/callback".to_string(),
+            timeout_seconds: 30,
+        }),
+        fs_declared: true,
+        fs: vec![ScopeGrant {
+            scope: "workspace",
+            mode: FsMode::ReadWrite,
+        }],
+        ..CapabilityGrants::default()
+    }
+}
+
+// Verifies: gh #687 - a granted process spawn on wasm is refused by name with
+// the permission-shaped error and never traps.
+#[test]
+fn a_granted_spawn_is_refused_by_name_and_never_traps() {
+    let cap = engine("spawn", granting());
+    let err = cap
+        .process_spawn("git", &["status".into()], "workspace")
+        .expect_err("no process can spawn on wasm");
+    match err {
+        CapabilityError::Permission(text) => {
+            assert_eq!(text, "this build cannot start programs; `git` did not run");
+        }
+        other => panic!("expected Permission, got {other:?}"),
+    }
+}
+
+// Verifies: gh #687 - pty, listener bind, link open and the OAuth listener all
+// refuse by name on wasm, without spawning a thread or opening a port.
+#[test]
+fn a_pty_a_listener_and_a_link_are_refused_and_never_trap() {
+    let cap = engine("surfaces", granting());
+    let err = cap
+        .pty_spawn("git", &[], "workspace", 24, 80)
+        .expect_err("no pty on wasm");
+    assert!(
+        matches!(&err, CapabilityError::Permission(text) if text.contains("`git` did not run")),
+        "{err:?}"
+    );
+
+    let err = serve_http::bind(
+        Arc::new(StaticMounts::new(Vec::new())),
+        SessionToken::from_known("wasm-token"),
+    )
+    .expect_err("no listener on wasm");
+    assert!(
+        matches!(&err, CapabilityError::Permission(text) if text == "this build cannot open a port"),
+        "{err:?}"
+    );
+
+    let err = lca_tools::open_url("https://example.com/").expect_err("no browser on wasm");
+    assert_eq!(
+        err,
+        "this build cannot open a browser; copy the link instead"
+    );
+
+    let err = cap
+        .oauth_begin("/callback", "state")
+        .expect_err("no callback listener on wasm");
+    assert!(
+        matches!(&err, CapabilityError::Permission(text) if text == "this build cannot listen for a sign-in callback"),
+        "{err:?}"
+    );
+}

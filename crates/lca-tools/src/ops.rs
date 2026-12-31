@@ -91,6 +91,18 @@ pub trait ToolOps: Send + Sync {
         env: Option<&'a crate::SessionEnv>,
     ) -> ExecFuture<'a>;
 
+    /// Whether this backend can run commands at all (gh #687): false when
+    /// no host runner is installed, so `shell` is never offered to the model.
+    fn runs_commands(&self) -> bool {
+        true
+    }
+
+    /// Whether this backend can spawn delegated workers (gh #687): a worker
+    /// is a native `lca` binary, so a host-delegated backend cannot.
+    fn runs_workers(&self) -> bool {
+        true
+    }
+
     /// The interpreter this backend runs commands in, when it owns one
     /// (the host-delegated web backend does not). The tool description and
     /// `/settings` report it (ADR-0041).
@@ -181,18 +193,33 @@ pub struct SessionEnv {
 }
 
 impl SessionEnv {
-    /// Export the six variables onto a child command, leaving every
-    /// ambient variable untouched (an ambient `LCA_MODEL` from the
-    /// user's own shell keeps its value — the session's wins here).
-    pub fn apply(&self, cmd: &mut tokio::process::Command) {
-        cmd.env("LCA_SESSION_ID", &self.session_id)
-            .env("LCA_SESSION_DIR", &self.session_dir)
-            .env("LCA_PROVIDER", &self.provider)
-            .env("LCA_MODEL", &self.model)
-            .env("LCA_DATA_DIR", &self.data_dir);
+    /// The six `LCA_*` variables, as `(key, value)` pairs.
+    pub fn pairs(&self) -> Vec<(String, String)> {
+        let mut vars = vec![
+            ("LCA_SESSION_ID".to_string(), self.session_id.clone()),
+            (
+                "LCA_SESSION_DIR".to_string(),
+                self.session_dir.display().to_string(),
+            ),
+            ("LCA_PROVIDER".to_string(), self.provider.clone()),
+            ("LCA_MODEL".to_string(), self.model.clone()),
+            (
+                "LCA_DATA_DIR".to_string(),
+                self.data_dir.display().to_string(),
+            ),
+        ];
         if let Some(thinking) = &self.thinking {
-            cmd.env("LCA_THINKING", thinking);
+            vars.push(("LCA_THINKING".to_string(), thinking.clone()));
         }
+        vars
+    }
+
+    /// Export the variables onto a child command, leaving every ambient
+    /// variable untouched (an ambient `LCA_MODEL` from the user's own shell
+    /// keeps its value — the session's wins here).
+    #[cfg(any(unix, windows))]
+    pub fn apply(&self, cmd: &mut tokio::process::Command) {
+        cmd.envs(self.pairs());
     }
 }
 
@@ -287,13 +314,17 @@ pub(crate) fn refuse_special(path: &Path) -> std::io::Result<()> {
     )))
 }
 
-impl ToolOps for NativeOps {
-    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+/// The real-files methods shared by [`NativeOps`] and [`HostOps`] (gh #687).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct NativeFiles;
+
+impl NativeFiles {
+    pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
         refuse_special(path)?;
         std::fs::read(path)
     }
 
-    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    pub(crate) fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         refuse_special(path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -301,7 +332,7 @@ impl ToolOps for NativeOps {
         crate::nofollow::write_no_follow(path, bytes)
     }
 
-    fn stat(&self, path: &Path) -> std::io::Result<Stat> {
+    pub(crate) fn stat(&self, path: &Path) -> std::io::Result<Stat> {
         let meta = std::fs::metadata(path)?;
         Ok(Stat {
             is_dir: meta.is_dir(),
@@ -309,7 +340,7 @@ impl ToolOps for NativeOps {
         })
     }
 
-    fn list(&self, dir: &Path) -> std::io::Result<Vec<Entry>> {
+    pub(crate) fn list(&self, dir: &Path) -> std::io::Result<Vec<Entry>> {
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -323,7 +354,11 @@ impl ToolOps for NativeOps {
         Ok(entries)
     }
 
-    fn walk(&self, root: &Path, keep_going: &mut dyn FnMut() -> bool) -> std::io::Result<Walk> {
+    pub(crate) fn walk(
+        &self,
+        root: &Path,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> std::io::Result<Walk> {
         // ripgrep's walker (gh #118, #119): `.gitignore`, global and
         // parent excludes, and negations are honored; hidden files are
         // still walked (pi passes `--hidden`), symlinks never followed.
@@ -404,6 +439,28 @@ impl ToolOps for NativeOps {
         }
         Ok(found)
     }
+}
+
+impl ToolOps for NativeOps {
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        NativeFiles.read(path)
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        NativeFiles.write(path, bytes)
+    }
+
+    fn stat(&self, path: &Path) -> std::io::Result<Stat> {
+        NativeFiles.stat(path)
+    }
+
+    fn list(&self, dir: &Path) -> std::io::Result<Vec<Entry>> {
+        NativeFiles.list(dir)
+    }
+
+    fn walk(&self, root: &Path, keep_going: &mut dyn FnMut() -> bool) -> std::io::Result<Walk> {
+        NativeFiles.walk(root, keep_going)
+    }
 
     fn exec<'a>(
         &'a self,
@@ -430,15 +487,23 @@ impl ToolOps for NativeOps {
     fn shell_error(&self) -> Option<&str> {
         self.error()
     }
+
+    fn runs_commands(&self) -> bool {
+        crate::platform::has_os()
+    }
+
+    fn runs_workers(&self) -> bool {
+        crate::platform::has_os()
+    }
 }
 
 /// The most bytes the shell tool keeps for its final result. Output streams to
 /// the interface as it arrives; only the tail is buffered (and the result is
 /// truncated to the configured limit anyway), so a command that emits
 /// gigabytes cannot grow this buffer without bound.
-const OUTPUT_BUFFER_CAP: usize = 4 * 1024 * 1024;
+pub(crate) const OUTPUT_BUFFER_CAP: usize = 4 * 1024 * 1024;
 
-fn push_capped(buffer: &mut Vec<u8>, chunk: &[u8]) {
+pub(crate) fn push_capped(buffer: &mut Vec<u8>, chunk: &[u8]) {
     buffer.extend_from_slice(chunk);
     if buffer.len() > OUTPUT_BUFFER_CAP {
         let excess = buffer.len() - OUTPUT_BUFFER_CAP;
@@ -812,6 +877,22 @@ impl Drop for TempScript {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn platform_exec(
+    _shell: &crate::shell::Shell,
+    _command: &str,
+    _cwd: &Path,
+    _timeout: Option<Duration>,
+    _on_output: &mut (dyn FnMut(&[u8]) + Send),
+    _cancel: CancelFlag,
+    _env: Option<&crate::SessionEnv>,
+) -> std::io::Result<(ExecOutcome, Vec<u8>)> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        crate::platform::unsupported_text("shell"),
+    ))
 }
 
 #[cfg(windows)]

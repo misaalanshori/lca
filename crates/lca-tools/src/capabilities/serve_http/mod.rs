@@ -426,10 +426,18 @@ impl Drop for Listener {
 /// into "the capability reports unavailable and the session continues": a web
 /// UI is a convenience, and the agent must not fail to start because of a port
 /// collision (ADR-0049's decision 5).
+#[allow(clippy::disallowed_methods)] // not reached: refused before the accept loop spawns
 pub fn bind(
     source: Arc<dyn MountSource>,
     token: SessionToken,
 ) -> Result<Listener, CapabilityError> {
+    // Gh #687: a build with no operating system cannot open a port. The caller
+    // already reports a failed bind and lets the session continue (ADR-0049).
+    if !crate::platform::has_os() {
+        return Err(CapabilityError::Permission(
+            "this build cannot open a port".to_string(),
+        ));
+    }
     let mut last_err = String::new();
     let mut chosen: Option<TcpListener> = None;
     for offset in 0..PORT_ATTEMPTS {
@@ -486,6 +494,7 @@ pub fn bind(
     })
 }
 
+#[allow(clippy::disallowed_methods)] // not reached: bind refused when !has_os()
 fn accept_loop(
     listener: TcpListener,
     stop: Arc<AtomicBool>,

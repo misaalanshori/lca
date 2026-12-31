@@ -32,6 +32,8 @@ mod fs;
 mod handle_tests;
 mod model;
 mod net;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod no_os_tests;
 mod oauth_page;
 mod process_io;
 #[cfg(test)]
