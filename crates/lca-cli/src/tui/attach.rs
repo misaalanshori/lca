@@ -8,43 +8,6 @@ use lca_protocol::CommandEffect;
 
 use super::Ui;
 
-/// How long a clipboard **read** may take before the command reports that it
-/// could not read rather than freezing (gh #406).
-///
-/// `arboard::Clipboard::new()` and a read can block on X11: the selection owner
-/// is arbitrary code in another process, and `INCR` transfers are a conversation
-/// with it. This ran inline on the key/render thread - `invoke_command` is called
-/// from `chat_keys` - so a hung owner froze the whole interface with no way out.
-/// The bound is the difference between "the clipboard is unavailable" and "the
-/// agent stopped responding".
-const CLIPBOARD_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
-
-/// Read from the clipboard with a bound, as the daemonised closure described on
-/// [`CLIPBOARD_TIMEOUT`].
-///
-/// `None` covers three cases the caller treats identically - no display (SSH, a
-/// container), no clipboard data of the requested kind, and a call that did not
-/// answer in time - because the user-facing answer is the same sentence for all
-/// three: there is nothing to paste.
-fn with_clipboard_timeout<T, F>(work: F) -> Option<T>
-where
-    T: Send + 'static,
-    F: FnOnce(&mut arboard::Clipboard) -> Option<T> + Send + 'static,
-{
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let result = arboard::Clipboard::new()
-            .ok()
-            .and_then(|mut cb| work(&mut cb));
-        let _ = tx.send(result);
-    });
-    // A timeout leaves the helper thread behind: the clipboard API has no
-    // cancellation, and blocking the key thread on an arbitrary other process is
-    // the failure this exists to prevent. One detached thread per stuck copy is
-    // the accepted cost; the bound is short for that reason.
-    rx.recv_timeout(CLIPBOARD_TIMEOUT).ok().flatten()
-}
-
 /// Stage opener `@file` images into the pending attachments (gh
 /// #71): they ride with the first submission exactly like `/attach`
 /// does. A file that will not stage warns and drops - the interface
@@ -144,11 +107,8 @@ impl Ui {
     /// paste the dropped file's path as text, which `/attach <path>`
     /// (or an `@path` opener argument) already stages.
     ///
-    /// Gh #406: the read is bounded and off the key thread
-    /// ([`with_clipboard_timeout`]). It used to call `Clipboard::new()` inline,
-    /// which meant a hung X11 selection owner froze the interface with no way
-    /// out - the same hazard the text half has, found on the half that was
-    /// already using `arboard`.
+    /// Gh #406/#687: the read is bounded and off the key thread through
+    /// `native_clipboard`, where every `arboard` call and the time bound live.
     pub(super) fn command_paste(&self) -> CommandEffect {
         let session = self.session();
         // Gh #403 gap 3: pi's ladder is **files -> image -> text**, and the file
@@ -189,7 +149,7 @@ impl Ui {
         // Without this, the sole text-paste route was the terminal's own -
         // bracketed paste a multiplexer can mangle, or an OSC 52 read almost no
         // terminal implements.
-        let Some(image) = with_clipboard_timeout(|cb| cb.get_image().ok()) else {
+        let Some(image) = super::native_clipboard::read_image() else {
             return match self.read_clipboard_text() {
                 Some(text) => CommandEffect::InsertText(text),
                 None => CommandEffect::ShowWidget(no_clipboard_paste_notice()),
@@ -252,13 +212,13 @@ impl Ui {
     /// clipboard that holds only an image also lands here, which is correct —
     /// `/paste` is the image route.
     pub(super) fn read_clipboard_text(&self) -> Option<String> {
-        with_clipboard_timeout(|cb| cb.get_text().ok()).filter(|text| !text.is_empty())
+        super::native_clipboard::read_text()
     }
 
     /// The clipboard's copied file paths, or `None` when it holds no list (gh #403
     /// gap 3). Bounded like every other clipboard read.
     fn clipboard_files(&self) -> Result<Vec<std::path::PathBuf>, String> {
-        Ok(with_clipboard_timeout(|cb| cb.get().file_list().ok()).unwrap_or_default())
+        Ok(super::native_clipboard::read_files().unwrap_or_default())
     }
 }
 
@@ -268,8 +228,9 @@ impl Ui {
 ///
 /// Free-standing rather than a method on `Ui` because the hook holds
 /// `Arc<dyn Fn>`, which cannot borrow the interface it belongs to.
+#[allow(clippy::redundant_closure)] // the explicit call shape is the seam regression 374 pins
 pub(crate) fn read_clipboard_hook() -> lca_ui::state::ClipboardReader {
-    Arc::new(|| with_clipboard_timeout(|cb| cb.get_text().ok()).filter(|text| !text.is_empty()))
+    Arc::new(|| super::native_clipboard::read_text())
 }
 
 /// The `read_clipboard_files` hook (gh #403 gap 3): the paste ladder's **first**
@@ -278,7 +239,7 @@ pub(crate) fn read_clipboard_hook() -> lca_ui::state::ClipboardReader {
 /// `arboard`'s `file_list` is the platform file-list read itself (macOS
 /// `NSPasteboard` file URLs, Windows `CF_HDROP`, X11 `text/uri-list`), so this
 /// needs no new dependency and no new `unsafe`: it is the crate's own API,
-/// called through the same [`with_clipboard_timeout`] that keeps a stalled
+/// called through the same bounded helper that keeps a stalled
 /// clipboard owner from freezing the interface.
 ///
 /// `Ok(vec![])` is "the clipboard advertises no file list" - the caller treats
@@ -286,13 +247,11 @@ pub(crate) fn read_clipboard_hook() -> lca_ui::state::ClipboardReader {
 /// one case the user must be told about: a control character in a copied name
 /// would otherwise inject a second composer line.
 pub(crate) fn read_clipboard_files_hook() -> lca_ui::state::ClipboardFilesReader {
-    Arc::new(
-        || match with_clipboard_timeout(|cb| cb.get().file_list().ok()) {
-            // No reader answer (no display, a timeout) is the same as "no files".
-            None => Ok(Vec::new()),
-            Some(files) => Ok(files),
-        },
-    )
+    Arc::new(|| match super::native_clipboard::read_files() {
+        // No reader answer (no display, a timeout) is the same as "no files".
+        None => Ok(Vec::new()),
+        Some(files) => Ok(files),
+    })
 }
 
 /// The notice `/paste` shows when the clipboard holds nothing the ladder can use.
@@ -342,7 +301,7 @@ mod tests {
         );
         // The image still wins when one is present - this is a fallthrough, not
         // a replacement, so the order must not invert.
-        let image = body.find("get_image").expect("the image read is present");
+        let image = body.find("read_image").expect("the image read is present");
         let text = body
             .find("read_clipboard_text")
             .expect("the text read is present");

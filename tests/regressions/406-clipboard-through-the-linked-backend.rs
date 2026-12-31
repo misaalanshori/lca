@@ -43,7 +43,7 @@ fn hooks_source() -> String {
     // `crates/lca-cli/...` from here, not `../lca-cli/...`.
     std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-cli/src/tui/clipboard.rs"
+        "/crates/lca-cli/src/tui/native_clipboard.rs"
     ))
     .expect("the writer's source is readable")
 }
@@ -76,14 +76,14 @@ fn the_clipboard_writer_no_longer_spawns_a_helper() {
     // today, but the scope is what makes the assertion mean "this function does
     // not spawn" rather than "this file never spawns" - and the latter would fail
     // the moment an unrelated helper landed beside it.
-    let writer = function_body(&source, "fn native_clipboard");
+    let writer = function_body(&source, "fn write_text");
     assert!(
         !writer.contains("Command::new") && !writer.contains("Stdio::piped"),
         "the clipboard writer spawns nothing; its body is the in-process backend"
     );
     assert!(
-        writer.contains("arboard"),
-        "and that backend is arboard, which the image path already links"
+        writer.contains("with_clipboard_timeout") && source.contains("arboard"),
+        "and that backend is arboard behind the bounded helper"
     );
 }
 
@@ -137,15 +137,20 @@ fn the_clipboard_writer_uses_the_already_linked_backend() {
          image read, which handles Win32 contention, the macOS pasteboard and \
          X11 INCR itself"
     );
+    for needle in ["fn write_text", "fn read_image", "with_clipboard_timeout"] {
+        assert!(
+            source.contains(needle),
+            "the one clipboard module owns `{needle}` (write, image read, bound)"
+        );
+    }
     let attach = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/crates/lca-cli/src/tui/attach.rs"
     ))
     .expect("attach.rs is readable");
     assert!(
-        attach.contains("arboard"),
-        "and the image path keeps its arboard read: this change is the text \
-         half, not a replacement of the image half"
+        !code_only(&attach).contains("arboard"),
+        "every arboard call moved into native_clipboard.rs (gh #687)"
     );
 }
 
@@ -192,13 +197,11 @@ fn with_no_step_available_the_copy_reports_failure() {
 fn a_clipboard_read_is_bounded_and_off_the_key_thread() {
     let source = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-cli/src/tui/attach.rs"
+        "/crates/lca-cli/src/tui/native_clipboard.rs"
     ))
-    .expect("attach.rs is readable");
+    .expect("native_clipboard.rs is readable");
     assert!(
-        source.contains("with_clipboard_timeout")
-            || source.contains("clipboard_timeout")
-            || source.contains("CLIPBOARD_TIMEOUT"),
+        source.contains("with_clipboard_timeout") && source.contains("CLIPBOARD_TIMEOUT"),
         "a clipboard read carries a bound: X11 can block on a hung selection \
          owner, and this runs off the key path"
     );

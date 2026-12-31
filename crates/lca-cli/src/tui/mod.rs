@@ -30,11 +30,11 @@ mod activation;
 mod branch_summary;
 // Gh #411: the `/bug` summary alternative's host worker.
 mod bug;
-mod clipboard;
 mod close;
 mod commands;
 mod commands_list;
 mod commands_options;
+mod native_clipboard;
 pub(crate) use attach::stage_initial_attachments;
 pub(crate) use commands::settings_text;
 pub(crate) use model_select::OfferedCache;

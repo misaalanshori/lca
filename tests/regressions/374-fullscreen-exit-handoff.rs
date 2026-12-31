@@ -642,8 +642,14 @@ fn the_right_click_paste_uses_the_one_clipboard_path() {
     let attach = production_source("crates/lca-cli/src/tui/attach.rs");
     let hook = function_body(&attach, "pub(crate) fn read_clipboard_hook()");
     assert!(
-        hook.contains("with_clipboard_timeout"),
-        "and that path keeps gh #406's bound: {hook}"
+        hook.contains("native_clipboard::read_text("),
+        "the hook asks the clipboard module's text reader: {hook}"
+    );
+    let clipboard = production_source("crates/lca-cli/src/tui/native_clipboard.rs");
+    let reader = function_body(&clipboard, "fn read_text");
+    assert!(
+        reader.contains("with_clipboard_timeout"),
+        "and that reader keeps gh #406's bound: {reader}"
     );
     // The interface must not grow its own clipboard: the hook is the only seam.
     let helpers = production_source("crates/lca-ui/src/run_input_helpers.rs");

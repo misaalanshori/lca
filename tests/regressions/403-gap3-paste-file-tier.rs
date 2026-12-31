@@ -39,7 +39,7 @@ fn the_paste_ladder_asks_for_files_before_images() {
         .find("pick_tier")
         .expect("the file tier is decided inside command_paste");
     let image = body
-        .find("get_image()")
+        .find("read_image()")
         .expect("the image tier is still there");
     assert!(
         files < image,
@@ -121,9 +121,17 @@ fn the_file_reader_is_a_hook_on_the_clipboard_seam() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        reader.contains("with_clipboard_timeout"),
-        "the file read goes through the bounded helper, not `arboard` inline: \
-         {reader}"
+        reader.contains("native_clipboard::read_files("),
+        "the file hook asks the clipboard module's file reader: {reader}"
+    );
+    let clipboard = read("crates/lca-cli/src/tui/native_clipboard.rs");
+    let file_reader = clipboard
+        .split("fn read_files")
+        .nth(1)
+        .expect("the file reader exists");
+    assert!(
+        file_reader.contains("with_clipboard_timeout"),
+        "the file read goes through the bounded helper, not `arboard` inline"
     );
 }
 

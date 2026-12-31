@@ -34,9 +34,9 @@ pub(super) fn project_extensions_wait(cwd: &std::path::Path, data_dir: &std::pat
 use super::Ui;
 // Gh #543: the `ui.json` fullscreen flag and `/reload` moved to `reload.rs`;
 // re-exported so `display.rs` and `commands.rs` keep reading `super::hooks::*`.
-use super::clipboard::native_clipboard;
 use super::collect_markdown_transformers;
 use super::editor::external_editor;
+use super::native_clipboard;
 pub(super) use super::reload::{
     UiJson, initial_screen_mode, persist_screen_mode, persist_ui_setting, read_ui_json,
 };
@@ -580,7 +580,7 @@ impl Ui {
             // switch above - see `BindSession`'s doc comment.
             bind_session: Some(self.bind_session()),
             load_attachment: Some(self.load_attachment()),
-            copy_to_clipboard: Some(Arc::new(|text: &str| native_clipboard(text))),
+            copy_to_clipboard: Some(Arc::new(|text: &str| native_clipboard::write_text(text))),
             read_clipboard: Some(super::attach::read_clipboard_hook()),
             read_clipboard_files: Some(super::attach::read_clipboard_files_hook()),
             open_url: Some(Arc::new(open_url)),
