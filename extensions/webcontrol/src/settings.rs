@@ -66,6 +66,7 @@ impl Settings {
             "view_only": self.view_only,
             "auth_enabled": self.auth_enabled,
             "username": self.username,
+            "view_only_requires_password": self.view_only_requires_password,
         })
     }
 }

@@ -319,6 +319,7 @@ fn the_web_toolbar_settings_persist_view_only_in_the_state_bag_and_survive_a_rel
             "view_only": true,
             "auth_enabled": false,
             "username": "",
+            "view_only_requires_password": true,
         })
     );
 }
@@ -669,4 +670,39 @@ fn the_page_script_has_no_external_urls_and_shows_the_toolbar() {
     assert!(login.contains("id=\"login-form\""));
     assert!(login.contains("type=\"password\""));
     assert!(login.contains("fetch(\"login\""));
+}
+
+// Verifies: gh #168 - the page has a toolbar auth setup form (username,
+// password with new-password autocomplete, both checkboxes, Save), a hidden
+// typing textarea for touch keyboards, and modified arrow/Home/End sequences.
+#[test]
+fn the_page_has_auth_setup_touch_typing_and_modified_named_keys() {
+    let page = webcontrol::assets::INDEX_HTML;
+    for needle in [
+        "<details id=\"auth-settings\"",
+        "type=\"password\"",
+        "autocomplete=\"new-password\"",
+        "require sign-in",
+        "view-only visitors must sign in",
+        "Save",
+        "auth_enabled:",
+        "view_only_requires_password",
+        "<textarea id=\"typing\"",
+        "autocapitalize=\"off\"",
+        "autocomplete=\"off\"",
+        "autocorrect=\"off\"",
+        "spellcheck=\"false\"",
+        "\\x1b[1;5",
+        "\\x1b[1;3",
+        "\\x1b[1;7",
+        "keyChain",
+        "window.location = \"login\"",
+        "AUTH_PASSWORD.value !== \"\"",
+    ] {
+        assert!(page.contains(needle), "page lacks `{needle}`");
+    }
+    assert!(
+        page.contains("TYPING.focus()") && page.contains("addEventListener(\"input\""),
+        "a tap focuses the typing textarea and its input event sends the text"
+    );
 }

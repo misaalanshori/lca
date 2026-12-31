@@ -1575,20 +1575,29 @@ credentials namespace.
   keys posted to any open tab's page reach the live input path. Nothing is
   streamed - `serve-http` answers one request per response and still refuses
   WebSocket upgrades (`501`).
-- **The toolbar.** The page header shows the view-only toggle and, when
+- **The toolbar.** The page header shows the view-only toggle, an Auth settings
+  form (username, password with `autocomplete="new-password"`, checkboxes
+  `require sign-in` and `view-only visitors must sign in`, Save), and, when
   `auth_enabled` is on, the configured username with sign-in/sign-out controls.
-  `GET settings` returns `{view_only, auth_enabled, username}` (never the
-  password or hash); the toggle and the settings form persist through
-  `POST settings` (`{view_only}` plus optional `username`, `password`,
-  `auth_enabled`, `view_only_requires_password`), so the choice survives a
+  `GET settings` returns `{view_only, auth_enabled, username,
+  view_only_requires_password}` (never the password or hash); the toggle and
+  the settings form persist through `POST settings` (`{view_only}` plus
+  optional `username`, `password`, `auth_enabled`,
+  `view_only_requires_password`), leaving an empty password out; turning
+  `require sign-in` on navigates to the login page. The choice survives a
   `/reload` or restart.
 - **The key bar.** `ESC`, `TAB`, latching `CTRL`, latching `ALT`, the four
   arrows, and `| / ~ -` sit at the bottom. Pressing a key composes any latched
-  modifier the way a terminal sends it (`Ctrl+C` = `0x03`, Alt = ESC prefix),
-  and posts `{"data": "..."}` to `POST key`; the host queues the bytes into the
-  same input path physical keys take. Typing on the page's keyboard works too.
-  Keys reach permission and trust prompts, so the screen capability consent
-  names both reading the screen and sending keys.
+  modifier the way a terminal sends it (`Ctrl+C` = `0x03`, Alt = ESC prefix;
+  modified arrows, Home and End use `CSI 1;<mod>` with 5 for Ctrl, 3 for Alt
+  and 7 for both), and posts `{"data": "..."}` to `POST key`; requests are one
+  promise chain, so keys arriving during a POST are sent together once it
+  finishes and the host queues the bytes into the same input path physical
+  keys take. Tapping the screen focuses a hidden `#typing` textarea so mobile
+  browsers open their keyboard (its `input` sends the text with any latched
+  modifier and clears it), while `keydown` stays for the named keys. Typing on
+  a desktop keyboard works too. Keys reach permission and trust prompts, so the
+  screen capability consent names both reading the screen and sending keys.
 - **In-TUI settings (`/webcontrol.settings`).** The extension also exports the
   `command` world, so the slash command `/webcontrol.settings` opens a
   host-dialog picker showing the current summary: view-only on/off, auth on/off, the configured username and

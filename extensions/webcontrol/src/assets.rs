@@ -128,6 +128,55 @@ nav.keybar button.latched {
   border-color: var(--accent);
 }
 nav.keybar .gap { width: 6px; }
+#typing {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  border: 0;
+  opacity: 0;
+}
+header details { position: relative; color: var(--muted); font-size: 12px; }
+header details summary { cursor: pointer; user-select: none; }
+header details form {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  width: min(260px, calc(100vw - 20px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 12px;
+}
+header details form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+header details form label.check { flex-direction: row; align-items: center; gap: 6px; }
+header details form input[type="text"],
+header details form input[type="password"] {
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+header details form button {
+  padding: 5px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--key);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
 @media (max-width: 520px) {
   header { padding: 7px 10px; }
   main { padding: 8px 10px; }
@@ -145,11 +194,22 @@ nav.keybar .gap { width: 6px; }
     <input id="view-only" type="checkbox">
     View only
   </label>
+  <details id="auth-settings">
+    <summary>Auth settings</summary>
+    <form id="auth-form">
+      <label>Username <input id="auth-username" name="username" type="text" autocomplete="username"></label>
+      <label>Password <input id="auth-password" name="password" type="password" autocomplete="new-password"></label>
+      <label class="check"><input id="auth-enabled" type="checkbox"> require sign-in</label>
+      <label class="check"><input id="auth-view-only-requires-password" type="checkbox"> view-only visitors must sign in</label>
+      <button type="submit">Save</button>
+    </form>
+  </details>
   <span id="auth-controls" class="toolbar-controls"></span>
 </header>
 <main>
   <div id="screen" tabindex="0" aria-label="Rendered session screen"></div>
 </main>
+<textarea id="typing" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into the session"></textarea>
 <nav class="keybar" aria-label="Extra keys">
   <button type="button" data-key="esc" title="Escape">ESC</button>
   <button type="button" data-key="tab" title="Tab">TAB</button>
@@ -175,13 +235,24 @@ nav.keybar .gap { width: 6px; }
   var SCREEN = document.getElementById("screen");
   var VIEW_ONLY = document.getElementById("view-only");
   var AUTH_CONTROLS = document.getElementById("auth-controls");
+  var AUTH_FORM = document.getElementById("auth-form");
+  var AUTH_USERNAME = document.getElementById("auth-username");
+  var AUTH_PASSWORD = document.getElementById("auth-password");
+  var AUTH_ENABLED = document.getElementById("auth-enabled");
+  var AUTH_VIEW_ONLY_REQUIRES_PASSWORD = document.getElementById("auth-view-only-requires-password");
+  var TYPING = document.getElementById("typing");
   var CTRL_BUTTON = document.getElementById("latch-ctrl");
   var ALT_BUTTON = document.getElementById("latch-alt");
   var latchedCtrl = false;
   var latchedAlt = false;
   var lastStatus = "";
   var noScreenYet = true;
-  var settingsState = { view_only: false, auth_enabled: false, username: "" };
+  var settingsState = {
+    view_only: false,
+    auth_enabled: false,
+    username: "",
+    view_only_requires_password: true
+  };
 
   function renderAuthControls() {
     AUTH_CONTROLS.replaceChildren();
@@ -215,11 +286,14 @@ nav.keybar .gap { width: 6px; }
   function applySettings(data) {
     settingsState = data;
     VIEW_ONLY.checked = !!data.view_only;
+    AUTH_USERNAME.value = data.username || "";
+    AUTH_ENABLED.checked = !!data.auth_enabled;
+    AUTH_VIEW_ONLY_REQUIRES_PASSWORD.checked = data.view_only_requires_password !== false;
     renderAuthControls();
     renderStatus();
   }
 
-  function postSettings(changes) {
+  function postSettings(changes, after) {
     fetch("settings", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -240,14 +314,36 @@ nav.keybar .gap { width: 6px; }
       return response.json();
     }).then(function (data) {
       applySettings(data);
+      if (after) { after(data); }
     }).catch(function (error) {
-      VIEW_ONLY.checked = !VIEW_ONLY.checked;
+      if (Object.prototype.hasOwnProperty.call(changes, "view_only")) {
+        VIEW_ONLY.checked = !VIEW_ONLY.checked;
+      }
       setStatus("settings change failed: " + error.message);
     });
   }
 
   VIEW_ONLY.addEventListener("change", function () {
     postSettings({ view_only: VIEW_ONLY.checked });
+  });
+
+  AUTH_FORM.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var wasEnabled = !!settingsState.auth_enabled;
+    var changes = {
+      username: AUTH_USERNAME.value.trim(),
+      auth_enabled: AUTH_ENABLED.checked,
+      view_only_requires_password: AUTH_VIEW_ONLY_REQUIRES_PASSWORD.checked
+    };
+    if (AUTH_PASSWORD.value !== "") {
+      changes.password = AUTH_PASSWORD.value;
+    }
+    postSettings(changes, function (data) {
+      AUTH_PASSWORD.value = "";
+      if (changes.auth_enabled && !wasEnabled) {
+        window.location = "login";
+      }
+    });
   });
 
   function setStatus(text) {
@@ -260,22 +356,33 @@ nav.keybar .gap { width: 6px; }
     setStatus(noScreenYet ? "waiting for screen · " + keys : lastStatus + " · " + keys);
   }
 
+  var keyQueue = "";
+  var keyChain = Promise.resolve();
   function postKey(data) {
     if (!data || VIEW_ONLY.checked) {
       return;
     }
-    fetch("key", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ data: data })
-    }).then(function (response) {
-      if (!response.ok) {
-        return response.json().catch(function () { return {}; }).then(function (body) {
-          setStatus("key refused: " + (body.error || response.status));
-        });
+    keyQueue += data;
+    keyChain = keyChain.then(function () {
+      if (!keyQueue || VIEW_ONLY.checked) {
+        keyQueue = "";
+        return;
       }
-    }).catch(function (error) {
-      setStatus("key request failed: " + error.message);
+      var payload = keyQueue;
+      keyQueue = "";
+      return fetch("key", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: payload })
+      }).then(function (response) {
+        if (!response.ok) {
+          return response.json().catch(function () { return {}; }).then(function (body) {
+            setStatus("key refused: " + (body.error || response.status));
+          });
+        }
+      }).catch(function (error) {
+        setStatus("key request failed: " + error.message);
+      });
     });
   }
 
@@ -562,7 +669,22 @@ nav.keybar .gap { width: 6px; }
     return ch;
   }
 
+  var NAMED_FINAL = {
+    up: "A", down: "B", right: "C", left: "D", home: "H", end: "F"
+  };
+
   function composeNamed(name, mods) {
+    if (NAMED_FINAL[name] && (mods.ctrl || mods.alt)) {
+      var prefix;
+      if (mods.ctrl && mods.alt) {
+        prefix = "\x1b[1;7";
+      } else if (mods.ctrl) {
+        prefix = "\x1b[1;5";
+      } else {
+        prefix = "\x1b[1;3";
+      }
+      return prefix + NAMED_FINAL[name];
+    }
     var data;
     if (name === "esc") { data = "\x1b"; }
     else if (name === "tab") { data = "\t"; }
@@ -611,8 +733,9 @@ nav.keybar .gap { width: 6px; }
   };
 
   document.addEventListener("keydown", function (event) {
+    var typing = event.target === TYPING;
     if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) {
-      if (event.target !== VIEW_ONLY || event.key === " " || event.key === "Enter") {
+      if (!typing && (event.target !== VIEW_ONLY || event.key === " " || event.key === "Enter")) {
         return;
       }
     }
@@ -633,6 +756,9 @@ nav.keybar .gap { width: 6px; }
     } else if (event.key === "End") {
       data = composeNamed("end", takeModifiers(event));
     } else if (event.key && event.key.length === 1) {
+      if (typing && !event.ctrlKey && !event.altKey) {
+        return;
+      }
       data = composeChar(event.key, takeModifiers(event));
     }
     if (data === null) {
@@ -644,8 +770,26 @@ nav.keybar .gap { width: 6px; }
     }
   });
 
+  TYPING.addEventListener("input", function () {
+    var text = TYPING.value;
+    TYPING.value = "";
+    if (!text) {
+      return;
+    }
+    if (VIEW_ONLY.checked) {
+      setStatus("view only · keys disabled");
+      return;
+    }
+    var mods = takeModifiers({ ctrlKey: false, altKey: false });
+    var data = "";
+    for (var i = 0; i < text.length; i++) {
+      data += composeChar(text[i], i === 0 ? mods : { ctrl: false, alt: false });
+    }
+    postKey(data);
+  });
+
   SCREEN.addEventListener("click", function () {
-    SCREEN.focus();
+    TYPING.focus();
   });
 
   updateLatches();
