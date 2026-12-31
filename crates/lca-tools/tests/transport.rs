@@ -692,6 +692,7 @@ fn a_hostname_only_transport_refuses_local_names_and_numeric_hosts() {
             "localhost",
             "printer.local",
             "0x7f.1",
+            "0.0x",
             "127.1",
             "127.0.0.1",
             "public.example",
@@ -702,6 +703,7 @@ fn a_hostname_only_transport_refuses_local_names_and_numeric_hosts() {
         ("https://localhost/", "names a local host"),
         ("https://printer.local/", "names a local host"),
         ("https://0x7f.1/", "is a number"),
+        ("https://0.0x/", "is a number"),
         ("https://127.1/", "is a number"),
         ("https://127.0.0.1/", "is a local address"),
     ] {
@@ -789,4 +791,28 @@ fn a_local_range_grant_cannot_match_a_name_without_a_lookup() {
         .expect("named local grant works");
     caps.net_close_response(handle).expect("close");
     assert_eq!(fake.starts().len(), 1);
+}
+
+// Verifies: gh #686 - a request with more header names than an `http::HeaderMap`
+// can hold is an `Invalid` refusal, not a panic that aborts the session.
+#[test]
+fn too_many_headers_are_an_error_and_not_a_panic() {
+    let fake = Fake::new(AddressPolicy::HostnameOnly);
+    let caps = engine(
+        "too-many-headers",
+        net_grants(&["allowed.example"]),
+        fake.clone(),
+    );
+    let owned: Vec<(String, String)> = (0..24_577)
+        .map(|n| (format!("x-{n}"), "v".into()))
+        .collect();
+    let headers: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let err = caps
+        .net_request("GET", "https://allowed.example/", &headers, None)
+        .expect_err("refused");
+    assert!(matches!(err, CapabilityError::Invalid(_)), "{err:?}");
+    assert_eq!(fake.starts().len(), 0);
 }

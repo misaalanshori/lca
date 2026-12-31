@@ -317,7 +317,8 @@ impl Capabilities {
             let value = http::header::HeaderValue::from_bytes(value.as_bytes()).map_err(|err| {
                 CapabilityError::Invalid(format!("bad header value for {key}: {err}"))
             })?;
-            map.append(name, value);
+            map.try_append(name, value)
+                .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
         }
         // V2 (ADR-0031): one generic User-Agent at the net gate when the
         // caller sets none. Traffic hygiene, not provider semantics, so it
@@ -325,7 +326,8 @@ impl Capabilities {
         if !has_user_agent {
             let value = http::header::HeaderValue::from_str(&default_user_agent())
                 .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
-            map.insert(http::header::USER_AGENT, value);
+            map.try_insert(http::header::USER_AGENT, value)
+                .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
         }
         Ok(OutboundRequest {
             method: http_method,

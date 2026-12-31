@@ -84,3 +84,27 @@ async fn shell_children_see_the_session_environment() {
         result.content
     );
 }
+
+// Verifies: gh #687 - the session folders reach a command byte-for-byte, even
+// when the path is not UTF-8, instead of through a lossy display string.
+#[cfg(unix)]
+#[test]
+fn the_session_folders_reach_a_command_byte_for_byte() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let raw = std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9");
+    let env = lca_tools::SessionEnv {
+        data_dir: raw.into(),
+        session_dir: raw.into(),
+        ..Default::default()
+    };
+    let mut cmd = tokio::process::Command::new("true");
+    env.apply(&mut cmd);
+    for name in ["LCA_DATA_DIR", "LCA_SESSION_DIR"] {
+        let value = cmd
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value);
+        assert_eq!(value, Some(raw), "{name}");
+    }
+}

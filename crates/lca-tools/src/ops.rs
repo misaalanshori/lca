@@ -219,7 +219,9 @@ impl SessionEnv {
     /// keeps its value — the session's wins here).
     #[cfg(any(unix, windows))]
     pub fn apply(&self, cmd: &mut tokio::process::Command) {
-        cmd.envs(self.pairs());
+        cmd.envs(self.pairs())
+            .env("LCA_SESSION_DIR", &self.session_dir)
+            .env("LCA_DATA_DIR", &self.data_dir);
     }
 }
 

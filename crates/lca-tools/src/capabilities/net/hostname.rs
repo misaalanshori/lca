@@ -49,7 +49,7 @@ fn is_numeric_label(label: &str) -> bool {
     let Some(hex) = label.strip_prefix("0x") else {
         return false;
     };
-    !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn under_local_suffix(host: &str) -> bool {

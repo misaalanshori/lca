@@ -360,9 +360,9 @@ impl Proxies {
             http::header::HeaderValue::from_str(&format!("Basic {}", base64_encode(auth)))
         {
             value.set_sensitive(true);
-            request
+            let _ = request
                 .headers_mut()
-                .insert(http::header::PROXY_AUTHORIZATION, value);
+                .try_insert(http::header::PROXY_AUTHORIZATION, value);
         }
         Ok(())
     }

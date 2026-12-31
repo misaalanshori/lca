@@ -473,12 +473,16 @@ async fn run_task(ctx: TaskContext) {
             let value = http::header::HeaderValue::from_bytes(&value_bytes).map_err(|err| {
                 BrowseError::Invalid(format!("bad header value for {key}: {err}"))
             })?;
-            headers.append(name, value);
+            headers
+                .try_append(name, value)
+                .map_err(|err| BrowseError::Invalid(format!("bad request: {err}")))?;
         }
         if !has_user_agent {
             let value = http::header::HeaderValue::from_str(&default_user_agent())
                 .map_err(|err| BrowseError::Invalid(format!("bad request: {err}")))?;
-            headers.insert(http::header::USER_AGENT, value);
+            headers
+                .try_insert(http::header::USER_AGENT, value)
+                .map_err(|err| BrowseError::Invalid(format!("bad request: {err}")))?;
         }
         let uri: http::Uri = ctx
             .url
