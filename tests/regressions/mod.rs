@@ -470,3 +470,8 @@ mod native_deps_and_web_check_684;
 // the wasip2 test runner, and the clippy guard.
 #[path = "685-wasm-traps-and-lockless-saves.rs"]
 mod wasm_traps_and_lockless_saves_685;
+
+// Gh #687: unsupported backends on wasm, the early refusal, HostOps and the
+// no-runner rule that hides shell/delegate, and the clipboard move.
+#[path = "687-unsupported-surfaces-and-no-runner.rs"]
+mod unsupported_surfaces_and_no_runner_687;
