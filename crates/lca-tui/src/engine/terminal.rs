@@ -311,6 +311,10 @@ pub(crate) struct Shared {
     /// An OSC 7501 support reply arrived (gh #213): auto-mode
     /// reporting may flow.
     program_status: AtomicBool,
+    /// The latest OSC 7501 state, kept while support is unconfirmed so the
+    /// first `idle` is emitted the instant the terminal's reply lands
+    /// (gh #366 gap 2). `None` after `Clear`.
+    desired_program_status: Mutex<Option<ProgramState>>,
     cols: AtomicU16,
     rows: AtomicU16,
     shutdown: AtomicBool,
@@ -454,6 +458,7 @@ impl ProcessTerminal {
                 kitty: std::sync::Arc::new(AtomicBool::new(false)),
                 modify_other_keys: AtomicBool::new(false),
                 program_status: AtomicBool::new(false),
+                desired_program_status: Mutex::new(None),
                 cols: AtomicU16::new(cols),
                 rows: AtomicU16::new(rows),
                 shutdown: AtomicBool::new(false),
@@ -761,6 +766,15 @@ impl Terminal for ProcessTerminal {
     }
 
     fn set_program_status(&mut self, state: ProgramState) {
+        *self
+            .shared
+            .desired_program_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = if state == ProgramState::Clear {
+            None
+        } else {
+            Some(state)
+        };
         if program_status_active(&self.shared) {
             self.raw_write(&format_program_status(state));
         }

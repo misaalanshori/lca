@@ -763,3 +763,111 @@ fn the_writer_flushes_every_write_behind_one_gate() {
         "Terminal::write funnels into the one writer"
     );
 }
+
+// ---- gh #366: Kitty release events are dropped, OSC 7501 desired state replays ----
+
+/// A terminal's shared state wired to a channel that receives forwarded input.
+fn shared_with_input() -> (ProcessTerminal, std::sync::mpsc::Receiver<String>) {
+    let term = ProcessTerminal::new();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    *term.shared.input.lock().unwrap_or_else(|p| p.into_inner()) = Box::new(move |seq: String| {
+        let _ = tx.send(seq);
+    });
+    (term, rx)
+}
+
+// Verifies: gh #366 gap 1 - Kitty `:3` release sequences are consumed before
+// input, while press/repeat forms and bracketed paste content still reach the
+// interface.
+#[test]
+fn kitty_releases_never_reach_input_while_presses_repeats_and_pastes_do() {
+    let (term, rx) = shared_with_input();
+    let shared = &term.shared;
+    let mut out = Vec::new();
+    for release in [
+        "\x1b[99;5:3u",
+        "\x1b[97;1:3u",
+        "\x1b[1;1:3B",
+        "\x1b[3;1:3~",
+        "\x1b[1;1:3E",
+        "\x1b[1;1:3P",
+        "\x1b[1;1:3Q",
+        "\x1b[1;1:3S",
+    ] {
+        assert!(
+            dispatch(shared, StdinEvent::Data(release.into()), &mut |s| out
+                .push(s.to_string())),
+            "{release} is consumed as a release"
+        );
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "no release reached the interface: {:?}",
+        rx.try_iter().collect::<Vec<_>>()
+    );
+    for press_or_repeat in ["\x1b[99;5u", "\x1b[97;1u", "\x1b[97;1:2u"] {
+        assert!(
+            !dispatch(shared, StdinEvent::Data(press_or_repeat.into()), &mut |s| {
+                out.push(s.to_string())
+            }),
+            "{press_or_repeat} is forwarded as input"
+        );
+        assert_eq!(rx.try_recv().ok().as_deref(), Some(press_or_repeat));
+    }
+    assert!(
+        !dispatch(
+            shared,
+            StdinEvent::Paste("a :3u shape in paste".into()),
+            &mut |s| out.push(s.to_string())
+        ),
+        "a paste is forwarded"
+    );
+    assert_eq!(
+        rx.try_recv().ok().as_deref(),
+        Some("\x1b[200~a :3u shape in paste\x1b[201~"),
+        "the paste survives with its content"
+    );
+    assert!(
+        !crate::engine::keys::is_key_release("\x1b[200~90:62:3F:A5\x1b[201~"),
+        "the release sniffer vetoes bracketed paste too"
+    );
+}
+
+// Verifies: gh #366 gap 2 - an idle state set before the OSC 7501 support
+// reply is cached and written the instant the reply arrives, exactly once.
+#[test]
+fn program_status_set_before_the_reply_is_replayed_once() {
+    let (mut term, rx) = shared_with_input();
+    term.set_program_status(ProgramState::Idle);
+    let shared = &term.shared;
+    let mut out = Vec::new();
+    assert!(dispatch(
+        shared,
+        StdinEvent::Data("\x1b]7501;?\x1b\\".into()),
+        &mut |s| out.push(s.to_string())
+    ));
+    assert_eq!(
+        out,
+        vec!["\x1b]7501;state=idle:app=lca\x1b\\".to_string()],
+        "the stored idle is replayed on the support reply"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "the reply is negotiation, not input"
+    );
+    out.clear();
+    assert!(dispatch(
+        shared,
+        StdinEvent::Data("\x1b]7501;?\x1b\\".into()),
+        &mut |s| out.push(s.to_string())
+    ));
+    assert!(out.is_empty(), "a duplicate reply does not replay twice");
+    assert_eq!(
+        *shared
+            .desired_program_status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()),
+        Some(ProgramState::Idle),
+        "the desired state stays recorded"
+    );
+}

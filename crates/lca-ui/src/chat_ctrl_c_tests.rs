@@ -145,3 +145,51 @@ fn submitting_a_prompt_stands_the_chord_down() {
         "the chord did not survive the turn it started"
     );
 }
+
+// Verifies: gh #366 gap 1 - through the reader-path fake terminal, a Ctrl+C
+// press followed by its Kitty `:3` release does not exit the empty prompt;
+// two presses still do.
+#[test]
+fn a_ctrl_c_press_and_release_does_not_exit_but_two_presses_do() {
+    use lca_tui::engine::terminal::{FakeTerminal, Terminal as _};
+
+    let mut chat = chat();
+    let mut term = FakeTerminal::new(80, 24);
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    term.start(
+        Box::new(move |seq| {
+            let _ = tx.send(seq);
+        }),
+        Box::new(|| {}),
+    );
+    fn feed(
+        term: &mut FakeTerminal,
+        rx: &std::sync::mpsc::Receiver<String>,
+        chat: &mut crate::chat::Chat,
+        seq: &str,
+    ) -> Action {
+        term.feed(seq);
+        while let Ok(input) = rx.try_recv() {
+            let action = chat.handle_key(&input);
+            if action != Action::Continue {
+                return action;
+            }
+        }
+        Action::Continue
+    }
+    assert_eq!(
+        feed(&mut term, &rx, &mut chat, "\x1b[99;5u"),
+        Action::Continue,
+        "the first press arms, never exits"
+    );
+    assert_eq!(
+        feed(&mut term, &rx, &mut chat, "\x1b[99;5:3u"),
+        Action::Continue,
+        "the release is dropped before the chord sees it"
+    );
+    assert_eq!(
+        feed(&mut term, &rx, &mut chat, "\x1b[99;5u"),
+        Action::Exit,
+        "the second press completes the chord"
+    );
+}

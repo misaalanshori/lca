@@ -12,8 +12,8 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use crate::engine::program_status::{
-    ProgramStatusMode, is_program_status_reply, is_program_status_traffic, multiplexer_strips_osc,
-    program_status_mode,
+    ProgramStatusMode, format_program_status, is_program_status_reply, is_program_status_traffic,
+    multiplexer_strips_osc, program_status_mode,
 };
 use crate::engine::stdin_buffer::{StdinBuffer, StdinEvent};
 use crate::engine::sys;
@@ -103,11 +103,26 @@ pub(crate) fn dispatch(shared: &Shared, event: StdinEvent, out: &mut dyn FnMut(&
             // future revisions are swallowed, not typed.
             if is_program_status_traffic(&seq) {
                 if is_program_status_reply(&seq) {
-                    shared.program_status.store(true, Ordering::SeqCst);
+                    let was_confirmed = shared.program_status.swap(true, Ordering::SeqCst);
+                    if !was_confirmed && program_status_active(shared) {
+                        let desired = *shared
+                            .desired_program_status
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if let Some(state) = desired {
+                            out(&format_program_status(state));
+                        }
+                    }
                 }
                 return true;
             }
             if apply_negotiation(shared, &seq, out) {
+                return true;
+            }
+            // Gh #366 gap 1: Kitty flag 2 reports releases; no component asks
+            // for them, so drop every release before it reaches input. Pastes
+            // are a separate event and `is_key_release` vetoes their markers.
+            if crate::engine::keys::is_key_release(&seq) {
                 return true;
             }
             shared.forward_input(seq);

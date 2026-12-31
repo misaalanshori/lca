@@ -58,6 +58,9 @@ impl FakeTerminal {
                     if is_program_status_traffic(&seq) {
                         continue;
                     }
+                    if super::keys::is_key_release(&seq) {
+                        continue;
+                    }
                     if let Some(handler) = self.input.as_mut() {
                         handler(seq);
                     }

@@ -891,14 +891,17 @@ pub fn parse_key(data: &str) -> Option<String> {
 
 /// Whether the input looks like a Kitty key release (flag 2). Bracketed
 /// paste is vetoed: a pasted bluetooth-MAC-shaped `:3F` must not read as a
-/// release.
+/// release. There is no per-component `wants_key_release`: no component asks
+/// for releases, so `dispatch` drops them all before input reaches a widget.
 pub fn is_key_release(data: &str) -> bool {
     if data.contains("\x1b[200~") {
         return false;
     }
-    [":3u", ":3~", ":3A", ":3B", ":3C", ":3D", ":3H", ":3F"]
-        .iter()
-        .any(|p| data.contains(p))
+    [
+        ":3u", ":3~", ":3A", ":3B", ":3C", ":3D", ":3E", ":3H", ":3F", ":3P", ":3Q", ":3S",
+    ]
+    .iter()
+    .any(|p| data.contains(p))
 }
 
 /// Whether the input looks like a Kitty key repeat (flag 2).
