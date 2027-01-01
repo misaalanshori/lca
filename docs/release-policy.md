@@ -69,7 +69,7 @@ Annotation, 2026-12-28 (gh #749), on extension versions: a version tag is writte
 **How to release `vX.Y.Z`** (gh #747). The workflow creates the release. Never create it by hand: that would make it the latest before its files exist.
 
 1. On `main`: set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, rename `[Unreleased]` in `CHANGELOG.md` to `[X.Y.Z] - <date>`, and write the text of the release page in `docs/releases/vX.Y.Z.md`. Push and wait until `ci` is green.
-2. Rehearse: `gh workflow run publish.yml --ref main -f dry-run=true`. It builds and rebuilds all six binaries and the extension images, and publishes nothing. It takes about 45 minutes and has to be green.
+2. Rehearse: `gh workflow run publish.yml --ref main -f dry-run=true` and `gh workflow run publish-extensions.yml --ref main -f release-tag=main -f dry-run=true`. They build and rebuild all six binaries and the extension images, and publish nothing. The first takes about 45 minutes and has to be green.
 3. Take the binaries from the rehearsal (`gh run download <run id> -p 'binaries-*'`) and do the manual release gate below with them.
 4. `bash scripts/release-check.sh plan vX.Y.Z` has to pass.
 5. `git tag -a vX.Y.Z -m "lca X.Y.Z"`, then `git push origin vX.Y.Z`. That starts `publish.yml`.

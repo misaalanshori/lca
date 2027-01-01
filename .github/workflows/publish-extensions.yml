@@ -21,8 +21,12 @@ on:
   workflow_dispatch:
     inputs:
       release-tag:
-        description: The extensions tag to publish (must exist on main)
+        description: The extensions tag to publish (must exist on main), or a branch for a dry run
         required: true
+      dry-run:
+        description: Build and check everything, publish nothing
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,6 +53,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.release-tag }}
       - name: Check the regression backfill
+        if: ${{ inputs.dry-run != true }}
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
         run: |
@@ -83,14 +88,29 @@ jobs:
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
       - name: Build the release set
         run: bash scripts/publish-extensions.sh build $EXTENSIONS
-      - name: Publish the OCI artifacts (version, abi line, latest)
+      - name: Check every extension against the registry before a dry run ends
+        if: ${{ inputs.dry-run == true }}
         env:
           GH_TOKEN: ${{ github.token }}
           LCA_OCI_USER: ${{ github.actor }}
+        run: bash scripts/publish-extensions.sh check $EXTENSIONS
+      - name: Decide whether this tag becomes latest
+        if: ${{ inputs.dry-run != true }}
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-check.sh newest "${{ inputs.release-tag }}"
+      - name: Publish the OCI artifacts (version, abi line, latest)
+        if: ${{ inputs.dry-run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LCA_OCI_USER: ${{ github.actor }}
+          NEWEST: ${{ steps.newest.outputs.newest }}
         run: bash scripts/publish-extensions.sh push $EXTENSIONS
       # Has no effect: GitHub offers no call for this and answers 404.
       # catalog-check.py is what notices a private package (gh #745).
       - name: Ensure the packages are public
+        if: ${{ inputs.dry-run != true }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,4 +119,5 @@ jobs:
             gh api --method PATCH "/user/packages/container/lca%2F${image}" -f visibility=public || true
           done
       - name: Every pushed image can be installed
+        if: ${{ inputs.dry-run != true }}
         run: python3 scripts/catalog-check.py extensions/catalog-next.toml --only "$EXTENSIONS"

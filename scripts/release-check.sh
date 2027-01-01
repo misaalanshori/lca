@@ -2,6 +2,7 @@
 # May this run publish this release? (gh #746, gh #747)
 #
 # usage: release-check.sh plan <tag>   on the maintainer's machine, before a tag
+#        release-check.sh newest <tag> write newest=true/false to GITHUB_OUTPUT
 #        release-check.sh ci           first job of publish.yml
 #        release-check.sh tag          right before files are published
 #
@@ -38,7 +39,7 @@ check_backfill() { # moved here from publish.yml; compares with HEAD, so it work
     local prev
     prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
     [ -n "$prev" ] || return 0
-    git diff "$prev..HEAD" -- CHANGELOG.md | grep -q '^+.*### Fixed' || return 0
+    [ "$(git diff "$prev..HEAD" -- CHANGELOG.md | grep -c '^+.*### Fixed' || true)" -gt 0 ] || return 0
     [ -n "$(git diff --name-only "$prev..HEAD" -- tests/regressions/)" ] ||
         fail "the changelog has a '### Fixed' section, but tests/regressions/ gained no file since $prev (docs/testing-plan.md section 7, NFR-24)"
 }
@@ -92,6 +93,10 @@ case "$mode" in
             exit 0
         fi
         check_on_tag && check_version && check_notes && check_backfill && check_public && write_newest
+        ;;
+    newest)
+        tag="${2:?usage: release-check.sh newest <tag>}"
+        write_newest
         ;;
     tag)
         tag="${GITHUB_REF_NAME:?}"

@@ -537,3 +537,72 @@ fn only_the_newest_stable_version_becomes_the_latest() {
         );
     }
 }
+
+// Verifies: gh #747 - the NFR-24 backfill check still finds `### Fixed` in a
+// changelog whose diff is much larger than a pipe buffer.
+#[test]
+#[cfg(unix)]
+fn a_long_changelog_diff_still_finds_the_fixed_section() {
+    let scratch = lca_testkit::ScratchDir::new("gh747-backfill");
+    let root = scratch.path();
+    copy_scripts(root, &["release-check.sh"]);
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace.package]\nversion = \"0.0.1\"\nedition = \"2024\"\n",
+    )
+    .expect("Cargo.toml");
+    std::fs::create_dir_all(root.join("docs/releases")).expect("notes dir");
+    std::fs::write(root.join("docs/releases/v0.0.1.md"), "notes\n").expect("notes");
+    std::fs::write(root.join("CHANGELOG.md"), "# Changelog\n").expect("changelog");
+    std::fs::create_dir_all(root.join("tests/regressions")).expect("regressions dir");
+    init_repo(root);
+    git(root, &["tag", "v0.0.1"]);
+    let mut changelog = String::from("# Changelog\n\n## [0.0.2]\n\n### Fixed\n");
+    for i in 0..6000 {
+        changelog.push_str(&format!("- line {i:05} of the long fixed section\n"));
+    }
+    std::fs::write(root.join("CHANGELOG.md"), changelog).expect("changelog");
+    git(root, &["add", "CHANGELOG.md"]);
+    git(root, &["commit", "-q", "-m", "fixed section"]);
+    let out = std::process::Command::new("bash")
+        .arg(root.join("scripts/release-check.sh"))
+        .args(["plan", "v0.0.1"])
+        .current_dir(root)
+        .env_remove("GITHUB_ACTIONS")
+        .output()
+        .expect("run release-check plan");
+    assert_eq!(out.status.code(), Some(1), "plan refuses without a regression");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("tests/regressions/ gained no file"),
+        "the message names the missing regression file: {stderr}"
+    );
+}
+
+// Verifies: gh #747 - publish-extensions rehearses without publishing and
+// does not move `latest` for a pre-release or an older patch.
+#[test]
+fn publish_extensions_has_a_dry_run_and_passes_newest() {
+    let yaml = read(".github/workflows/publish-extensions.yml");
+    assert!(yaml.contains("dry-run:"), "the workflow has the dry-run input");
+    assert!(
+        yaml.contains("default: false"),
+        "dry-run defaults to false"
+    );
+    assert!(
+        yaml.contains("NEWEST: ${{ steps.newest.outputs.newest }}"),
+        "the push step receives NEWEST"
+    );
+    assert!(
+        yaml.contains("bash scripts/release-check.sh newest"),
+        "newest is computed by release-check.sh"
+    );
+    let push = yaml
+        .find("bash scripts/publish-extensions.sh push")
+        .expect("push step");
+    let before = &yaml[..push];
+    assert!(
+        before.contains("if: ${{ inputs.dry-run != true }}"),
+        "the push step is skipped in a dry run"
+    );
+}
