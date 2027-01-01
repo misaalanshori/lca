@@ -194,7 +194,7 @@ private = "read-write"
 home-config = "read"
 ```
 
-Import interface: `lca:host/fs`. Read, write, delete, list, and stat functions taking a scope name and a path relative to that scope. The `tool` world imports it, (gh #354) the `command` world does too, so a command can write the artefact it produces without going through a tool, and (gh #224, additive) the `hooks` world does too, so a hook can snapshot the workspace into the extension's `private` scope (the `revert` extension). `delete` (gh #223, ADR-0059) is a write-shaped operation: it requires a `read-write` grant, removes one file inside the scope, refuses directories, and returns `not-found` for a missing path; its consent is the scope's existing read/write line.
+Import interface: `lca:host/fs`. Read, write, delete, list, and stat functions taking a scope name and a path relative to that scope. The `tool` world imports it, (gh #354) the `command` world does too, so a command can write the artefact it produces without going through a tool, and (gh #224, additive) the `hooks` world does too, so a hook can snapshot the workspace into the extension's `private` scope (the `revert` extension). `delete` (gh #223, gh #791, ADR-0059) is a write-shaped operation: it requires a `read-write` grant, removes one file or symbolic link inside the scope, refuses directories, and returns `not-found` for a missing path; a link is removed itself and its target is left unchanged (gh #791), and its consent is the scope's existing read/write line.
 
 The host refuses a write that would replace a credential with `<redacted>` (`permission`).
 

@@ -4,6 +4,20 @@
 
 use super::*;
 
+/// Split a guest path into its parent text and final component, refusing an
+/// empty last component, `.` and `..` (gh #791).
+fn split_last_component(path: &str) -> Option<(&str, &str)> {
+    let split = path.rfind(std::path::is_separator);
+    let (parent, name) = match split {
+        Some(at) => (&path[..at], &path[at + 1..]),
+        None => ("", path),
+    };
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    Some((parent, name))
+}
+
 impl Capabilities {
     /// Read a file inside a granted scope.
     pub fn fs_read(&self, scope: &str, path: &str) -> Result<Vec<u8>, CapabilityError> {
@@ -112,26 +126,46 @@ impl Capabilities {
         Ok(())
     }
 
-    /// Delete one file inside a scope granted read-write (gh #223).
+    /// Delete one file or symbolic link inside a scope granted read-write
+    /// (gh #223, gh #791).
     ///
     /// Same resolution and confinement as [`Self::fs_read`] and
     /// [`Self::fs_write`]: the state-directory exclusion, the root
     /// confinement and the deny-recording all apply, and a read-only grant
-    /// refuses the write-shaped operation. Directories are not removed; the
-    /// OS refusal is returned as an `io` error. A missing path is `NotFound`.
+    /// refuses the write-shaped operation. The last component is not
+    /// resolved: a link is removed itself, never its target. Directories are
+    /// not removed; the OS refusal is returned as an `io` error. A missing
+    /// path is `NotFound`.
     pub fn fs_delete(&self, scope: &str, path: &str) -> Result<(), CapabilityError> {
         if !self.grants.fs_declared {
             return Err(self.undeclared("fs"));
         }
-        let resolved = self.resolve(scope, path, true)?;
-        self.admit_change(scope, path, &resolved)?;
-        let meta = std::fs::metadata(&resolved).map_err(CapabilityError::from)?;
+        let (parent, name) = split_last_component(path).ok_or_else(|| {
+            CapabilityError::Invalid(format!(
+                "`{path}` does not name a file to delete (empty, `.` or `..`)"
+            ))
+        })?;
+        let resolved_parent = self.resolve(scope, parent, true)?;
+        let joined = resolved_parent.join(name);
+        self.admit_change(scope, path, &joined)?;
+        let meta = std::fs::symlink_metadata(&joined).map_err(CapabilityError::from)?;
         if meta.is_dir() {
             return Err(CapabilityError::Invalid(format!(
                 "`{path}` is a directory; delete removes files only"
             )));
         }
-        std::fs::remove_file(&resolved).map_err(CapabilityError::from)
+        if let Ok(target) = std::fs::canonicalize(&joined)
+            && target != joined
+        {
+            self.admit_change(scope, path, &target)?;
+        }
+        #[cfg(windows)]
+        if meta.file_type().is_symlink()
+            && std::os::windows::fs::FileTypeExt::is_symlink_dir(&meta.file_type())
+        {
+            return std::fs::remove_dir(&joined).map_err(CapabilityError::from);
+        }
+        std::fs::remove_file(&joined).map_err(CapabilityError::from)
     }
 
     /// Write a **new** file inside a granted scope, refusing to clobber

@@ -72,3 +72,13 @@ layers.
 If a later capability needs directory removal or a scoped trash/undo surface,
 that is a different operation with a different confirmation posture; this ADR
 covers single-file deletion only.
+
+## Annotation (2027-01-01, gh #791)
+
+`delete` resolves only the parent path through the scope engine; the last
+component is joined as-is and checked with `symlink_metadata`. A symbolic link
+- to a file, to a folder, or dangling - is removed itself, never the target it
+points to. Deleting through a path whose parent is a link outside the scope is
+still refused as an escape. `admit_change` checks both the link's path and its
+resolved target when the target exists, so a deny rule on either name refuses
+the delete. The rest of the decision above stands.

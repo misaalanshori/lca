@@ -145,3 +145,147 @@ fn fs_delete_is_refused_when_the_capability_is_undeclared() {
     assert!(path.exists(), "nothing was deleted");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Verifies: gh #791 - deleting a symlink to a file removes the link itself
+// and leaves the target's bytes untouched.
+#[cfg(unix)]
+#[test]
+fn fs_delete_removes_a_link_to_a_file_and_keeps_the_target() {
+    let (root, cap) = engine(
+        "link-file",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    let ws = root.join("workspace");
+    std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
+    std::os::unix::fs::symlink("AGENTS.md", ws.join("CLAUDE.md")).unwrap();
+
+    cap.fs_delete("workspace", "CLAUDE.md")
+        .expect("the link goes");
+
+    assert_eq!(
+        std::fs::read_to_string(ws.join("AGENTS.md")).unwrap(),
+        "rules\n"
+    );
+    assert!(std::fs::symlink_metadata(ws.join("CLAUDE.md")).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #791 Windows twin - a file symlink can be deleted without
+// touching its target; systems that refuse symlink creation skip the row.
+#[cfg(windows)]
+#[test]
+fn fs_delete_removes_a_link_to_a_file_and_keeps_the_target_on_windows() {
+    let (root, cap) = engine(
+        "link-file-win",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    let ws = root.join("workspace");
+    std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
+    if let Err(err) = std::os::windows::fs::symlink_file("AGENTS.md", ws.join("CLAUDE.md")) {
+        if err.raw_os_error() == Some(1314) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        panic!("symlink_file: {err}");
+    }
+
+    cap.fs_delete("workspace", "CLAUDE.md")
+        .expect("the link goes");
+
+    assert_eq!(
+        std::fs::read_to_string(ws.join("AGENTS.md")).unwrap(),
+        "rules\n"
+    );
+    assert!(std::fs::symlink_metadata(ws.join("CLAUDE.md")).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #791 - a link to a folder counts as a link and is removed,
+// while the folder and its contents survive.
+#[cfg(unix)]
+#[test]
+fn fs_delete_removes_a_link_to_a_folder_and_keeps_the_folder() {
+    let (root, cap) = engine(
+        "link-dir",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    let ws = root.join("workspace");
+    std::fs::create_dir_all(ws.join("docs")).unwrap();
+    std::fs::write(ws.join("docs/keep.txt"), "keep\n").unwrap();
+    std::os::unix::fs::symlink("docs", ws.join("link")).unwrap();
+
+    cap.fs_delete("workspace", "link")
+        .expect("the folder link goes");
+
+    assert_eq!(
+        std::fs::read_to_string(ws.join("docs/keep.txt")).unwrap(),
+        "keep\n"
+    );
+    assert!(ws.join("docs").is_dir());
+    assert!(std::fs::symlink_metadata(ws.join("link")).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #791 - a dangling link is a link, so delete removes it instead
+// of reporting missing.
+#[cfg(unix)]
+#[test]
+fn fs_delete_removes_a_dangling_link() {
+    let (root, cap) = engine(
+        "link-dangling",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    let ws = root.join("workspace");
+    std::os::unix::fs::symlink("missing-target", ws.join("dangling")).unwrap();
+
+    cap.fs_delete("workspace", "dangling")
+        .expect("the dangling link goes");
+
+    assert!(std::fs::symlink_metadata(ws.join("dangling")).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #791 - only the last component is not resolved: a path whose
+// parent is a link outside the scope is still refused, and the outside file
+// and the link survive.
+#[cfg(unix)]
+#[test]
+fn fs_delete_refuses_a_path_through_a_parent_link_outside_the_scope() {
+    let (root, cap) = engine(
+        "link-parent",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    let ws = root.join("workspace");
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    std::fs::write(root.join("outside/victim.txt"), "safe\n").unwrap();
+    std::os::unix::fs::symlink(root.join("outside"), ws.join("escape")).unwrap();
+
+    let err = cap
+        .fs_delete("workspace", "escape/victim.txt")
+        .expect_err("parent link outside refused");
+    assert!(matches!(err, CapabilityError::Permission(_)), "{err:?}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("outside/victim.txt")).unwrap(),
+        "safe\n"
+    );
+    assert!(std::fs::symlink_metadata(ws.join("escape")).is_ok());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #791 - the last component must be a real name: empty, `.` and
+// `..` are refused.
+#[test]
+fn fs_delete_refuses_empty_dot_and_dot_dot_last_components() {
+    let (root, cap) = engine(
+        "link-names",
+        workspace_grants(lca_permissions::FsMode::ReadWrite),
+    );
+    for path in ["", ".", "..", "dir/.", "dir/..", "dir/"] {
+        let err = cap.fs_delete("workspace", path).expect_err(path);
+        assert!(
+            matches!(err, CapabilityError::Invalid(_)),
+            "{path}: {err:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

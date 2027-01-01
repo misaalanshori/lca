@@ -496,3 +496,7 @@ mod preview_before_permission_392;
 // Gh #785: grep keeps the matches of the file in which it reaches the limit.
 #[path = "785-grep-limit-keeps-matches.rs"]
 mod grep_limit_keeps_matches_785;
+
+// Gh #791: deleting a symbolic link removes the link itself, never its target.
+#[path = "791-delete-removes-the-link.rs"]
+mod delete_removes_the_link_791;
