@@ -1189,3 +1189,10 @@ fn a_dot_pattern_that_can_become_the_parent_folder_reviews() {
         assert!(workspace_scoped_on(c, &ws(), &ws(), false), "{c}");
     }
 }
+
+// Verifies: gh #756 fuzz finding - a dash-prefixed fd target runs the rest.
+#[test]
+fn a_dash_prefixed_fd_redirect_target_reviews() {
+    assert!(!ok("<&   -curl"));
+    assert!(!ok(">& -curl"));
+}

@@ -588,6 +588,12 @@ fn segment_ok(
 ) -> bool {
     for folder in folders.iter() {
         for redirect in &command.redirects {
+            if matches!(redirect.op, ">&" | "<&")
+                && redirect.target.starts_with('-')
+                && redirect.target != "-"
+            {
+                return false;
+            }
             if let Some(target) = redirection_target(redirect)
                 && ((reading == Reading::Posix && posix_dot_pattern(target))
                     || !path_ok(target, folder, workspace, windows))
