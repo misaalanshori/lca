@@ -27,6 +27,8 @@ impl PermissionPrompt for Always {
 /// (`None` keeps the default payload for the path).
 type Scripted = (String, u16, Option<String>);
 
+type OneShotHook = Arc<Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>>;
+
 struct Mock {
     base: String,
     requests: Arc<Mutex<Vec<(String, String)>>>,
@@ -36,7 +38,7 @@ struct Mock {
     scripted: Arc<Mutex<Vec<Scripted>>>,
     /// A one-shot action run when a request whose path contains the
     /// needle arrives, before its response is written.
-    hook: Arc<Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>>,
+    hook: OneShotHook,
 }
 
 fn mock_server() -> Mock {
@@ -46,7 +48,7 @@ fn mock_server() -> Mock {
     let recorded = requests.clone();
     let scripted: Arc<Mutex<Vec<Scripted>>> = Arc::new(Mutex::new(Vec::new()));
     let script = scripted.clone();
-    let hook: Arc<Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>> = Arc::new(Mutex::new(None));
+    let hook: OneShotHook = Arc::new(Mutex::new(None));
     let hook_for_thread = hook.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
