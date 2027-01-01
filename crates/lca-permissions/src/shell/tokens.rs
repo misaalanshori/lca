@@ -39,6 +39,20 @@ pub(super) struct Redirect {
 /// Split `command` into simple commands under `reading`. `None` means the
 /// analyzer cannot read the line and must ask.
 pub(super) fn lex(command: &str, reading: Reading) -> Option<Vec<Simple>> {
+    let normalized;
+    let command =
+        if matches!(reading, Reading::Cmd | Reading::PowerShell) && command.contains("\r\n") {
+            normalized = command.replace("\r\n", "\n");
+            normalized.as_str()
+        } else {
+            command
+        };
+    if command
+        .chars()
+        .any(|c| (c.is_whitespace() || c.is_control()) && !matches!(c, ' ' | '\t' | '\n'))
+    {
+        return None;
+    }
     let mut scanner = Scanner {
         chars: command.chars().collect(),
         i: 0,
@@ -59,10 +73,7 @@ pub(super) fn lex(command: &str, reading: Reading) -> Option<Vec<Simple>> {
     let mut pending: Option<&'static str> = None;
     while scanner.i < scanner.chars.len() {
         if let Some(op) = pending {
-            while scanner
-                .peek(0)
-                .is_some_and(|c| c.is_whitespace() && c != '\n')
-            {
+            while scanner.peek(0).is_some_and(is_blank) {
                 scanner.i += 1;
             }
             let c = *scanner.chars.get(scanner.i)?;
@@ -86,7 +97,7 @@ pub(super) fn lex(command: &str, reading: Reading) -> Option<Vec<Simple>> {
             continue;
         }
         let c = *scanner.chars.get(scanner.i)?;
-        if c.is_whitespace() && c != '\n' {
+        if is_blank(c) {
             scanner.i += 1;
             continue;
         }
@@ -192,6 +203,10 @@ fn finish_command(out: &mut Vec<Simple>, words: &mut Vec<String>, redirects: &mu
 enum WordEnd {
     End,
     CmdSplit,
+}
+
+fn is_blank(c: char) -> bool {
+    c == ' ' || c == '\t'
 }
 
 struct Scanner {
@@ -305,7 +320,7 @@ impl Scanner {
             let Some(c) = self.peek(0) else {
                 return Some(WordEnd::End);
             };
-            if c == '\n' || matches!(c, ';' | '|' | '&' | '<' | '>') || c.is_whitespace() {
+            if c == '\n' || matches!(c, ';' | '|' | '&' | '<' | '>') || is_blank(c) {
                 return Some(WordEnd::End);
             }
             match (self.reading, c) {

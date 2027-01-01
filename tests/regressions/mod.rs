@@ -504,3 +504,7 @@ mod delete_removes_the_link_791;
 // Gh #786: ACP waits for configured MCP servers and permission requests wait for the session id.
 #[path = "786-acp-offers-mcp-tools.rs"]
 mod acp_offers_mcp_tools_786;
+
+// Gh #787: a blank other than space, tab and newline makes the shell check ask.
+#[path = "787-blanks-the-shell-does-not-know.rs"]
+mod blanks_the_shell_does_not_know_787;

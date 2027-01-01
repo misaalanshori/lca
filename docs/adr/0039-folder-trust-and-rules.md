@@ -531,3 +531,12 @@ second one. Only the startup rule asks the narrow stored-trust question
 (`is_trust_stored`); commands that open their own store (`lca export --html`,
 `lca mcp ...`) apply the same flag-then-stored-then-default order through
 `run_trusts`.
+
+## Addendum (2027-01-01, gh #787) — only space, tab and newline separate words
+
+A shell splits words at space, tab and newline, not at every Unicode blank.
+`lex` now asks for any character where `is_whitespace() || is_control()` is
+true unless it is space, tab or newline, after normalizing `\r\n` to `\n` for
+the Cmd and PowerShell readings only (POSIX shells keep the CR in the word, so
+that line asks). A form feed, lone CR, no-break space or similar character can
+no longer turn the rest of a command into a comment the analyzer skips.

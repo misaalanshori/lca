@@ -17,7 +17,7 @@ const PARTS: &[&str] = &[
     "curl", "cu", "rl", "ls", "echo", "git", "log", "cargo", "export", "trap", "alias", "RUST_LOG",
     "FOO", "if", "then", "fi", "time", "!", "{", "}", "(", ")", "@{1}", "<", ">", "&", "|", ";",
     "\n", "\\", "\\\n", "'", "\"", "#", " ", " ", " ", " ", "=", ",", "~", "/outside", "../x",
-    "src/a.txt", "out", "2", "1", "-t", "-rt", "-", "*",
+    "src/a.txt", "out", "2", "1", "-t", "-rt", "-", "*", "\u{0B}", "\u{0C}", "\r", "\u{A0}",
 ];
 
 const ALLOWED_VARS: &[&str] = &[

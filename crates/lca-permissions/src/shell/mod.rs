@@ -442,7 +442,8 @@ pub fn workspace_scoped_for(
     workspace_scoped_with(command, cwd, workspace, shell, cfg!(windows))
 }
 
-fn workspace_scoped_with(
+/// [`workspace_scoped`] with the shell reading and platform rule as parameters.
+pub fn workspace_scoped_with(
     command: &str,
     cwd: &Path,
     workspace: &Path,
