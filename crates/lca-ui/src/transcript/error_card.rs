@@ -34,15 +34,14 @@ pub(super) fn hint_for(class: &str) -> Option<String> {
 /// brace. The raw text stays beside it for the expanded view.
 #[must_use]
 pub(super) fn digest(raw: &str) -> String {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim()) {
-        if let Some(message) = value
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.trim())
+        && let Some(message) = value
             .get("error")
             .and_then(|error| error.get("message"))
             .and_then(|message| message.as_str())
             .filter(|message| !message.trim().is_empty())
-        {
-            return message.trim().to_string();
-        }
+    {
+        return message.trim().to_string();
     }
     raw.lines()
         .map(str::trim)
@@ -61,6 +60,7 @@ pub(super) fn digest(raw: &str) -> String {
 /// Render one digest entry. Up to three raw lines keep the pre-digest shape
 /// (the whole error in the error colour); longer payloads collapse to at most
 /// three rows and open to the numbered raw text.
+#[allow(clippy::too_many_arguments)] // digest/hint/raw + the render context the other entries share
 pub(super) fn render_error(
     digest: &str,
     hint: Option<&str>,
