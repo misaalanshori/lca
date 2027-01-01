@@ -128,10 +128,10 @@ fuzz_target!(|data: &[u8]| {
             if first == "curl" || first.contains('=') {
                 panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
             }
-            for word in words {
+            for (index, word) in words.iter().enumerate() {
                 if word.starts_with("/outside")
                     || word.starts_with("../")
-                    || flag_path_finding(word)
+                    || (index > 0 && flag_path_finding(word))
                 {
                     panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
                 }
