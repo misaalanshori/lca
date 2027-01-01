@@ -660,3 +660,34 @@ fn a_deny_rule_beats_a_saved_host_and_every_spelling() {
         );
     }
 }
+
+// Verifies: gh #777 - the deny check tests the host and `host:port`, so a
+// port-pinned deny rule refuses that port without a prompt.
+#[test]
+fn a_deny_rule_for_a_host_and_port_refuses_that_port() {
+    let sandbox = Sandbox::new("deny-host-port");
+    let mut store = sandbox.grants();
+    store
+        .allow_public_sites(&sandbox.project(), lca_permissions::RuleScope::Global)
+        .expect("public");
+    store
+        .add_rule(
+            &sandbox.project(),
+            lca_permissions::RuleScope::Project,
+            lca_permissions::RuleDecision::Deny,
+            "docs.invalid:8443",
+        )
+        .expect("deny");
+    let (prompt, asked) = Recording::new(Decision::Always);
+    let caps = sandbox.caps_on(
+        webfetch_grants(),
+        Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+        store,
+    );
+    let err = caps
+        .net_request_asking("GET", "https://docs.invalid:8443/", &[], None)
+        .expect_err("denied");
+    assert!(matches!(err, CapabilityError::Permission(_)), "{err}");
+    assert!(err.to_string().contains("is denied by a rule"), "{err}");
+    assert!(asked.lock().expect("asked").is_empty());
+}
