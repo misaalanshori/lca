@@ -19,16 +19,18 @@ pub fn append_retry_after(message: String, value: Option<&str>) -> String {
 /// the caller falls back to exponential backoff (pi's NaN branch). The last
 /// token in the message counts, because the real header is appended last.
 pub fn requested_delay(message: &str, now_ms: u64) -> Option<Duration> {
+    const RETRY_AFTER: &str = "retry-after:";
+    const RETRY_AFTER_MS: &str = "retry-after-ms:";
     let lower = message.to_ascii_lowercase();
-    // `retry-after-ms` first: the shorter marker is its prefix.
-    let (raw, is_ms) = lower
-        .rfind("retry-after-ms:")
-        .map(|index| (lower[index + 16..].trim_start(), true))
-        .or_else(|| {
-            lower
-                .rfind("retry-after:")
-                .map(|index| (lower[index + 12..].trim_start(), false))
-        })?;
+    let ms = lower.rfind(RETRY_AFTER_MS);
+    let seconds = lower.rfind(RETRY_AFTER);
+    let (index, marker, is_ms) = match (ms, seconds) {
+        (Some(ms), Some(seconds)) if ms > seconds => (ms, RETRY_AFTER_MS, true),
+        (_, Some(seconds)) => (seconds, RETRY_AFTER, false),
+        (Some(ms), None) => (ms, RETRY_AFTER_MS, true),
+        (None, None) => return None,
+    };
+    let raw = lower[index + marker.len()..].trim_start();
     if is_ms {
         // Already millis (pi's `retry-after-ms`): clamp negatives to
         // due-now the way a sleep does; only non-finite falls back.
@@ -191,6 +193,22 @@ mod tests {
                 0
             ),
             Some(Duration::from_millis(250))
+        );
+    }
+
+    // Verifies: gh #750 - a millisecond marker shorter than its own prefix
+    // does not cut the slice out of range and the last marker wins.
+    #[test]
+    fn a_millisecond_marker_is_sliced_at_its_own_length() {
+        assert_eq!(requested_delay("HTTP 429: busy retry-after-ms:", 0), None);
+        assert_eq!(
+            requested_delay("HTTP 429: retry-after-ms:1500", 0),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(requested_delay("HTTP 429: retry-after-ms:é", 0), None);
+        assert_eq!(
+            requested_delay("HTTP 429: retry-after-ms: 20 retry-after: 30", 0),
+            Some(Duration::from_secs(30))
         );
     }
 
