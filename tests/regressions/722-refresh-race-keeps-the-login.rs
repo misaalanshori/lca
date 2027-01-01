@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ struct FakeCap {
     responses: Mutex<Vec<(u16, String)>>,
     on_request: Mutex<Option<HashMap<String, String>>>,
     delay: Duration,
+    cancelled: AtomicBool,
 }
 
 impl FakeCap {
@@ -35,7 +37,12 @@ impl FakeCap {
             responses: Mutex::new(responses),
             on_request: Mutex::new(None),
             delay,
+            cancelled: AtomicBool::new(false),
         }
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
     }
 
     fn requests(&self) -> usize {
@@ -117,6 +124,10 @@ impl ProviderCap for FakeCap {
 
     fn net_close_response(&self, _handle: u32) -> Result<(), CapabilityError> {
         Ok(())
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
     }
 
     fn credentials_get(&self, key: &str) -> Option<String> {
@@ -271,4 +282,40 @@ fn an_abandoned_claim_expires() {
         started.elapsed()
     );
     assert_eq!(cap.requests(), 1);
+}
+
+// Verifies: gh #722 - cancelling while another process's claim is waited on
+// returns at once with the cancellation message and deletes nothing.
+#[test]
+fn a_cancel_while_waiting_returns_at_once_and_deletes_nothing() {
+    let cap = Arc::new(FakeCap::expired("R1", vec![], Duration::ZERO));
+    cap.seed(
+        "refresh-claim",
+        &format!(r#"{{"owner":"other","until":{}}}"#, now_ms() + 14_000),
+    );
+    let started = Instant::now();
+    std::thread::spawn({
+        let cap = cap.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(200));
+            cap.cancel();
+        }
+    });
+    let err = lca_subscription::access_token(cap.as_ref(), &spec("codex")).expect_err("cancelled");
+    assert!(
+        err.0
+            .contains("cancelled while another LCA process renewed"),
+        "{err:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(Credentials::load(cap.as_ref()).is_some() && cap.requests() == 0);
+}
+
+// Verifies: gh #722 - clearing a login also removes the refresh claim.
+#[test]
+fn clearing_a_login_removes_its_claim() {
+    let cap = FakeCap::expired("R1", vec![], Duration::ZERO);
+    cap.seed("refresh-claim", r#"{"owner":"dead","until":1}"#);
+    Credentials::clear(&cap);
+    assert!(cap.credentials_get("refresh-claim").is_none());
 }

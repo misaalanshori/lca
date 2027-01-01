@@ -34,6 +34,9 @@ struct Mock {
     /// matches the request path answers with its status and payload,
     /// then leaves the queue.
     scripted: Arc<Mutex<Vec<Scripted>>>,
+    /// A one-shot action run when a request whose path contains the
+    /// needle arrives, before its response is written.
+    hook: Arc<Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>>,
 }
 
 fn mock_server() -> Mock {
@@ -43,6 +46,8 @@ fn mock_server() -> Mock {
     let recorded = requests.clone();
     let scripted: Arc<Mutex<Vec<Scripted>>> = Arc::new(Mutex::new(Vec::new()));
     let script = scripted.clone();
+    let hook: Arc<Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>> = Arc::new(Mutex::new(None));
+    let hook_for_thread = hook.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
@@ -81,6 +86,18 @@ fn mock_server() -> Mock {
                 .lock()
                 .expect("requests")
                 .push((path.clone(), body));
+
+            let mut hook = hook_for_thread.lock().expect("hook");
+            if hook
+                .as_ref()
+                .is_some_and(|(needle, _)| path.contains(needle))
+            {
+                let (_, action) = hook.take().expect("matched");
+                drop(hook);
+                action();
+            } else {
+                drop(hook);
+            }
 
             let mut scripted = script.lock().expect("script");
             let hit = scripted
@@ -139,10 +156,17 @@ fn mock_server() -> Mock {
         base: format!("http://{addr}"),
         requests,
         scripted,
+        hook,
     }
 }
 
 impl Mock {
+    /// Run `action` once when a request whose path contains `needle`
+    /// arrives, before its response is written.
+    fn on_request(&self, needle: &str, action: impl FnOnce() + Send + 'static) {
+        *self.hook.lock().expect("hook") = Some((needle.to_string(), Box::new(action)));
+    }
+
     /// Answer the next request whose path contains `needle` with
     /// `status` (`None` keeps the default payload for the path).
     fn fail_once(&self, needle: &str, status: u16, payload: Option<&str>) {
@@ -1136,5 +1160,68 @@ fn usage_carries_the_normalized_quota_picture() {
     assert!(
         !usage.extras.contains_key("quota-summary"),
         "no truncated blob"
+    );
+}
+
+// Verifies: gh #722 - a 401 on the quota address does not purge a login
+// that another process replaced while the request was in flight.
+#[test]
+fn a_quota_401_keeps_a_login_another_process_replaced() {
+    let mock = mock_server();
+    let cap = sandbox("quota-401-replaced", &mock);
+    lca_subscription::Credentials {
+        access: "quota-stale".to_string(),
+        refresh: Some("quota-stale-refresh".to_string()),
+        expires_at: 9_999_999_999,
+        ..Default::default()
+    }
+    .store(cap.as_ref())
+    .expect("seed");
+    let for_hook = cap.clone();
+    mock.on_request("retrieveUserQuotaSummary", move || {
+        lca_subscription::Credentials {
+            access: "quota-new".to_string(),
+            refresh: Some("quota-new-refresh".to_string()),
+            expires_at: 9_999_999_999,
+            ..Default::default()
+        }
+        .store(for_hook.as_ref())
+        .expect("another process replaces the login");
+    });
+    mock.fail_once(
+        "retrieveUserQuotaSummary",
+        401,
+        Some(r#"{"error":{"message":"Request had invalid credentials."}}"#),
+    );
+    let err = antigravity::run_usage(cap.as_ref()).expect_err("quota 401 fails");
+    assert!(err.0.contains("quota summary failed"), "{err:?}");
+    let replaced = record(&cap).expect("the replaced login survives");
+    assert_eq!(replaced.access, "quota-new");
+}
+
+// Verifies: gh #722 - a 401 on the quota address clears the login when
+// nobody replaced it.
+#[test]
+fn a_quota_401_clears_a_login_nobody_replaced() {
+    let mock = mock_server();
+    let cap = sandbox("quota-401-revoked", &mock);
+    lca_subscription::Credentials {
+        access: "quota-revoked".to_string(),
+        refresh: Some("quota-revoked-refresh".to_string()),
+        expires_at: 9_999_999_999,
+        ..Default::default()
+    }
+    .store(cap.as_ref())
+    .expect("seed");
+    mock.fail_once(
+        "retrieveUserQuotaSummary",
+        401,
+        Some(r#"{"error":{"message":"Request had invalid credentials."}}"#),
+    );
+    let err = antigravity::run_usage(cap.as_ref()).expect_err("quota 401 fails");
+    assert!(err.0.contains("quota summary failed"), "{err:?}");
+    assert!(
+        record(&cap).is_none(),
+        "the rejected login is cleared when nobody replaced it"
     );
 }

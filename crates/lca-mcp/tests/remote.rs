@@ -457,3 +457,21 @@ fn a_configured_version_header_is_not_doubled() {
         );
     }
 }
+
+// Verifies: gh #722 - clearing an MCP login also removes its refresh claim.
+#[test]
+fn clearing_a_login_removes_its_claim_for_the_mcp_token_store() {
+    use lca_mcp::TokenStore;
+    let mock = mock_server();
+    let caps = sandbox("remote-clear-claim", lca_mcp::manifest_grants());
+    let server = remote_server(&mock, "/mcp");
+    let claim_key = format!("mcp-oauth-claim:{}:{}", server.name, server.url);
+    caps.credentials_set(&claim_key, r#"{"owner":"dead","until":1}"#)
+        .expect("seed claim");
+    let store = TokenStore::new(caps.clone(), &server);
+    store.clear().expect("clear");
+    assert!(
+        caps.credentials_get(&claim_key).expect("read").is_none(),
+        "the claim is deleted with the login"
+    );
+}
