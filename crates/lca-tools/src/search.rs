@@ -151,7 +151,10 @@ impl ToolExecutor {
     ) -> ToolResult {
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(500) as usize;
-        let target = resolve_target(&self.cwd, Path::new(path));
+        let target = match resolve_target(&self.cwd, Path::new(path)) {
+            Ok(target) => target,
+            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+        };
         let ops = Arc::clone(&self.ops);
         let filter = self.read_filter.clone();
         let path_text = path.to_string();
@@ -244,7 +247,10 @@ impl ToolExecutor {
         };
         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(1000) as usize;
         let path_arg = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let root = resolve_target(&self.cwd, Path::new(path_arg));
+        let root = match resolve_target(&self.cwd, Path::new(path_arg)) {
+            Ok(root) => root,
+            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+        };
         let matcher = match glob_matcher(pattern) {
             Ok(matcher) => matcher,
             Err(err) => {
@@ -357,7 +363,10 @@ impl ToolExecutor {
         };
         let context = args.get("context").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let path_arg = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let target = resolve_target(&self.cwd, Path::new(path_arg));
+        let target = match resolve_target(&self.cwd, Path::new(path_arg)) {
+            Ok(target) => target,
+            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+        };
         if let Err(err) = crate::ops::refuse_special(&target) {
             return ToolResult::error(
                 call.call_id.clone(),

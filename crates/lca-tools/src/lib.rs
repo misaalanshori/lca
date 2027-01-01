@@ -97,7 +97,7 @@ pub use ops::{
     ToolOps, Walk,
 };
 pub use paths::{
-    ScreenshotLookup, ScreenshotMiss, is_inside, resolve_target, screenshot_candidates, sha256_hex,
+    ScreenshotLookup, ScreenshotMiss, is_inside, refuse_missing_colon, resolve_target, resolve_target_on, screenshot_candidates, sha256_hex,
 };
 pub use preview::{PREVIEW_MAX_BYTES, Preview};
 pub use process::{
@@ -332,7 +332,9 @@ impl ToolExecutor {
         let Some(path) = args.get("path").and_then(|value| value.as_str()) else {
             return;
         };
-        let target = resolve_target(&self.cwd, Path::new(path));
+        let Ok(target) = resolve_target(&self.cwd, Path::new(path)) else {
+            return;
+        };
         if let Ok(bytes) = std::fs::read(&target) {
             self.freshness.observe(&target, &bytes);
         }
@@ -438,7 +440,8 @@ impl ToolExecutor {
             }
             "write" | "edit" => {
                 let path = args.get("path").and_then(|v| v.as_str())?;
-                self.write_action(&resolve_target(&self.cwd, Path::new(path)))
+                let target = resolve_target(&self.cwd, Path::new(path)).ok()?;
+                self.write_action(&target)
             }
             // FR-TOOL-3 reads "a tool call targets a path outside the
             // workspace root", not just a write; a read/list/glob/grep outside
@@ -451,7 +454,7 @@ impl ToolExecutor {
             // today, while allow/deny rules finally apply in-workspace.
             "read" | "list" | "glob" | "grep" => {
                 let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-                let target = resolve_target(&self.cwd, Path::new(path));
+                let target = resolve_target(&self.cwd, Path::new(path)).ok()?;
                 Some(Action::ReadPath { path: target })
             }
             _ => None,
@@ -479,7 +482,9 @@ impl ToolExecutor {
     /// files record so a session hears each once.
     fn inject_local_instructions(&mut self, args: &serde_json::Value, result: &mut ToolResult) {
         let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let target = crate::paths::resolve_target(&self.cwd, std::path::Path::new(path));
+        let Ok(target) = crate::paths::resolve_target(&self.cwd, std::path::Path::new(path)) else {
+            return;
+        };
         let root =
             std::fs::canonicalize(&self.workspace).unwrap_or_else(|_| self.workspace.clone());
         for file in crate::paths::discover_instructions(&target, &root, &self.loaded_instructions) {
@@ -544,8 +549,11 @@ impl ToolExecutor {
         };
         // gh #405 gap 1: resolve a macOS screenshot by shape, and only when nothing
         // is at the literal path - an ordinary read is never second-guessed.
-        let (target, miss) =
-            crate::paths::screenshot_or_literal(resolve_target(&self.cwd, Path::new(path)));
+        let resolved = match resolve_target(&self.cwd, Path::new(path)) {
+            Ok(target) => target,
+            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+        };
+        let (target, miss) = crate::paths::screenshot_or_literal(resolved);
         let bytes = match self.ops.read(&target) {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -883,7 +891,7 @@ mod tests {
         let root = lca_testkit::scratch_path("lca-resolve");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("ws")).expect("mkdir");
-        let resolved = resolve_target(&root.join("ws"), Path::new("../outside.txt"));
+        let resolved = resolve_target(&root.join("ws"), Path::new("../outside.txt")).expect("resolves");
         let canonical_root = std::fs::canonicalize(&root).expect("canonical");
         assert_eq!(resolved, canonical_root.join("outside.txt"));
         std::fs::remove_dir_all(&root).ok();

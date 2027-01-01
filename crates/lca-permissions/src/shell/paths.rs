@@ -195,7 +195,7 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
     if normalized != workspace && !normalized.starts_with(workspace) {
         return false;
     }
-    if crate::sensitive::is_project_settings(&normalized, workspace) {
+    if crate::sensitive::is_project_settings_on(&normalized, workspace, windows) {
         return false;
     }
     // Step 2, canonical: only meaningful on a real filesystem. In production
@@ -210,7 +210,7 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
         if resolved != real_root && !resolved.starts_with(&real_root) {
             return false;
         }
-        if crate::sensitive::is_project_settings(&resolved, &real_root) {
+        if crate::sensitive::is_project_settings_on(&resolved, &real_root, windows) {
             return false;
         }
     }

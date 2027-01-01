@@ -37,7 +37,7 @@ impl ToolExecutor {
     }
 
     fn previewable_target(&self, path: &str) -> Option<std::path::PathBuf> {
-        let target = resolve_target(&self.cwd, Path::new(path));
+        let target = resolve_target(&self.cwd, Path::new(path)).ok()?;
         // A file the model may not read must not leak its contents through a
         // preview before the read rule has been answered.
         (self.read_filter.verdict(&target) == ReadVerdict::Allowed).then_some(target)

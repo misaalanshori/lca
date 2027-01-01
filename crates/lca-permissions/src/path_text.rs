@@ -5,7 +5,8 @@
 //! separator and the case, on macOS in the case.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use crate::scope::canonicalize_deepest;
 
@@ -22,6 +23,20 @@ fn strip_verbatim(text: &str) -> Cow<'_, str> {
     Cow::Borrowed(text.strip_prefix(r"\\?\").unwrap_or(text))
 }
 
+/// One path component as the platform's filesystem reads it (gh #760).
+///
+/// On Windows a component stops at the first `:` (an NTFS stream name) and
+/// drops trailing dots and spaces, so `.lca::$INDEX_ALLOCATION`, `.lca.` and
+/// `.lca ` all name `.lca`.
+pub(crate) fn plain_component(part: &OsStr, windows: bool) -> Cow<'_, str> {
+    let text = part.to_string_lossy();
+    if !windows || text == "." || text == ".." {
+        return text;
+    }
+    let before_colon = text.split(':').next().unwrap_or("");
+    Cow::Owned(before_colon.trim_end_matches(['.', ' ']).to_string())
+}
+
 /// The form in which a path rule and a path are compared.
 pub(crate) fn comparable(text: &str) -> Cow<'_, str> {
     comparable_on(text, cfg!(windows), cfg!(target_os = "macos"))
@@ -30,13 +45,52 @@ pub(crate) fn comparable(text: &str) -> Cow<'_, str> {
 /// [`comparable`] for a named platform, so every rule is tested everywhere.
 fn comparable_on(text: &str, windows: bool, macos: bool) -> Cow<'_, str> {
     if windows {
-        let text = text.replace('/', "\\");
-        return Cow::Owned(strip_verbatim(&text).to_lowercase());
+        let replaced = text.replace('/', "\\");
+        let stripped = strip_verbatim(&replaced);
+        let mut out = String::with_capacity(stripped.len());
+        for (index, part) in stripped.split('\\').enumerate() {
+            if index > 0 {
+                out.push('\\');
+            }
+            let drive = index == 0
+                && part.len() == 2
+                && part.ends_with(':')
+                && part.as_bytes()[0].is_ascii_alphabetic();
+            if drive {
+                out.push_str(&part.to_ascii_lowercase());
+            } else {
+                out.push_str(
+                    &plain_component(OsStr::new(part), true).to_ascii_lowercase(),
+                );
+            }
+        }
+        return Cow::Owned(out);
     }
     if macos {
         return Cow::Owned(text.to_lowercase());
     }
     Cow::Borrowed(text)
+}
+
+/// `path`'s components with Windows spelling applied; `windows` lets the rows
+/// run on every platform.
+pub(crate) fn components_on(path: &Path, windows: bool) -> Vec<String> {
+    if !windows {
+        return path
+            .components()
+            .map(|part| plain_component(part.as_os_str(), false).into_owned())
+            .collect();
+    }
+    let text = path.to_string_lossy();
+    let replaced = text.replace('\\', "/");
+    let path: Cow<'_, Path> = if replaced == text {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(PathBuf::from(replaced))
+    };
+    path.components()
+        .map(|part| plain_component(part.as_os_str(), true).into_owned())
+        .collect()
 }
 
 /// Whether `c` separates folders in a rule on this platform.
@@ -90,5 +144,38 @@ mod tests {
     fn linux_compares_the_text_as_it_is() {
         assert_eq!(comparable_on(r"/a\b/C", false, false), r"/a\b/C");
         assert_eq!(comparable_on("/A/b", false, true), "/a/b");
+    }
+
+    // Verifies: gh #760 - on Windows a component stops at a stream colon and
+    // drops trailing dots and spaces; other platforms keep the text.
+    #[test]
+    fn windows_plain_component_removes_streams_and_trailing_dots() {
+        use super::plain_component;
+        use std::ffi::OsStr;
+        for (input, expected) in [
+            (".lca::$INDEX_ALLOCATION", ".lca"),
+            (".env::$DATA", ".env"),
+            (".lca.", ".lca"),
+            (".lca ", ".lca"),
+            ("config.toml", "config.toml"),
+        ] {
+            assert_eq!(plain_component(OsStr::new(input), true), expected, "{input}");
+            assert_eq!(plain_component(OsStr::new(input), false), input, "{input}");
+        }
+        assert_eq!(plain_component(OsStr::new(".."), true), "..");
+    }
+
+    // Verifies: gh #760 - comparable folds the same Windows spellings.
+    #[test]
+    fn windows_comparable_folds_streams_and_trailing_dots() {
+        assert_eq!(
+            comparable_on(r"C:\ws\.lca.\mcp.json", true, false),
+            r"c:\ws\.lca\mcp.json"
+        );
+        assert_eq!(
+            comparable_on(r"C:\ws\.env::$DATA", true, false),
+            r"c:\ws\.env"
+        );
+        assert_eq!(comparable_on(r"C:\ws\.lca \x", true, false), r"c:\ws\.lca\x");
     }
 }

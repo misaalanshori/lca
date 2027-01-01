@@ -86,6 +86,8 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, true)?;
+        crate::paths::refuse_missing_colon(&resolved, cfg!(windows))
+            .map_err(CapabilityError::Invalid)?;
         crate::ops::refuse_special(&resolved)?;
         self.admit_change(scope, path, &resolved)?;
         // A new file has nothing to be stale against, so only an overwrite is

@@ -53,7 +53,7 @@ impl crate::ToolExecutor {
         path: &str,
         approved: Option<&Action>,
     ) -> Result<std::path::PathBuf, String> {
-        let target = resolve_target(&self.cwd, Path::new(path));
+        let target = resolve_target(&self.cwd, Path::new(path))?;
         if self.write_action(&target).as_ref() == approved {
             return Ok(target);
         }

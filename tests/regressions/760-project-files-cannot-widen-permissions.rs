@@ -356,3 +356,85 @@ fn a_shell_command_that_touches_lca_s_project_files_asks() {
         );
     }
 }
+
+// Verifies: gh #760 - the Windows spellings of a protected file are seen on
+// every platform through the `windows: true` seam.
+#[test]
+fn windows_spellings_of_protected_files_are_seen_on_any_platform() {
+    let root = scratch("windows-spellings");
+    let project = std::fs::canonicalize(&root).expect("canonical");
+    for path in [
+        r".lca::$INDEX_ALLOCATION\config.toml",
+        r".lca.\mcp.json",
+        r".lca \extensions.toml",
+        ".env::$DATA",
+        "x.pem::$DATA",
+    ] {
+        let target = project.join(path);
+        assert!(
+            lca_permissions::sensitive::is_sensitive_on(&target, true)
+                || lca_permissions::sensitive::is_project_settings_on(&target, &project, true),
+            "{path}"
+        );
+    }
+    assert!(lca_permissions::sensitive::is_project_control_file_on(
+        &project.join(r".lca::$INDEX_ALLOCATION\config.toml"),
+        &project,
+        true
+    ));
+    assert!(lca_permissions::sensitive::is_sensitive_on(
+        &project.join(".env::$DATA"),
+        true
+    ));
+    assert!(!lca_permissions::sensitive::is_sensitive_on(
+        &project.join(".env::$DATA"),
+        false
+    ));
+}
+
+// Verifies: gh #760 - a Windows trailing dot or space in `.lca` asks in the
+// shell analyzer, and a missing component with `:` is refused.
+#[test]
+fn windows_shell_and_write_spellings_are_refused() {
+    let root = scratch("windows-shell");
+    let project = std::fs::canonicalize(&root).expect("canonical");
+    for command in [
+        r"echo x > .lca.\mcp.json",
+        r"echo x > .lca \mcp.json",
+        r"echo x > .lca.\config.toml",
+    ] {
+        assert!(
+            !lca_permissions::shell::workspace_scoped_on(command, &project, &project, true),
+            "`{command}` must ask"
+        );
+    }
+    let err = lca_tools::resolve_target_on(
+        &project,
+        Path::new(r".lca::$INDEX_ALLOCATION\config.toml"),
+        true,
+    )
+    .expect_err("a missing stream component is refused");
+    assert_eq!(err, "a file name cannot contain `:`");
+    assert!(
+        lca_tools::resolve_target_on(&project, Path::new("plain.txt"), true).is_ok(),
+        "an ordinary file still resolves"
+    );
+}
+
+// Verifies: gh #760 - on Windows the same spellings ask in write/edit and
+// shell, with the issue's exact row.
+#[cfg(windows)]
+#[test]
+fn another_windows_spelling_of_a_protected_file_still_asks() {
+    let root = scratch("settings-spelling");
+    std::fs::create_dir_all(root.join("project")).expect("mkdir");
+    let project = std::fs::canonicalize(root.join("project")).expect("canonical");
+    for path in [r".lca::$INDEX_ALLOCATION\config.toml", ".env::$DATA", "x.pem::$DATA"] {
+        let target = project.join(path);
+        assert!(lca_permissions::sensitive::is_sensitive(&target)
+            || lca_permissions::sensitive::is_project_settings(&target, &project), "{path}");
+    }
+    for reading in [lca_permissions::shell::Reading::PowerShell, lca_permissions::shell::Reading::Cmd] {
+        assert!(!lca_permissions::shell::workspace_scoped_for(r"echo x > .lca.\mcp.json", &project, &project, Some(reading)));
+    }
+}

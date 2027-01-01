@@ -15,6 +15,7 @@
 
 use std::path::Path;
 
+use crate::path_text::{components_on, plain_component};
 use crate::rules::wildcard_match;
 
 /// Safe templates that never escalate, even though they share the
@@ -50,10 +51,16 @@ const PATTERNS: &[&str] = &[
 /// Whether this path names a credential file: the file name matches a
 /// sensitive pattern and no exemption, **compared case-insensitively**.
 pub fn is_sensitive(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    is_sensitive_on(path, cfg!(windows))
+}
+
+/// [`is_sensitive`] with the platform rule as a parameter (gh #760).
+#[must_use]
+pub fn is_sensitive_on(path: &Path, windows: bool) -> bool {
+    let Some(name) = path.file_name() else {
         return false;
     };
-    let name = name.to_ascii_lowercase();
+    let name = plain_component(name, windows).to_ascii_lowercase();
     if EXEMPTIONS
         .iter()
         .any(|pattern| wildcard_match(pattern, &name))
@@ -70,12 +77,18 @@ pub fn is_sensitive(path: &Path) -> bool {
 /// Both paths are resolved. Case does not count, as for credential names.
 #[must_use]
 pub fn is_project_control_file(path: &Path, workspace: &Path) -> bool {
+    is_project_control_file_on(path, workspace, cfg!(windows))
+}
+
+/// [`is_project_control_file`] with the platform rule as a parameter (gh #760).
+#[must_use]
+pub fn is_project_control_file_on(path: &Path, workspace: &Path, windows: bool) -> bool {
     let Ok(rest) = path.strip_prefix(workspace) else {
         return false;
     };
-    let parts: Vec<String> = rest
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
+    let parts: Vec<String> = components_on(rest, windows)
+        .into_iter()
+        .map(|part| part.to_ascii_lowercase())
         .collect();
     let Some(at) = parts.iter().position(|part| part == ".lca") else {
         return false;
@@ -92,9 +105,16 @@ pub fn is_project_control_file(path: &Path, workspace: &Path) -> bool {
 /// project (gh #760). Both paths are resolved. Any case counts, because `.LCA` is the same folder on macOS and Windows.
 #[must_use]
 pub fn is_project_settings(path: &Path, workspace: &Path) -> bool {
+    is_project_settings_on(path, workspace, cfg!(windows))
+}
+
+/// [`is_project_settings`] with the platform rule as a parameter (gh #760).
+#[must_use]
+pub fn is_project_settings_on(path: &Path, workspace: &Path, windows: bool) -> bool {
     path.strip_prefix(workspace).is_ok_and(|rest| {
-        rest.components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case(".lca"))
+        components_on(rest, windows)
+            .iter()
+            .any(|part| part.eq_ignore_ascii_case(".lca"))
     })
 }
 
