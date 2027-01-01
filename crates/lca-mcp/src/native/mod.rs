@@ -405,19 +405,18 @@ fn connect_one_http(
     config: &crate::HttpServerConfig,
 ) -> Result<LiveServer, ServerStateKind> {
     let mut session = crate::remote::HttpSession::new(caps.clone(), config.clone());
-    let opened = match session.open() {
-        Ok(opened) => opened,
-        Err(err) => {
-            return Err(if err.contains(crate::remote::NEEDS_AUTH_MARKER) {
-                ServerStateKind::NeedsSignIn(err)
-            } else {
-                ServerStateKind::Failed(err)
-            });
+    let sort = |err: String| {
+        if err.contains(crate::remote::NEEDS_AUTH_MARKER) {
+            ServerStateKind::NeedsSignIn(err)
+        } else {
+            ServerStateKind::Failed(err)
         }
     };
-    let (listed, tool_notes) = session
-        .tools(&entry.name)
-        .map_err(ServerStateKind::Failed)?;
+    let opened = match session.open() {
+        Ok(opened) => opened,
+        Err(err) => return Err(sort(err)),
+    };
+    let (listed, tool_notes) = session.tools(&entry.name).map_err(sort)?;
     let notes = connection_notes(Some(&opened.version), tool_notes);
     let qualified = qualify_listed(&entry.name, listed, entry).map_err(ServerStateKind::Failed)?;
     Ok(LiveServer::Http {

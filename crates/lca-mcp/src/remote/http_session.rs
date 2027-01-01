@@ -132,15 +132,16 @@ impl HttpSession {
         mut params: serde_json::Value,
         idempotent: bool,
     ) -> Result<serde_json::Value, String> {
-        if self.era == Era::Legacy {
-            return self.post(method, params, idempotent);
-        }
         let mut repeats = 0usize;
         loop {
             let result = match self.post(method, params.clone(), idempotent) {
                 Ok(result) => result,
-                Err(err) => return Err(era::explain(err)),
+                Err(err) if self.era == Era::Modern => return Err(era::explain(err)),
+                Err(err) => return Err(err),
             };
+            if self.era == Era::Legacy {
+                return Ok(result);
+            }
             match era::next_step(result)? {
                 era::Step::Done(result) => return Ok(result),
                 era::Step::Repeat(state) => {

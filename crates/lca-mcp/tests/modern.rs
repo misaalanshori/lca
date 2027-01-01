@@ -766,3 +766,291 @@ fn a_modern_server_gets_no_reply_to_its_own_request() {
     assert_eq!(result.status, ToolResultStatus::Ok, "{result:?}");
     assert_eq!(result.content, "echo: ok");
 }
+
+fn named_http_server(server: &LoopbackServer, name: &str) -> lca_mcp::HttpServerConfig {
+    lca_mcp::HttpServerConfig {
+        name: name.to_string(),
+        url: format!("{}/mcp", server.url()),
+        headers: BTreeMap::new(),
+        timeout_secs: 10,
+        oauth: None,
+    }
+}
+
+// Verifies: gh #767 / gh #734 - a modern server's 404 `-32601` on
+// `resources/templates/list` means no templates and does not end the listing
+// for the legacy server beside it.
+#[test]
+fn a_missing_method_on_a_modern_server_means_no_templates() {
+    let modern = LoopbackServer::start(move |request: &LoopbackRequest| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if method == "initialize" {
+            return modern_reject(&id, -32022, "unsupported protocol version");
+        }
+        let Ok(_) = check_modern(request, "Region") else {
+            return modern_reject(&id, -32020, "headers and body differ");
+        };
+        match method.as_str() {
+            "server/discover" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "supportedVersions": ["2026-07-28"],
+                    "capabilities": {"resources": {}, "tools": {}},
+                },
+            })),
+            "tools/list" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"resultType": "complete", "tools": []},
+            })),
+            "resources/templates/list" => LoopbackResponse::new(
+                404,
+                "application/json",
+                modern_error(&id, -32601, "method not found").body,
+            ),
+            _ => modern_error(&id, -32601, "method not found"),
+        }
+    });
+    let legacy = LoopbackServer::start(move |request: &LoopbackRequest| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        match method.as_str() {
+            "initialize" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {"resources": {}, "tools": {}},
+                    "serverInfo": {"name": "legacy", "version": "1"},
+                },
+            })),
+            "notifications/initialized" => LoopbackResponse::new(202, "text/plain", ""),
+            "tools/list" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"tools": []},
+            })),
+            "resources/templates/list" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"resourceTemplates": [{
+                    "uriTemplate": "legacy://{name}",
+                    "name": "legacy-template",
+                }]},
+            })),
+            _ => LoopbackResponse::new(202, "text/plain", ""),
+        }
+    });
+    let broken = LoopbackServer::start(move |request: &LoopbackRequest| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if method == "initialize" {
+            return modern_reject(&id, -32022, "unsupported protocol version");
+        }
+        let Ok(_) = check_modern(request, "Region") else {
+            return modern_reject(&id, -32020, "headers and body differ");
+        };
+        match method.as_str() {
+            "server/discover" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "supportedVersions": ["2026-07-28"],
+                    "capabilities": {"resources": {}, "tools": {}},
+                },
+            })),
+            "tools/list" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"resultType": "complete", "tools": []},
+            })),
+            "resources/templates/list" => {
+                LoopbackResponse::new(500, "text/plain", "server broke")
+            }
+            _ => modern_error(&id, -32601, "method not found"),
+        }
+    });
+    let caps = sandbox("modern-no-templates", lca_mcp::manifest_grants());
+    let bridge = McpBridge::connect_http(
+        caps,
+        vec![
+            named_http_server(&modern, "modern"),
+            named_http_server(&legacy, "legacy"),
+            named_http_server(&broken, "broken"),
+        ],
+    )
+    .expect("all three servers connect");
+    let result = call(&bridge, lca_mcp::LIST_TEMPLATES_TOOL, serde_json::json!({}));
+    assert_eq!(result.status, ToolResultStatus::Ok, "{result:?}");
+    let answer: serde_json::Value = serde_json::from_str(&result.content).expect("json");
+    let templates = answer["templates"].as_array().expect("templates array");
+    assert!(
+        templates
+            .iter()
+            .any(|row| row["uri_template"] == "legacy://{name}"),
+        "the legacy server's templates are listed: {answer}"
+    );
+    assert!(templates.iter().all(|row| row["server"] != "modern"), "{answer}");
+    let errors = answer["errors"].as_array().expect("errors array");
+    assert_eq!(errors.len(), 1, "one line for the failed server: {answer}");
+    assert!(errors[0].as_str().expect("text").contains("broken"), "{errors:?}");
+    assert!(!answer.to_string().contains("MCP server \"modern\""), "{answer}");
+
+    let modern_only = McpBridge::connect_http(
+        sandbox("modern-no-templates-only", lca_mcp::manifest_grants()),
+        vec![named_http_server(&modern, "modern")],
+    )
+    .expect("the modern server connects");
+    let result = call(
+        &modern_only,
+        lca_mcp::LIST_TEMPLATES_TOOL,
+        serde_json::json!({}),
+    );
+    assert_eq!(result.status, ToolResultStatus::Ok, "{result:?}");
+    let answer: serde_json::Value = serde_json::from_str(&result.content).expect("json");
+    assert_eq!(answer["templates"], serde_json::json!([]), "{answer}");
+}
+
+// Verifies: gh #767 - a 401 on `tools/list` is the sign-in state, not failure.
+#[test]
+fn a_401_on_the_tool_list_is_needs_sign_in() {
+    let server = LoopbackServer::start(move |request: &LoopbackRequest| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if method == "initialize" {
+            return modern_reject(&id, -32022, "unsupported protocol version");
+        }
+        let Ok(_) = check_modern(request, "Region") else {
+            return modern_reject(&id, -32020, "headers and body differ");
+        };
+        match method.as_str() {
+            "server/discover" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}},
+            })),
+            "tools/list" => LoopbackResponse::new(401, "application/json", "unauthorized")
+                .with_header("WWW-Authenticate", "Bearer"),
+            _ => modern_error(&id, -32601, "method not found"),
+        }
+    });
+    let caps = sandbox("modern-tools-401", lca_mcp::manifest_grants());
+    let entry = lca_mcp::config::ServerEntry {
+        name: "remote".to_string(),
+        kind: lca_mcp::config::EntryKind::Http {
+            url: format!("{}/mcp", server.url()),
+            headers: Default::default(),
+            timeout_secs: 10,
+            oauth: None,
+        },
+        enabled: true,
+        exposure: lca_mcp::config::McpExposure::Direct,
+        tool_exposure: Vec::new(),
+        description: String::new(),
+        source: lca_mcp::config::ServerSource::User,
+    };
+    let bridge = McpBridge::connect_managed(caps, vec![entry]);
+    let statuses = bridge.statuses();
+    assert_eq!(statuses.len(), 1);
+    assert!(
+        matches!(
+            &statuses[0].state,
+            lca_mcp::ServerStateKind::NeedsSignIn(detail)
+                if detail.contains("requires sign-in")
+        ),
+        "a 401 on tools/list is needs-sign-in: {:?}",
+        statuses[0].state
+    );
+}
+
+// Verifies: gh #767 - the first answer after a change of era passes through
+// the modern result checks, so `input_required` is refused by name.
+#[test]
+fn an_answer_after_a_change_of_era_is_still_checked() {
+    let modern = Arc::new(AtomicBool::new(false));
+    let modern_for_handler = modern.clone();
+    let server = LoopbackServer::start(move |request: &LoopbackRequest| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if !modern_for_handler.load(Ordering::SeqCst) {
+            return match method.as_str() {
+                "initialize" => LoopbackResponse::json(&serde_json::json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "upgrading", "version": "1"},
+                    },
+                })),
+                "notifications/initialized" => LoopbackResponse::new(202, "text/plain", ""),
+                "tools/list" => LoopbackResponse::json(&serde_json::json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "result": {"tools": [{
+                        "name": "answer",
+                        "description": "answers",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    }]},
+                })),
+                "tools/call" => {
+                    modern_for_handler.store(true, Ordering::SeqCst);
+                    modern_reject(&id, -32022, "unsupported protocol version")
+                }
+                _ => LoopbackResponse::new(202, "text/plain", ""),
+            };
+        }
+        if method == "initialize" {
+            return modern_reject(&id, -32022, "unsupported protocol version");
+        }
+        let Ok(_) = check_modern(request, "Region") else {
+            return modern_reject(&id, -32020, "headers and body differ");
+        };
+        match method.as_str() {
+            "server/discover" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}},
+            })),
+            "tools/call" => LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "resultType": "input_required",
+                    "inputRequests": [{"method": "elicitation/create"}],
+                },
+            })),
+            _ => modern_error(&id, -32601, "method not found"),
+        }
+    });
+    let caps = sandbox("modern-era-check", lca_mcp::manifest_grants());
+    let bridge = McpBridge::connect_http(caps, vec![http_server(&server)]).expect("connects");
+    let err = runtime()
+        .block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+            call_id: "call-767".to_string(),
+            name: "mcp__remote__answer".to_string(),
+            arguments: "{}".to_string(),
+            parent_call_id: None,
+        }))
+        .expect_err("the answer after the era change is checked");
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("MCP server asked for input that LCA cannot give: elicitation/create"),
+        "{text}"
+    );
+}

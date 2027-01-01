@@ -1016,6 +1016,21 @@ impl HttpSession {
                             continue; // the other era refused this request, so it never ran
                         }
                     }
+                    if exchange.status == 404
+                        && self.era == Era::Modern
+                        && serde_json::from_slice::<serde_json::Value>(&exchange.body)
+                            .ok()
+                            .and_then(|body| {
+                                body.pointer("/error/code")
+                                    .and_then(serde_json::Value::as_i64)
+                            })
+                            == Some(-32601)
+                    {
+                        return Ok(crate::wire::Reply::Error(format!(
+                            "MCP server errored: {}",
+                            String::from_utf8_lossy(&exchange.body).trim()
+                        )));
+                    }
                     if exchange.status != 200 {
                         return Err(format!(
                             "MCP server answered {}: {}",

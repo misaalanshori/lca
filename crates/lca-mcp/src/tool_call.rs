@@ -338,11 +338,15 @@ impl McpBridge {
                     .run_blocking("resources/templates/list", &cancel, move || {
                         let mut rows = Vec::new();
                         let mut truncated = serde_json::Map::new();
+                        let mut errors = Vec::new();
                         for target in &targets {
-                            let (templates, cut) = target
-                                .session
-                                .resource_templates()
-                                .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
+                            let (templates, cut) = match target.session.resource_templates() {
+                                Ok(found) => found,
+                                Err(err) => {
+                                    errors.push(format!("MCP server {:?}: {err}", target.name));
+                                    continue;
+                                }
+                            };
                             for template in templates {
                                 rows.push(serde_json::json!({
                                     "server": target.name,
@@ -358,6 +362,9 @@ impl McpBridge {
                         let mut answer = serde_json::json!({ "templates": rows });
                         if !truncated.is_empty() {
                             answer["truncated"] = serde_json::Value::Object(truncated);
+                        }
+                        if !errors.is_empty() {
+                            answer["errors"] = serde_json::json!(errors);
                         }
                         Ok::<_, String>((answer.to_string(), call_id))
                     })
