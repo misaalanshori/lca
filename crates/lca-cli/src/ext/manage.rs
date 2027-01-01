@@ -457,7 +457,11 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                     short_digest(&resolved.digest)
                 );
                 match tree.install(resolved) {
-                    Ok(_) => prepare_installed(tree, &name),
+                    Ok(_) => {
+                        for line in prepare_installed(tree, &name) {
+                            println!("{line}");
+                        }
+                    }
                     Err(err) => {
                         eprintln!("error: {err}");
                         code = error_code(&err);
@@ -487,7 +491,9 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                         code = error_code(&err);
                     } else {
                         println!("updated {name}");
-                        prepare_installed(tree, &name);
+                        for line in prepare_installed(tree, &name) {
+                            println!("{line}");
+                        }
                     }
                 } else {
                     println!("{name}: kept the installed version");

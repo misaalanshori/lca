@@ -75,17 +75,45 @@ pub fn load_installed(
     ui_host: lca_protocol::ui::SharedUiHost,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
-) {
+) -> Vec<String> {
     let tree = install_tree();
+    load_installed_in(
+        &tree,
+        registry,
+        cwd,
+        log_limit_bytes,
+        prompt,
+        dialogs,
+        ui_host,
+        grants,
+        freshness,
+    )
+}
+
+/// [`load_installed`] on an explicit install tree, so rows can use a scratch
+/// tree (gh #770).
+#[allow(clippy::too_many_arguments)] // the same shape as `assemble`: one explicit list, each arg used once at one call site.
+fn load_installed_in(
+    tree: &InstallTree,
+    registry: &mut lca_core::ExtensionRegistry,
+    cwd: &std::path::Path,
+    log_limit_bytes: usize,
+    prompt: lca_permissions::SharedPrompt,
+    dialogs: lca_permissions::SharedDialogs,
+    ui_host: lca_protocol::ui::SharedUiHost,
+    grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
+    freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
     let entries = match tree.list() {
         Ok(entries) => entries,
         Err(err) => {
-            eprintln!("warning: extension lockfile unreadable: {err}");
-            return;
+            warnings.push(format!("warning: extension lockfile unreadable: {err}"));
+            return warnings;
         }
     };
     if entries.is_empty() {
-        return;
+        return warnings;
     }
     let env = installed_environment(cwd, prompt, dialogs, grants);
     let mut host = lca_ext_host::ExtHost::for_product(log_limit_bytes, env).with_ui_host(ui_host);
@@ -100,7 +128,7 @@ pub fn load_installed(
         let manifest = match tree.manifest(&name) {
             Ok(manifest) => manifest,
             Err(err) => {
-                eprintln!("warning: skipping `{name}`: {err}");
+                warnings.push(format!("warning: skipping `{name}`: {err}"));
                 continue;
             }
         };
@@ -109,25 +137,26 @@ pub fn load_installed(
         let bytes = match tree.component(&name, &entry.digest) {
             Ok(bytes) => bytes,
             Err(lca_registry::Error::DigestMismatch { .. }) => {
-                eprintln!(
+                warnings.push(format!(
                     "warning: skipping `{name}`: its file changed after you installed it. Repair it: lca ext update {name}"
-                );
+                ));
                 continue;
             }
             Err(_) if data_only => continue,
             Err(_) => {
-                eprintln!(
+                warnings.push(format!(
                     "warning: skipping `{name}`: its file changed after you installed it. Repair it: lca ext update {name}"
-                );
+                ));
                 continue;
             }
         };
         let copy = lca_ext_host::CompiledCopy::new(tree.compiled_dir(&name), &entry.digest);
         match host.load_installed(&bytes, &manifest, &copy) {
             Ok(handle) => registry.register(std::sync::Arc::new(handle)),
-            Err(err) => eprintln!("warning: skipping `{name}`: {err}"),
+            Err(err) => warnings.push(format!("warning: skipping `{name}`: {err}")),
         }
     }
+    warnings
 }
 
 /// Load one-run `-e` components (gh #70): local `.wasm` files resolve
@@ -393,20 +422,26 @@ pub async fn run(cmd: ExtCmd, offline: bool) -> i32 {
 /// Compile an installed extension now so its first start loads the saved copy
 /// (gh #770). A failure is a warning, never a failed install: the next start
 /// compiles as before.
-pub(crate) fn prepare_installed(tree: &InstallTree, name: &str) {
+pub(crate) fn prepare_installed(tree: &InstallTree, name: &str) -> Vec<String> {
     let Ok(Some(entry)) = tree.entry(name) else {
-        return;
+        return Vec::new();
     };
     let Ok(bytes) = tree.component(name, &entry.digest) else {
-        return;
+        return Vec::new();
     };
+    let mut lines = Vec::new();
     if bytes.len() > 5 * 1024 * 1024 {
-        println!("Preparing `{name}` for this computer. This happens once per version.");
+        lines.push(format!(
+            "Preparing `{name}` for this computer. This happens once per version."
+        ));
     }
     let copy = lca_ext_host::CompiledCopy::new(tree.compiled_dir(name), entry.digest.clone());
     if let Err(err) = lca_ext_host::prepare(&bytes, &copy) {
-        eprintln!("warning: could not prepare `{name}` for this computer: {err}");
+        lines.push(format!(
+            "warning: could not prepare `{name}` for this computer: {err}"
+        ));
     }
+    lines
 }
 
 /// Validate, show consent, then write (FR-DIST-4's delete never needs
@@ -453,7 +488,9 @@ fn install(resolved: Resolved, tree: InstallTree, yes: bool) -> i32 {
                 entry.version,
                 short_digest(&entry.digest)
             );
-            prepare_installed(&tree, &name);
+            for line in prepare_installed(&tree, &name) {
+                println!("{line}");
+            }
             crate::exit::OK
         }
         Err(err) => {
@@ -511,4 +548,57 @@ pub(super) fn parse_manifest_strict(
         })
         .unwrap_or_default();
     Ok((parsed.name, parsed.version, parsed.abi, description))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    const COMPONENT: &[u8] =
+        include_bytes!("../../../../extensions/conformance/fixtures/tool-world.wasm");
+    const MANIFEST: &str = "name = \"conformance\"\nversion = \"0.1.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
+
+    // Verifies: gh #770 - a component whose bytes changed after install is
+    // returned as a loader warning, not printed to stderr.
+    #[test]
+    fn the_loader_returns_the_changed_file_warning() {
+        let root = lca_testkit::scratch_path("gh770-loader-warning");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let pkg = root.join("pkg");
+        std::fs::create_dir_all(&pkg).expect("mkdir pkg");
+        std::fs::write(pkg.join("extension.toml"), MANIFEST).expect("manifest");
+        let component = pkg.join("conformance.wasm");
+        std::fs::write(&component, COMPONENT).expect("component");
+        let resolved = lca_registry::resolve_local(&component, None).expect("resolves");
+        let tree = InstallTree::new(root.join("extensions"));
+        let entry = tree.install(resolved).expect("installs");
+        let installed = tree.component_path("conformance", &entry.digest);
+        let mut changed = std::fs::read(&installed).expect("read installed");
+        changed[0] ^= 0xff;
+        std::fs::write(&installed, changed).expect("tamper");
+        let grants = Arc::new(Mutex::new(
+            lca_permissions::GrantStore::open(&root.join("grants.json")).expect("store"),
+        ));
+        let mut registry = lca_core::ExtensionRegistry::new();
+        let warnings = load_installed_in(
+            &tree,
+            &mut registry,
+            &root,
+            4096,
+            lca_permissions::SharedPrompt::default(),
+            lca_permissions::SharedDialogs::default(),
+            lca_protocol::ui::SharedUiHost::default(),
+            &grants,
+            None,
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line.contains("its file changed after you installed it")),
+            "{warnings:?}"
+        );
+    }
 }

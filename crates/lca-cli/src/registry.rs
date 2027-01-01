@@ -58,6 +58,7 @@ pub(crate) fn assemble(
     #[cfg(debug_assertions)]
     ASSEMBLE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut registry = ExtensionRegistry::new();
+    let mut installed_warnings = Vec::new();
     // gh #70: `--no-extensions` skips installed and built-in
     // extensions (providers still resolve, or the run cannot start).
     // Explicit `-e` paths load after everything, consent and all.
@@ -73,7 +74,7 @@ pub(crate) fn assemble(
             grants,
             freshness.clone(),
         );
-        crate::ext::load_installed(
+        installed_warnings = crate::ext::load_installed(
             &mut registry,
             cwd,
             config.extensions_log_limit_bytes() as usize,
@@ -144,7 +145,8 @@ pub(crate) fn assemble(
     let mut warnings = warnings;
     let mut selection_warnings = crate::ext::selection_warnings(&data, cwd, trusted);
     selection_warnings.append(&mut warnings);
-    let warnings = selection_warnings;
+    let mut warnings = installed_warnings;
+    warnings.append(&mut selection_warnings);
     if !mcp_enabled {
         // Keep the entries so `/mcp` still lists the servers (as disabled),
         // but no worker starts for one.

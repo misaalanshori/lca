@@ -169,7 +169,8 @@ pub fn spawn_install(
             &row_version,
             &row_capabilities,
         ) {
-            Ok(installed) => std::iter::once(installed)
+            Ok(installed) => installed
+                .into_iter()
                 .chain(activate(&row_name))
                 .collect(),
             Err(why) => vec![why],
@@ -186,7 +187,7 @@ fn install_row(
     row_name: &str,
     row_version: &str,
     row_capabilities: &[String],
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     let resolved = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -220,12 +221,13 @@ fn install_row(
     )?;
     match registry.install(resolved) {
         Ok(entry) => {
-            crate::ext::prepare_installed(&registry, row_name);
-            Ok(format!(
+            let mut lines = vec![format!(
                 "installed {row_name} {} ({})",
                 manifest.version,
                 entry.digest.chars().take(12).collect::<String>()
-            ))
+            )];
+            lines.extend(crate::ext::prepare_installed(&registry, row_name));
+            Ok(lines)
         }
         Err(err) => Err(format!("could not install {row_name}: {err}")),
     }
@@ -677,6 +679,67 @@ mod tests {
             .is_err(),
             "only the stamp this repo produces is accepted"
         );
+    }
+
+    /// Verifies: gh #770 - the hub's install result carries the prepare
+    /// warning for an artifact that does not load, instead of printing it.
+    #[test]
+    fn the_hub_result_names_a_component_that_could_not_be_prepared() {
+        use sha2::{Digest as _, Sha256};
+        let manifest = "name = \"broken\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
+        let component = b"this is not a wasm component".to_vec();
+        let config_digest = format!("sha256:{:x}", Sha256::digest(manifest.as_bytes()));
+        let layer_digest = format!("sha256:{:x}", Sha256::digest(&component));
+        let image = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "text/plain", "digest": config_digest, "size": manifest.len()},
+            "layers": [{"mediaType": "application/wasm", "digest": layer_digest, "size": component.len()}],
+        })
+        .to_string();
+        let config_digest_for_handler = config_digest.clone();
+        let server = lca_testkit::LoopbackServer::start(move |request: &lca_testkit::LoopbackRequest| {
+            let path = request.path().to_string();
+            if path.contains("/manifests/") {
+                lca_testkit::LoopbackResponse::new(
+                    200,
+                    "application/vnd.oci.image.manifest.v1+json",
+                    image.clone(),
+                )
+            } else if path.contains(&config_digest_for_handler) {
+                lca_testkit::LoopbackResponse::new(200, "text/plain", manifest)
+            } else {
+                lca_testkit::LoopbackResponse::new(200, "application/wasm", component.clone())
+            }
+        });
+        let reference = format!(
+            "{}/library/broken:abi-0.7",
+            server.url().trim_start_matches("http://")
+        );
+        let data = scratch_hub("prepare-warning");
+        let slot = Arc::new(Mutex::new(InstallSlot::default()));
+        let activate: InstalledActivation = Arc::new(|_name: &str| Vec::new());
+        spawn_install(
+            data,
+            reference,
+            "broken".to_string(),
+            "1.0.0".to_string(),
+            Vec::new(),
+            slot.clone(),
+            activate,
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(notice) = crate::lock(&slot).finished.clone() {
+                assert!(
+                    notice.contains("could not prepare `broken` for this computer"),
+                    "the hub result carries the prepare warning: {notice}"
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "install worker finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Verifies: gh #745 - an image newer than its row installs on either
