@@ -369,18 +369,15 @@ impl ToolExecutor {
         &self,
         call_id: &str,
         full: &str,
-        content: String,
+        mut content: String,
+        hidden: usize,
         truncated: bool,
         status: ToolResultStatus,
         exit_code: Option<i32>,
     ) -> ToolResult {
-        // Gh #159/#718: the full-output sidecar and the model-visible text
-        // both pass through the strict scanner, with no size cap, so a spill is
-        // saved whole and cannot leak what the record masks. The operation is
-        // idempotent when the core redacts again.
-        let (full, _) = lca_debug::secret::redact_tool_text(full);
-        let (mut content, hidden) = lca_debug::secret::redact_tool_text(&content);
-        let attachment = truncated.then(|| self.spill(&full)).flatten();
+        // Gh #159/#718: callers mask the whole text before truncation, so the
+        // spill is saved whole and cannot leak what the record masks.
+        let attachment = truncated.then(|| self.spill(full)).flatten();
         if let Some(hash) = &attachment {
             content.push_str(&format!(
                 "\n[full output: {} bytes, attachment {hash}]",
@@ -631,10 +628,13 @@ impl ToolExecutor {
                     offset + 1
                 ));
             }
+            let (window, _) = lca_debug::secret::redact_tool_text(&window);
+            let (out, hidden) = lca_debug::secret::redact_tool_text(&out);
             return self.spilled(
                 &call.call_id,
                 &window,
                 out,
+                hidden,
                 true,
                 ToolResultStatus::Ok,
                 None,
@@ -663,10 +663,13 @@ impl ToolExecutor {
         // (gh #628). A caller that asked for an in-range window has now seen the
         // bytes it will edit.
         self.freshness.observe(&target, &bytes);
+        let (window, _) = lca_debug::secret::redact_tool_text(&window);
+        let (out, hidden) = lca_debug::secret::redact_tool_text(&out);
         self.spilled(
             &call.call_id,
             &window,
             out,
+            hidden,
             truncated,
             ToolResultStatus::Ok,
             None,
@@ -731,6 +734,9 @@ impl ToolExecutor {
             }
         };
         let full_text = String::from_utf8_lossy(&full);
+        // Gh #718: mask the whole text before truncation, so a value cut in
+        // half by the display limit is still recognized and masked.
+        let (full_text, hidden) = lca_debug::secret::redact_tool_text(&full_text);
         // Gh #216: shell keeps invocation flags (head) and the failure
         // summary (tail); bytes alone bound it, as before.
         let (content, truncated) =
@@ -771,6 +777,7 @@ impl ToolExecutor {
             &call.call_id,
             &full_text,
             content,
+            hidden,
             truncated,
             status,
             exit_code,

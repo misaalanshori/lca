@@ -260,6 +260,24 @@ fn a_private_key_is_one_mask_in_every_layout() {
     assert_eq!(count, 1);
 }
 
+// Verifies: gh #718 - a private key behind a grep or path-with-space gutter is masked.
+#[test]
+fn a_private_key_behind_a_grep_prefix_is_masked() {
+    for (first, next) in [
+        ("1:", "2-"),
+        ("1:", "2:"),
+        ("d.txt:1:", "d.txt-2-"),
+        ("my notes/d.txt:1: ", "my notes/d.txt-2- "),
+    ] {
+        let text = format!(
+            "{first}-----BEGIN RSA PRIVATE KEY-----\n{next}MIIEowIBAAKCAQEA\n{next}-----END RSA PRIVATE KEY-----\n"
+        );
+        let (out, hidden) = redact_tool_text(&text);
+        assert!(!out.contains("MIIEowIBAAKCAQEA"), "{next:?}: {out}");
+        assert_eq!(hidden, 1);
+    }
+}
+
 // Verifies: gh #718 - the raw values behind the masks, which the write guard compares.
 #[test]
 fn hidden_values_are_reported_raw_and_in_order() {

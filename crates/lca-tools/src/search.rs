@@ -98,6 +98,7 @@ struct Found {
     lines: Vec<String>,
     capped: bool,
     skipped: Skipped,
+    hidden: usize,
 }
 
 fn keep_going(cancel: &CancelFlag) -> bool {
@@ -188,6 +189,7 @@ impl ToolExecutor {
                 lines,
                 capped: visible.len() > limit,
                 skipped,
+                hidden: 0,
             })
         })
         .await;
@@ -210,6 +212,7 @@ impl ToolExecutor {
             ));
         }
         out.push_str(&found.skipped.note());
+        let (out, hidden) = lca_debug::secret::redact_tool_text(&out);
         // Gh #216: balanced head + tail (the spill note below still cites
         // the attachment; the marker carries counts, the ref when known).
         let (content, truncated) = crate::truncate::truncate_head_tail(
@@ -222,6 +225,7 @@ impl ToolExecutor {
             &call.call_id,
             &out,
             content,
+            hidden,
             truncated,
             ToolResultStatus::Ok,
             None,
@@ -278,6 +282,7 @@ impl ToolExecutor {
                 lines: matches.into_iter().take(limit).collect(),
                 capped,
                 skipped,
+                hidden: 0,
             })
         })
         .await;
@@ -301,6 +306,7 @@ impl ToolExecutor {
             ));
         }
         out.push_str(&note);
+        let (out, hidden) = lca_debug::secret::redact_tool_text(&out);
         // Gh #216: balanced head + tail (the spill note below still cites
         // the attachment; the marker carries counts, the ref when known).
         let (content, truncated) = crate::truncate::truncate_head_tail(
@@ -313,6 +319,7 @@ impl ToolExecutor {
             &call.call_id,
             &out,
             content,
+            hidden,
             truncated,
             ToolResultStatus::Ok,
             None,
@@ -418,6 +425,7 @@ impl ToolExecutor {
             let mut matches: Vec<String> = Vec::new();
             let mut match_count = 0usize;
             let mut capped = false;
+            let mut hidden = 0usize;
             'files: for entry in walk.entries.iter().filter(|e| !e.is_dir) {
                 if !keep_going(flag) {
                     return Err(CANCELLED.to_string());
@@ -479,7 +487,9 @@ impl ToolExecutor {
                     let start = hit.saturating_sub(context);
                     let end = (*hit + context).min(lines.len().saturating_sub(1));
                     for (lineno, line) in lines.iter().enumerate().take(end + 1).skip(start) {
-                        let rendered = truncate_line(line, 500);
+                        let (line, line_hidden) = lca_debug::secret::redact_tool_text(line);
+                        hidden += line_hidden;
+                        let rendered = truncate_line(&line, 500);
                         if lineno == *hit {
                             matches.push(format!("{display_path}:{}: {rendered}", lineno + 1));
                         } else {
@@ -492,6 +502,7 @@ impl ToolExecutor {
                 lines: matches,
                 capped,
                 skipped,
+                hidden,
             })
         })
         .await;
@@ -514,6 +525,8 @@ impl ToolExecutor {
             ));
         }
         out.push_str(&note);
+        let (out, text_hidden) = lca_debug::secret::redact_tool_text(&out);
+        let hidden = found.hidden + text_hidden;
         let (content, bytes_truncated) = crate::truncate::truncate_head_tail(
             &out,
             self.result_limit_bytes,
@@ -524,6 +537,7 @@ impl ToolExecutor {
             &call.call_id,
             &out,
             content,
+            hidden,
             found.capped || bytes_truncated,
             ToolResultStatus::Ok,
             None,

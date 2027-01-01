@@ -414,10 +414,15 @@ fn gutter(line: &str) -> &str {
             return rest.trim();
         }
     }
-    if let Some((gutter, rest)) = line.split_once(' ') {
-        if gutter.ends_with(['-', ':']) && gutter.bytes().any(|b| b.is_ascii_digit()) {
-            return rest.trim();
-        }
+    let text = line.trim_end();
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
+        .map_or(0, |(index, c)| index + c.len_utf8());
+    let prefix = text[..start].trim();
+    if prefix.bytes().any(|b| b.is_ascii_digit()) && prefix.ends_with([':', '-']) {
+        return &text[start..];
     }
     line.trim()
 }

@@ -118,3 +118,41 @@ async fn a_spill_over_one_mebibyte_is_saved_whole() {
         result.content
     );
 }
+
+// Verifies: gh #718 - a secret crossing the 500-character grep line cut is
+// masked before the line is shortened, so its start never reaches the model.
+#[tokio::test]
+async fn a_grep_line_cut_masks_a_secret_that_crosses_the_cut() {
+    let root = lca_testkit::scratch_path("lca-spill-grep-cut-718");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let value = format!("a1{}", "b2".repeat(300));
+    let first_twelve = &value[..12];
+    std::fs::write(
+        root.join("secret.json"),
+        format!("{{\"client_secret\":\"{value}\",\"model\":\"m\"}}\n"),
+    )
+    .expect("fixture");
+    let mut exec = ToolExecutor::new(
+        Arc::new(NativeOps::default()),
+        root.clone(),
+        root.clone(),
+        4096,
+        Some(Duration::from_secs(10)),
+    );
+    exec.set_spill_dir(Some(root.join("attachments")));
+    let call = ToolCall {
+        call_id: "c1".to_string(),
+        name: "grep".to_string(),
+        arguments: r#"{"pattern":"client_secret","path":"secret.json"}"#.to_string(),
+        parent_call_id: None,
+    };
+    let result = exec.execute(&call, &mut |_| {}, &CancelFlag::new()).await;
+    assert_eq!(result.status, ToolResultStatus::Ok);
+    assert!(result.content.contains("<redacted>"), "{}", result.content);
+    assert!(
+        !result.content.contains(first_twelve),
+        "the first 12 characters of the value must not leak: {}",
+        result.content
+    );
+}
