@@ -6,6 +6,7 @@
 //! link and keeps `AGENTS.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code.
+#![cfg(unix)] // symlink creation needs Developer Mode on Windows; fs_delete_223 carries the Windows twin.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
