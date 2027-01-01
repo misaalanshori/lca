@@ -169,10 +169,7 @@ pub fn spawn_install(
             &row_version,
             &row_capabilities,
         ) {
-            Ok(installed) => installed
-                .into_iter()
-                .chain(activate(&row_name))
-                .collect(),
+            Ok(installed) => installed.into_iter().chain(activate(&row_name)).collect(),
             Err(why) => vec![why],
         };
         *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = InstallSlot {
@@ -686,7 +683,8 @@ mod tests {
     #[test]
     fn the_hub_result_names_a_component_that_could_not_be_prepared() {
         use sha2::{Digest as _, Sha256};
-        let manifest = "name = \"broken\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
+        let manifest =
+            "name = \"broken\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
         let component = b"this is not a wasm component".to_vec();
         let config_digest = format!("sha256:{:x}", Sha256::digest(manifest.as_bytes()));
         let layer_digest = format!("sha256:{:x}", Sha256::digest(&component));
@@ -698,20 +696,21 @@ mod tests {
         })
         .to_string();
         let config_digest_for_handler = config_digest.clone();
-        let server = lca_testkit::LoopbackServer::start(move |request: &lca_testkit::LoopbackRequest| {
-            let path = request.path().to_string();
-            if path.contains("/manifests/") {
-                lca_testkit::LoopbackResponse::new(
-                    200,
-                    "application/vnd.oci.image.manifest.v1+json",
-                    image.clone(),
-                )
-            } else if path.contains(&config_digest_for_handler) {
-                lca_testkit::LoopbackResponse::new(200, "text/plain", manifest)
-            } else {
-                lca_testkit::LoopbackResponse::new(200, "application/wasm", component.clone())
-            }
-        });
+        let server =
+            lca_testkit::LoopbackServer::start(move |request: &lca_testkit::LoopbackRequest| {
+                let path = request.path().to_string();
+                if path.contains("/manifests/") {
+                    lca_testkit::LoopbackResponse::new(
+                        200,
+                        "application/vnd.oci.image.manifest.v1+json",
+                        image.clone(),
+                    )
+                } else if path.contains(&config_digest_for_handler) {
+                    lca_testkit::LoopbackResponse::new(200, "text/plain", manifest)
+                } else {
+                    lca_testkit::LoopbackResponse::new(200, "application/wasm", component.clone())
+                }
+            });
         let reference = format!(
             "{}/library/broken:abi-0.7",
             server.url().trim_start_matches("http://")

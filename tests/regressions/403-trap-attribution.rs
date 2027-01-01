@@ -98,7 +98,7 @@ fn a_trap_carries_a_class_not_a_raw_string() {
 fn the_class_comes_from_the_trap_variant() {
     let source = host();
     let start = source
-        .find("fn classify(&self, err: wasmtime::Error)")
+        .find("fn classify(&self, err: wasmtime::Error")
         .expect("the classifier exists");
     let body = &source[start..];
     let end = body.find("\n    }\n").expect("it has a body");

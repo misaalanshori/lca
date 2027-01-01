@@ -13,6 +13,7 @@ covered=$(grep -o "packages: '[^']*'" .github/workflows/ci.yml \
     | grep -o '\-p [A-Za-z0-9_-]*' | awk '{print $2}' | sort -u)
 [ -n "$covered" ] || { echo "ci-coverage: no packages found in ci.yml"; exit 1; }
 
+status=0
 missing=$(python3 - "$covered" <<'PYEOF'
 import json, subprocess, sys
 covered = set(sys.argv[1].split())

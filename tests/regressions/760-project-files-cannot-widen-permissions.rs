@@ -414,7 +414,7 @@ fn windows_shell_and_write_spellings_are_refused() {
         true,
     )
     .expect_err("a missing stream component is refused");
-    assert_eq!(err, "a file name cannot contain `:`");
+    assert_eq!(err.to_string(), "a file name cannot contain `:`");
     assert!(
         lca_tools::resolve_target_on(&project, Path::new("plain.txt"), true).is_ok(),
         "an ordinary file still resolves"
@@ -429,12 +429,27 @@ fn another_windows_spelling_of_a_protected_file_still_asks() {
     let root = scratch("settings-spelling");
     std::fs::create_dir_all(root.join("project")).expect("mkdir");
     let project = std::fs::canonicalize(root.join("project")).expect("canonical");
-    for path in [r".lca::$INDEX_ALLOCATION\config.toml", ".env::$DATA", "x.pem::$DATA"] {
+    for path in [
+        r".lca::$INDEX_ALLOCATION\config.toml",
+        ".env::$DATA",
+        "x.pem::$DATA",
+    ] {
         let target = project.join(path);
-        assert!(lca_permissions::sensitive::is_sensitive(&target)
-            || lca_permissions::sensitive::is_project_settings(&target, &project), "{path}");
+        assert!(
+            lca_permissions::sensitive::is_sensitive(&target)
+                || lca_permissions::sensitive::is_project_settings(&target, &project),
+            "{path}"
+        );
     }
-    for reading in [lca_permissions::shell::Reading::PowerShell, lca_permissions::shell::Reading::Cmd] {
-        assert!(!lca_permissions::shell::workspace_scoped_for(r"echo x > .lca.\mcp.json", &project, &project, Some(reading)));
+    for reading in [
+        lca_permissions::shell::Reading::PowerShell,
+        lca_permissions::shell::Reading::Cmd,
+    ] {
+        assert!(!lca_permissions::shell::workspace_scoped_for(
+            r"echo x > .lca.\mcp.json",
+            &project,
+            &project,
+            Some(reading)
+        ));
     }
 }

@@ -571,7 +571,11 @@ fn a_long_changelog_diff_still_finds_the_fixed_section() {
         .env_remove("GITHUB_ACTIONS")
         .output()
         .expect("run release-check plan");
-    assert_eq!(out.status.code(), Some(1), "plan refuses without a regression");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "plan refuses without a regression"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("tests/regressions/ gained no file"),
@@ -584,11 +588,11 @@ fn a_long_changelog_diff_still_finds_the_fixed_section() {
 #[test]
 fn publish_extensions_has_a_dry_run_and_passes_newest() {
     let yaml = read(".github/workflows/publish-extensions.yml");
-    assert!(yaml.contains("dry-run:"), "the workflow has the dry-run input");
     assert!(
-        yaml.contains("default: false"),
-        "dry-run defaults to false"
+        yaml.contains("dry-run:"),
+        "the workflow has the dry-run input"
     );
+    assert!(yaml.contains("default: false"), "dry-run defaults to false");
     assert!(
         yaml.contains("NEWEST: ${{ steps.newest.outputs.newest }}"),
         "the push step receives NEWEST"

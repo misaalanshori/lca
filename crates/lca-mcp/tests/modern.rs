@@ -874,9 +874,7 @@ fn a_missing_method_on_a_modern_server_means_no_templates() {
                 "jsonrpc": "2.0", "id": id,
                 "result": {"resultType": "complete", "tools": []},
             })),
-            "resources/templates/list" => {
-                LoopbackResponse::new(500, "text/plain", "server broke")
-            }
+            "resources/templates/list" => LoopbackResponse::new(500, "text/plain", "server broke"),
             _ => modern_error(&id, -32601, "method not found"),
         }
     });
@@ -900,11 +898,20 @@ fn a_missing_method_on_a_modern_server_means_no_templates() {
             .any(|row| row["uri_template"] == "legacy://{name}"),
         "the legacy server's templates are listed: {answer}"
     );
-    assert!(templates.iter().all(|row| row["server"] != "modern"), "{answer}");
+    assert!(
+        templates.iter().all(|row| row["server"] != "modern"),
+        "{answer}"
+    );
     let errors = answer["errors"].as_array().expect("errors array");
     assert_eq!(errors.len(), 1, "one line for the failed server: {answer}");
-    assert!(errors[0].as_str().expect("text").contains("broken"), "{errors:?}");
-    assert!(!answer.to_string().contains("MCP server \"modern\""), "{answer}");
+    assert!(
+        errors[0].as_str().expect("text").contains("broken"),
+        "{errors:?}"
+    );
+    assert!(
+        !answer.to_string().contains("MCP server \"modern\""),
+        "{answer}"
+    );
 
     let modern_only = McpBridge::connect_http(
         sandbox("modern-no-templates-only", lca_mcp::manifest_grants()),

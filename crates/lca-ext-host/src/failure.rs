@@ -234,7 +234,11 @@ impl Inner {
                 _ => {}
             }
             if memory_refused {
-                return self.crashed(Some(self.memory_mib()), TrapClass::Unknown, trap.to_string());
+                return self.crashed(
+                    Some(self.memory_mib()),
+                    TrapClass::Unknown,
+                    trap.to_string(),
+                );
             }
             return match trap {
                 Trap::AllocationTooLarge => self.crashed(

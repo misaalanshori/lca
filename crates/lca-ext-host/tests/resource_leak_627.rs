@@ -167,7 +167,7 @@ fn the_stream_is_retired_before_the_store_is_parked() {
         .map(|end| loop_start + end)
         .expect("the closure ends");
     assert!(
-        body[loop_start..loop_end].contains("map_err(|err| inner.classify(err))?"),
+        body[loop_start..loop_end].contains("inner.classify(err, store.data().limits.refused())"),
         "the loop's failures return through the closure: {body}"
     );
     assert!(

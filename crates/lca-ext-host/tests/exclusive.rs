@@ -186,7 +186,6 @@ fn the_tool_list_is_answered_while_a_call_runs() {
     lister.join().expect("lister joins");
 }
 
-
 // Verifies: gh #769 - a nested call to the same exclusive extension is
 // refused instead of waiting for itself.
 #[test]

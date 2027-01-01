@@ -212,9 +212,9 @@ fn inside_one_local_block(net: &IpNet) -> bool {
                 (0xac10_0000, 12),
                 (0xc0a8_0000, 16),
             ];
-            BLOCKS
-                .iter()
-                .any(|(base, block)| prefix >= *block && (network >> (32 - *block)) == (*base >> (32 - *block)))
+            BLOCKS.iter().any(|(base, block)| {
+                prefix >= *block && (network >> (32 - *block)) == (*base >> (32 - *block))
+            })
         }
         IpNet::V6(v6) => {
             let prefix = u32::from(v6.prefix_len());
@@ -232,9 +232,9 @@ fn inside_one_local_block(net: &IpNet) -> bool {
             let fc00 = 0xfc00_u128 << 112;
             let fe80 = 0xfe80_u128 << 112;
             let blocks: [(u128, u32); 4] = [(0, 128), (1, 128), (fc00, 7), (fe80, 10)];
-            blocks
-                .iter()
-                .any(|(base, block)| prefix >= *block && (network >> (128 - *block)) == (*base >> (128 - *block)))
+            blocks.iter().any(|(base, block)| {
+                prefix >= *block && (network >> (128 - *block)) == (*base >> (128 - *block))
+            })
         }
     }
 }

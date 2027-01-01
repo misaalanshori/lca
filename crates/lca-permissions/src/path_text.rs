@@ -59,9 +59,7 @@ fn comparable_on(text: &str, windows: bool, macos: bool) -> Cow<'_, str> {
             if drive {
                 out.push_str(&part.to_ascii_lowercase());
             } else {
-                out.push_str(
-                    &plain_component(OsStr::new(part), true).to_ascii_lowercase(),
-                );
+                out.push_str(&plain_component(OsStr::new(part), true).to_ascii_lowercase());
             }
         }
         return Cow::Owned(out);
@@ -159,7 +157,11 @@ mod tests {
             (".lca ", ".lca"),
             ("config.toml", "config.toml"),
         ] {
-            assert_eq!(plain_component(OsStr::new(input), true), expected, "{input}");
+            assert_eq!(
+                plain_component(OsStr::new(input), true),
+                expected,
+                "{input}"
+            );
             assert_eq!(plain_component(OsStr::new(input), false), input, "{input}");
         }
         assert_eq!(plain_component(OsStr::new(".."), true), "..");
@@ -176,6 +178,9 @@ mod tests {
             comparable_on(r"C:\ws\.env::$DATA", true, false),
             r"c:\ws\.env"
         );
-        assert_eq!(comparable_on(r"C:\ws\.lca \x", true, false), r"c:\ws\.lca\x");
+        assert_eq!(
+            comparable_on(r"C:\ws\.lca \x", true, false),
+            r"c:\ws\.lca\x"
+        );
     }
 }

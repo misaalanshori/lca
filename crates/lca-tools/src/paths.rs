@@ -20,23 +20,32 @@ pub(crate) fn shown_prefix(root: &Path, workspace: &Path) -> String {
     format!("{shown}/")
 }
 
+/// Why a tool target cannot be resolved (gh #760).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TargetError {
+    /// A missing Windows path component contains `:` (an NTFS stream name).
+    #[error("a file name cannot contain `:`")]
+    MissingColonComponent,
+}
+
 /// Resolve a tool's path against `cwd`: every link expanded, every `..` folded.
 ///
 /// On Windows a missing component with `:` in it is refused: the filesystem
 /// would read it as an NTFS stream name and open another file.
 ///
 /// # Errors
-/// `a file name cannot contain `:` when the path has such a missing component.
-pub fn resolve_target(cwd: &Path, path: &Path) -> Result<PathBuf, String> {
+/// [`TargetError::MissingColonComponent`] when a missing component contains
+/// `:` on Windows.
+pub fn resolve_target(cwd: &Path, path: &Path) -> Result<PathBuf, TargetError> {
     resolve_target_on(cwd, path, cfg!(windows))
 }
 
 /// [`resolve_target`] with the platform rule as a parameter (gh #760).
 ///
 /// # Errors
-/// `a file name cannot contain `:` on Windows when a component is missing and
-/// contains `:`.
-pub fn resolve_target_on(cwd: &Path, path: &Path, windows: bool) -> Result<PathBuf, String> {
+/// [`TargetError::MissingColonComponent`] when a missing component contains
+/// `:` on Windows.
+pub fn resolve_target_on(cwd: &Path, path: &Path, windows: bool) -> Result<PathBuf, TargetError> {
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -50,21 +59,25 @@ pub fn resolve_target_on(cwd: &Path, path: &Path, windows: bool) -> Result<PathB
 /// Refuse a missing path component containing `:` on Windows (gh #760).
 ///
 /// # Errors
-/// `a file name cannot contain `:` when the first such component does not exist.
-pub fn refuse_missing_colon(path: &Path, windows: bool) -> Result<(), String> {
+/// [`TargetError::MissingColonComponent`] when the first such component does
+/// not exist.
+pub fn refuse_missing_colon(path: &Path, windows: bool) -> Result<(), TargetError> {
     if !windows {
         return Ok(());
     }
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component.as_os_str());
-        if matches!(component, std::path::Component::Prefix(_) | std::path::Component::RootDir) {
+        if matches!(
+            component,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        ) {
             continue;
         }
         if component.as_os_str().to_string_lossy().contains(':')
             && std::fs::symlink_metadata(&prefix).is_err()
         {
-            return Err("a file name cannot contain `:`".to_string());
+            return Err(TargetError::MissingColonComponent);
         }
     }
     Ok(())

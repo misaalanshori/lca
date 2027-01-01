@@ -97,7 +97,8 @@ pub use ops::{
     ToolOps, Walk,
 };
 pub use paths::{
-    ScreenshotLookup, ScreenshotMiss, is_inside, refuse_missing_colon, resolve_target, resolve_target_on, screenshot_candidates, sha256_hex,
+    ScreenshotLookup, ScreenshotMiss, TargetError, is_inside, refuse_missing_colon, resolve_target,
+    resolve_target_on, screenshot_candidates, sha256_hex,
 };
 pub use preview::{PREVIEW_MAX_BYTES, Preview};
 pub use process::{
@@ -551,7 +552,7 @@ impl ToolExecutor {
         // is at the literal path - an ordinary read is never second-guessed.
         let resolved = match resolve_target(&self.cwd, Path::new(path)) {
             Ok(target) => target,
-            Err(err) => return ToolResult::error(call.call_id.clone(), err),
+            Err(err) => return ToolResult::error(call.call_id.clone(), err.to_string()),
         };
         let (target, miss) = crate::paths::screenshot_or_literal(resolved);
         let bytes = match self.ops.read(&target) {
@@ -891,7 +892,8 @@ mod tests {
         let root = lca_testkit::scratch_path("lca-resolve");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("ws")).expect("mkdir");
-        let resolved = resolve_target(&root.join("ws"), Path::new("../outside.txt")).expect("resolves");
+        let resolved =
+            resolve_target(&root.join("ws"), Path::new("../outside.txt")).expect("resolves");
         let canonical_root = std::fs::canonicalize(&root).expect("canonical");
         assert_eq!(resolved, canonical_root.join("outside.txt"));
         std::fs::remove_dir_all(&root).ok();

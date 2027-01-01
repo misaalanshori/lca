@@ -851,7 +851,6 @@ fn the_watchdog_ends_a_hung_run_without_gnu_timeout() {
     );
 }
 
-
 // Verifies: gh #754 - a failing unmutated baseline fails the scheduled sweep
 // too, not only the pull-request gate.
 #[test]

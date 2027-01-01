@@ -550,7 +550,6 @@ pub(super) fn parse_manifest_strict(
     Ok((parsed.name, parsed.version, parsed.abi, description))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,7 +557,8 @@ mod tests {
 
     const COMPONENT: &[u8] =
         include_bytes!("../../../../extensions/conformance/fixtures/tool-world.wasm");
-    const MANIFEST: &str = "name = \"conformance\"\nversion = \"0.1.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
+    const MANIFEST: &str =
+        "name = \"conformance\"\nversion = \"0.1.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n";
 
     // Verifies: gh #770 - a component whose bytes changed after install is
     // returned as a loader warning, not printed to stderr.

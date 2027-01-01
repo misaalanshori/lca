@@ -91,11 +91,7 @@ pub(crate) fn enter<'a>(
 ) -> Result<Option<Pass<'a>>, CallError> {
     match &inner.gate {
         Some(gate) => gate
-            .enter(
-                || inner.turn_cancel.load(Ordering::SeqCst),
-                call_id,
-                parent,
-            )
+            .enter(|| inner.turn_cancel.load(Ordering::SeqCst), call_id, parent)
             .map(Some),
         None => Ok(None),
     }
@@ -120,8 +116,11 @@ mod tests {
         let held = gate.try_enter().expect("free gate");
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
-        let waiter =
-            std::thread::spawn(move || other.enter(|| flag.load(Ordering::SeqCst), "waiter", None).is_ok());
+        let waiter = std::thread::spawn(move || {
+            other
+                .enter(|| flag.load(Ordering::SeqCst), "waiter", None)
+                .is_ok()
+        });
         std::thread::sleep(Duration::from_millis(80));
         cancelled.store(true, Ordering::SeqCst);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);

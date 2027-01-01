@@ -652,7 +652,9 @@ fn a_deny_rule_beats_a_saved_host_and_every_spelling() {
         assert!(err.to_string().contains("is denied by a rule"), "{err}");
         assert!(err.to_string().contains("docs.invalid"), "{err}");
         assert!(
-            caps.denials().iter().any(|denial| denial.parameter.contains("docs.invalid")),
+            caps.denials()
+                .iter()
+                .any(|denial| denial.parameter.contains("docs.invalid")),
             "the refusal is recorded: {:?}",
             caps.denials()
         );

@@ -235,10 +235,9 @@ mod tests {
             let err = wasmtime::Error::new(trap);
             let outcome = extension.inner.classify(err, true);
             match trap {
-                wasmtime::Trap::OutOfFuel => assert!(
-                    matches!(outcome, CallError::FuelExhausted),
-                    "{outcome:?}"
-                ),
+                wasmtime::Trap::OutOfFuel => {
+                    assert!(matches!(outcome, CallError::FuelExhausted), "{outcome:?}")
+                }
                 wasmtime::Trap::Interrupt => {
                     assert!(matches!(outcome, CallError::Cancelled), "{outcome:?}")
                 }
