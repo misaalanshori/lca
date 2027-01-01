@@ -24,6 +24,24 @@ pub(super) fn past(deadline: Option<std::time::Instant>) -> bool {
     deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
 }
 
+/// Lowercase, bracket-free, trailing-dot-free host spelling (gh #777).
+pub(super) fn normalize_host(host: &str) -> String {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+/// `www.HOST` and `HOST` are one site everywhere approvals are checked.
+pub(super) fn site_variants(host: &str) -> Vec<String> {
+    let host = normalize_host(host);
+    if let Some(bare) = host.strip_prefix("www.") {
+        vec![host.clone(), bare.to_string()]
+    } else {
+        vec![host.clone(), format!("www.{host}")]
+    }
+}
+
 /// Whether a host names the local machine or local network: an address the
 /// canonical local ranges cover, `localhost`, or a name under `.localhost` /
 /// `.local`. Shared by the consent question's pattern and its `public_site`
@@ -98,6 +116,19 @@ impl Capabilities {
     // ------------------------------------------------------------------
     // net / net-local (capability catalog, ADR-0011)
     // ------------------------------------------------------------------
+
+    /// Whether a deny rule refuses this host or `host:port` (gh #777).
+    pub(super) fn host_denied(&self, host: &str, port: u16, local: bool) -> bool {
+        let store = lock(&self.store);
+        site_variants(host).iter().any(|candidate| {
+            let action = |name: String| Action::Net {
+                host: name,
+                public_site: !local,
+            };
+            store.rule_denied(&self.project, &action(candidate.clone()))
+                || store.rule_denied(&self.project, &action(format!("{candidate}:{port}")))
+        })
+    }
 
     /// Start an outbound request through the host (the `net` and
     /// `net-local` dispatch rules from the capability catalog, applied
@@ -366,6 +397,7 @@ impl Capabilities {
     /// port because the ad hoc local branch in the tier-1 rule matches
     /// on the host alone (FR-PERM-16's literal-address shape).
     fn consent_pattern(&self, host: &str, port: u16) -> String {
+        let host = host.trim_end_matches('.');
         if is_local_name(host) || port == 443 {
             host.to_string()
         } else {

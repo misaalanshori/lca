@@ -13,10 +13,10 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use lca_permissions::{Action, is_local_address, normalize_ip};
+use lca_permissions::{is_local_address, normalize_ip};
 use lca_protocol::CapabilityError;
 
-use super::net::{Ask, is_local_name};
+use super::net::{Ask, is_local_name, normalize_host, site_variants};
 use super::*;
 
 /// At most 32 requests run at once.
@@ -223,23 +223,6 @@ impl Browse {
             ready: tokio::sync::Notify::new(),
             permits: Arc::new(tokio::sync::Semaphore::new(MAX_BROWSE_CONCURRENT_REQUESTS)),
         }
-    }
-}
-
-fn normalize_host(host: &str) -> String {
-    host.trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
-}
-
-/// `www.HOST` and `HOST` are one site everywhere approvals are checked.
-fn site_variants(host: &str) -> Vec<String> {
-    let host = normalize_host(host);
-    if let Some(bare) = host.strip_prefix("www.") {
-        vec![host.clone(), bare.to_string()]
-    } else {
-        vec![host.clone(), format!("www.{host}")]
     }
 }
 
@@ -619,19 +602,6 @@ impl Capabilities {
         false
     }
 
-    fn host_denied(&self, host: &str, local: bool) -> bool {
-        let store = lock(&self.store);
-        site_variants(host).iter().any(|candidate| {
-            store.rule_denied(
-                &self.project,
-                &Action::Net {
-                    host: candidate.clone(),
-                    public_site: !local,
-                },
-            )
-        })
-    }
-
     fn parse_target(
         &self,
         url: &str,
@@ -673,7 +643,7 @@ impl Capabilities {
                 BrowseError::Permission(format!("plain http is refused for {host}; use https")),
             ));
         }
-        if self.host_denied(&host, local) {
+        if self.host_denied(&host, port, local) {
             return Err(self.browse_refuse(
                 url,
                 BrowseError::Permission(format!("{host} is denied by a rule")),
@@ -816,7 +786,7 @@ impl Capabilities {
             )
         };
         let (visit_host, visit_local, sealed, contacted) = snapshot;
-        if self.host_denied(&host, target_local) {
+        if self.host_denied(&host, port, target_local) {
             return Err(self.browse_refuse(
                 &request.url,
                 BrowseError::Permission(format!("{host} is denied by a rule")),

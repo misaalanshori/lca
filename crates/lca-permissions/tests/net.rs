@@ -106,6 +106,11 @@ fn local_patterns_match_by_address_or_name() {
 fn the_canonical_local_ranges_cover_exactly_the_local_space() {
     for local in [
         "127.0.0.1",
+        "0.0.0.0",
+        "::",
+        "64:ff9b::7f00:1",
+        "64:ff9b::a9fe:a9fe",
+        "2002:7f00:1::",
         "10.1.2.3",
         "172.16.9.9",
         "192.168.1.1",
@@ -140,6 +145,8 @@ fn the_canonical_local_ranges_cover_exactly_the_local_space() {
         "2000:80::1",
         "::2",
         "2606::1",
+        "2606:4700::1111",
+        "64:ff9b::101:101",
     ] {
         assert!(
             !is_local_address(public.parse().expect("ip")),
@@ -157,6 +164,20 @@ fn the_canonical_local_ranges_cover_exactly_the_local_space() {
         normalize_ip(mapped_local),
         "10.0.0.1".parse::<std::net::IpAddr>().expect("ip")
     );
+    // Gh #777: NAT64 and 6to4 unwrap to the IPv4 address they carry.
+    for (wrapped, plain) in [
+        ("64:ff9b::7f00:1", "127.0.0.1"),
+        ("64:ff9b::a9fe:a9fe", "169.254.169.254"),
+        ("64:ff9b::101:101", "1.1.1.1"),
+        ("2002:7f00:1::", "127.0.0.1"),
+        ("2002:0101:0101::", "1.1.1.1"),
+    ] {
+        assert_eq!(
+            normalize_ip(wrapped.parse().expect("ip")),
+            plain.parse::<std::net::IpAddr>().expect("ip"),
+            "{wrapped}"
+        );
+    }
 }
 
 // Verifies: gh #415 - a `NetPattern` prints as the user wrote it, because that
@@ -221,6 +242,16 @@ fn a_local_range_needs_both_ends_local() {
     ));
     assert!(matches!(
         parse_local_pattern("10.0.0.0/7"),
+        Err(PatternError::OutOfRange { .. })
+    ));
+    assert!(matches!(
+        parse_local_pattern("0.0.0.0/7"),
+        Err(PatternError::OutOfRange { .. })
+    ));
+    assert!(parse_local_pattern("0.0.0.0/8").is_ok());
+    assert!(parse_local_pattern("::/128").is_ok());
+    assert!(matches!(
+        parse_local_pattern("2002::/16"),
         Err(PatternError::OutOfRange { .. })
     ));
     // A /128 v6 prefix is one address: the host-bit mask is the identity, and

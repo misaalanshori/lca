@@ -262,6 +262,29 @@ impl Capabilities {
                 CapabilityError::Invalid(format!("bad url: {err}")),
             )
         })?;
+        // Gh #777: a deny rule wins over every allow path (saved host, session
+        // host, public sites, yolo), before consent is ever considered. A
+        // provider's own sign-in flow keeps its hosts.
+        if flow.is_none()
+            && let Some(host) = uri.host().map(str::to_ascii_lowercase)
+            && let Some(port) = uri.port_u16().or(match uri.scheme_str() {
+                Some("https") => Some(443),
+                Some("http") => Some(80),
+                _ => None,
+            })
+            && self.host_denied(&host, port, is_local_name(&host))
+        {
+            let capability = if self.grants.net.is_empty() && !self.grants.net_local.is_empty() {
+                "net-local"
+            } else {
+                "net"
+            };
+            return Err(self.refused(
+                capability,
+                url,
+                CapabilityError::Permission(format!("{host} is denied by a rule")),
+            ));
+        }
         let verdict = self.judge(&uri, flow, approved);
         let verdict = match verdict {
             Verdict::Askable {

@@ -189,9 +189,7 @@ pub fn parse_local_pattern(value: &str) -> Result<LocalPattern, PatternError> {
         Err(_) => IpNet::from_str(value).map_err(|err| invalid(&err.to_string()))?,
     };
 
-    let network = net.network();
-    let last = last_address(&net);
-    if is_local_address(network) && last.is_some_and(is_local_address) {
+    if inside_one_local_block(&net) {
         return Ok(LocalPattern::Cidr(net));
     }
     Err(PatternError::OutOfRange {
@@ -199,25 +197,44 @@ pub fn parse_local_pattern(value: &str) -> Result<LocalPattern, PatternError> {
     })
 }
 
-fn last_address(net: &IpNet) -> Option<IpAddr> {
+/// Whether `net` lies completely inside one canonical local block (gh #777).
+fn inside_one_local_block(net: &IpNet) -> bool {
     match net {
-        IpNet::V4(v4) => Some(IpAddr::V4(v4.broadcast())),
+        IpNet::V4(v4) => {
+            let prefix = u32::from(v4.prefix_len());
+            let network = u32::from(v4.network());
+            const BLOCKS: [(u32, u32); 7] = [
+                (0x0000_0000, 8),
+                (0x0a00_0000, 8),
+                (0x6440_0000, 10),
+                (0x7f00_0000, 8),
+                (0xa9fe_0000, 16),
+                (0xac10_0000, 12),
+                (0xc0a8_0000, 16),
+            ];
+            BLOCKS
+                .iter()
+                .any(|(base, block)| prefix >= *block && (network >> (32 - *block)) == (*base >> (32 - *block)))
+        }
         IpNet::V6(v6) => {
+            let prefix = u32::from(v6.prefix_len());
             let network = u128::from(v6.network());
-            // Host bits are the low (128 - prefix) bits, so the last address is
-            // every host bit set. `MAX >> (128 - prefix)` is the same number for
-            // 1..=127 but overflows at the two ends (gh #415): a /128 has no
-            // host bits - the address *is* the last one - and `>> 0` is not the
-            // mask for it, while a /0 shifts by 128, which panicked (a manifest
-            // or a store line carrying `::/0` aborted the process).
-            let host_bits = 128 - u32::from(v6.prefix_len());
-            let mask = if host_bits == 128 {
-                u128::MAX
-            } else {
-                (1u128 << host_bits) - 1
-            };
-            let bytes = (network | mask).to_be_bytes();
-            Some(IpAddr::V6(std::net::Ipv6Addr::from(bytes)))
+            // IPv4-mapped ranges map to their IPv4 block (FR-PERM-17).
+            if prefix >= 96 && network >> 32 == 0xffff {
+                let v4 = ipnet::Ipv4Net::new(
+                    std::net::Ipv4Addr::from((network & 0xffff_ffff) as u32),
+                    (prefix - 96) as u8,
+                );
+                if let Ok(v4) = v4 {
+                    return inside_one_local_block(&IpNet::V4(v4));
+                }
+            }
+            let fc00 = 0xfc00_u128 << 112;
+            let fe80 = 0xfe80_u128 << 112;
+            let blocks: [(u128, u32); 4] = [(0, 128), (1, 128), (fc00, 7), (fe80, 10)];
+            blocks
+                .iter()
+                .any(|(base, block)| prefix >= *block && (network >> (128 - *block)) == (*base >> (128 - *block)))
         }
     }
 }
@@ -226,10 +243,25 @@ fn last_address(net: &IpNet) -> Option<IpAddr> {
 /// (FR-PERM-17).
 pub fn normalize_ip(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => IpAddr::V4(v4),
-            None => ip,
-        },
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return IpAddr::V4(v4);
+            }
+            let bytes = v6.octets();
+            // NAT64 64:ff9b::/96 carries the IPv4 address in the last 32 bits.
+            if bytes[..12] == [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+                return IpAddr::V4(std::net::Ipv4Addr::new(
+                    bytes[12], bytes[13], bytes[14], bytes[15],
+                ));
+            }
+            // 6to4 2002::/16 carries the IPv4 address in bits 16..47.
+            if bytes[0] == 0x20 && bytes[1] == 0x02 {
+                return IpAddr::V4(std::net::Ipv4Addr::new(
+                    bytes[2], bytes[3], bytes[4], bytes[5],
+                ));
+            }
+            ip
+        }
         _ => ip,
     }
 }
@@ -251,7 +283,8 @@ pub fn is_local_address(ip: IpAddr) -> bool {
     match normalize_ip(ip) {
         IpAddr::V4(v4) => {
             let o = v4.octets();
-            o[0] == 127
+            o[0] == 0
+                || o[0] == 127
                 || o[0] == 10
                 || (o[0] == 172 && (16..=31).contains(&o[1]))
                 || (o[0] == 192 && o[1] == 168)
@@ -261,6 +294,7 @@ pub fn is_local_address(ip: IpAddr) -> bool {
         IpAddr::V6(v6) => {
             let b = v6.octets();
             v6.is_loopback()
+                || v6.is_unspecified()
                 || (b[0] & 0xfe) == 0xfc // fc00::/7 unique local
                 || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) // fe80::/10 link-local
         }

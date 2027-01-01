@@ -375,7 +375,10 @@ fn a_deny_rule_refuses_without_offering_consent() {
         "a deny rule never reaches the prompt: {:?}",
         asked.lock().expect("asked")
     );
-    assert!(err.to_string().contains("matches no granted"), "{err}");
+    assert!(
+        err.to_string().contains("127.0.0.1 is denied by a rule"),
+        "gh #777 moved the deny-rule refusal ahead of the match-path text: {err}"
+    );
     drop(server);
 }
 
@@ -600,4 +603,58 @@ fn a_public_name_with_a_local_address_is_still_refused() {
         asked.lock().expect("asked").is_empty(),
         "public sites allowed, so no prompt"
     );
+}
+
+// Verifies: gh #777 - a deny rule beats a saved host, public sites and every
+// spelling of the host, without opening a prompt.
+#[test]
+fn a_deny_rule_beats_a_saved_host_and_every_spelling() {
+    for (index, url) in [
+        "https://docs.invalid/",
+        "https://docs.invalid./",
+        "https://docs.invalid:8443/",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let sandbox = Sandbox::new(&format!("deny-host-{index}"));
+        let mut store = sandbox.grants();
+        if index < 2 {
+            store
+                .approve_net_pattern(&sandbox.project(), "docs.invalid")
+                .expect("saved");
+        }
+        store
+            .allow_public_sites(&sandbox.project(), lca_permissions::RuleScope::Global)
+            .expect("public");
+        store
+            .add_rule(
+                &sandbox.project(),
+                lca_permissions::RuleScope::Project,
+                lca_permissions::RuleDecision::Deny,
+                "docs.invalid",
+            )
+            .expect("deny");
+        let (prompt, asked) = Recording::new(Decision::Denied);
+        let caps = sandbox.caps_on(
+            webfetch_grants(),
+            Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+            store,
+        );
+        let err = caps
+            .net_request_asking("GET", url, &[], None)
+            .expect_err("denied");
+        assert!(
+            matches!(err, CapabilityError::Permission(_)),
+            "{url}: {err}"
+        );
+        assert!(asked.lock().expect("asked").is_empty());
+        assert!(err.to_string().contains("is denied by a rule"), "{err}");
+        assert!(err.to_string().contains("docs.invalid"), "{err}");
+        assert!(
+            caps.denials().iter().any(|denial| denial.parameter.contains("docs.invalid")),
+            "the refusal is recorded: {:?}",
+            caps.denials()
+        );
+    }
 }
