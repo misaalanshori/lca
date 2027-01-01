@@ -376,3 +376,33 @@ fn login_offers_the_key_and_both_subscription_methods() {
         "the key asks for its secret"
     );
 }
+
+// Verifies: gh #732 - a revoked login leaves neither the credential nor a
+// model list behind.
+#[test]
+fn a_revoked_login_leaves_no_model_list_behind() {
+    let mock = mock_server();
+    let cap = live_cap(&mock, "revoked-list");
+    cap.credentials_set("expires", "0").expect("expired");
+    mock.fail_once("/token", 400, Some(r#"{"error":"invalid_grant"}"#));
+    let _ = anthropic::list_models(cap.as_ref());
+    assert!(credential(&cap, "session").is_none() && credential(&cap, "access").is_none());
+    assert!(credential(&cap, "model_list").is_none());
+}
+
+// Verifies: gh #732 - a refused refresh also forgets a previously cached
+// model list, not only the credential record.
+#[test]
+fn a_revoked_login_forgets_a_previously_cached_model_list() {
+    let mock = mock_server();
+    let cap = live_cap(&mock, "revoked-list-cached");
+    cap.credentials_set(
+        "model_list",
+        r#"{"at":1,"base":"https://api.anthropic.com","models":[]}"#,
+    )
+    .expect("seed list");
+    cap.credentials_set("expires", "0").expect("expired");
+    mock.fail_once("/token", 400, Some(r#"{"error":"invalid_grant"}"#));
+    let _ = anthropic::list_models(cap.as_ref());
+    assert!(credential(&cap, "model_list").is_none());
+}

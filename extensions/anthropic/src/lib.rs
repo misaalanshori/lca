@@ -433,6 +433,7 @@ fn refresh_tokens(
             if let Some(access) = purge_if_unchanged(cap, &refresh)? {
                 return Ok(access);
             }
+            models::forget_stored(cap);
             return Err(IdentityFailure(format!(
                 "token refresh failed; run /login anthropic ({})",
                 error_line(&text)

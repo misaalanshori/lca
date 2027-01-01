@@ -46,6 +46,8 @@ The thinking shape follows the model and the turn's level (gh #732). Adaptive mo
 
 A response with more than one thinking block resends **one `thinking` block per block, in order**, each with the signature that arrived with it (gh #641); a redacted block replays its opaque bytes as `redacted_thinking`, never its display marker as signed thinking. The wire kit opens a block with `thinking-start` and closes it with `thinking-signature`, both carrying the vendor's block index, so the host pairs text and signature by identity rather than by arrival order.
 
+The order of content blocks in a resent answer is checked only by the live smoke row (`an_ordinary_tool_round_drops_no_thinking`), which skips without `LCA_SMOKE_ANTHROPIC_KEY`.
+
 Two request-shape rules the API enforces, both fixed in gh #334/#335. **Cache breakpoints are three fixed anchors and never more**: the system prompt, the last tool declaration, and the final content block of the last message — whatever role that message has, so a turn ending in a tool result is covered. Anthropic caps a request at four `cache_control` breakpoints and rejects the rest with `invalid_request_error`, so the count must not scale with history length. **Thinking blocks come first**: `thinking` and `redacted_thinking` must precede every other assistant content block, so a replayed thinking turn serializes reasoning (signatures verbatim), then the merged text, then `tool_use`; anything else fails with "thinking blocks must precede all other content blocks".
 
 ## Usage reporting

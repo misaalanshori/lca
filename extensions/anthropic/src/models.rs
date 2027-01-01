@@ -504,14 +504,16 @@ fn fallback_after_failure(
         .filter(|stored| stored.base == base)
         .map(|stored| stored.models)
         .unwrap_or_else(table_models);
-    save_stored(
-        cap,
-        &StoredList {
-            at: now.saturating_sub(MODEL_LIST_TTL_SECS - MODEL_LIST_RETRY_SECS),
-            base: base.to_string(),
-            models: chosen.clone(),
-        },
-    );
+    if has_credential(cap) {
+        save_stored(
+            cap,
+            &StoredList {
+                at: now.saturating_sub(MODEL_LIST_TTL_SECS - MODEL_LIST_RETRY_SECS),
+                base: base.to_string(),
+                models: chosen.clone(),
+            },
+        );
+    }
     chosen
 }
 
