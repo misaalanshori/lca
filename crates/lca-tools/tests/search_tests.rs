@@ -217,3 +217,145 @@ async fn list_caps_entries_with_a_note() {
         result.content
     );
 }
+
+// Verifies: gh #785 - the file that reaches the match limit still renders the
+// hits it counted, and the limit note says the search was cut.
+#[tokio::test]
+async fn grep_limit_keeps_the_matches_of_the_file_that_reached_it() {
+    let ws = scratch("grep-limit");
+    std::fs::write(ws.join("a.txt"), "needle\n".repeat(150)).expect("write");
+    let mut exec = executor(&ws);
+    let result = run(
+        &mut exec,
+        &call("grep", serde_json::json!({"pattern": "needle"})),
+    )
+    .await;
+    assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
+    assert_eq!(
+        result.content.matches("a.txt:").count(),
+        100,
+        "{}",
+        result.content
+    );
+    assert!(
+        !result.content.contains("No matches"),
+        "a file with hits never reports none: {}",
+        result.content
+    );
+    assert!(
+        result.content.contains("[Match limit of 100 reached"),
+        "{}",
+        result.content
+    );
+}
+
+// Verifies: gh #785 - the match limit spills across files: the first file's
+// hits render, the next file stops at the remaining budget, and the cap is
+// named.
+#[tokio::test]
+async fn grep_limit_keeps_earlier_files_and_stops_midway_through_the_next() {
+    let ws = scratch("grep-limit-two-files");
+    std::fs::write(ws.join("a.txt"), "needle\n".repeat(60)).expect("write");
+    std::fs::write(ws.join("b.txt"), "needle\n".repeat(60)).expect("write");
+    let mut exec = executor(&ws);
+    let result = run(
+        &mut exec,
+        &call("grep", serde_json::json!({"pattern": "needle"})),
+    )
+    .await;
+    assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
+    let a = result.content.matches("a.txt:").count();
+    let b = result.content.matches("b.txt:").count();
+    assert_eq!(
+        a + b,
+        100,
+        "both files share the one 100-match budget: {}",
+        result.content
+    );
+    let mut counts = [a, b];
+    counts.sort_unstable();
+    assert_eq!(
+        counts,
+        [40, 60],
+        "the first file renders all 60 and the next stops at 40: {}",
+        result.content
+    );
+    assert!(
+        result
+            .content
+            .contains("[Match limit of 100 reached. Narrow the pattern or the path.]"),
+        "{}",
+        result.content
+    );
+}
+
+// Verifies: gh #785 - a search with exactly the limit prints no cap note, and a
+// small limit on a two-hit file still shows its one hit.
+#[tokio::test]
+async fn grep_at_exactly_the_limit_prints_no_limit_note() {
+    let ws = scratch("grep-exact-limit");
+    std::fs::write(ws.join("a.txt"), "needle\n".repeat(100)).expect("write");
+    let mut exec = executor(&ws);
+    let result = run(
+        &mut exec,
+        &call("grep", serde_json::json!({"pattern": "needle"})),
+    )
+    .await;
+    assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
+    assert_eq!(result.content.matches("a.txt:").count(), 100);
+    assert!(
+        !result.content.contains("Match limit"),
+        "exactly the limit is not over it: {}",
+        result.content
+    );
+
+    let ws = scratch("grep-small-limit");
+    std::fs::write(ws.join("a.txt"), "needle\nneedle\n").expect("write");
+    let mut exec = executor(&ws);
+    let result = run(
+        &mut exec,
+        &call("grep", serde_json::json!({"pattern": "needle", "limit": 1})),
+    )
+    .await;
+    assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
+    assert_eq!(result.content.matches("a.txt:").count(), 1);
+    assert!(
+        result.content.contains("[Match limit of 1 reached"),
+        "{}",
+        result.content
+    );
+}
+
+// Verifies: gh #785 - context lines stay for the hits rendered from the file
+// that reached the limit.
+#[tokio::test]
+async fn grep_limit_keeps_context_lines_for_the_last_file() {
+    let ws = scratch("grep-limit-context");
+    std::fs::write(
+        ws.join("a.txt"),
+        "before\nneedle one\nafter\nbefore\nneedle two\nafter\n",
+    )
+    .expect("write");
+    let mut exec = executor(&ws);
+    let result = run(
+        &mut exec,
+        &call(
+            "grep",
+            serde_json::json!({"pattern": "needle", "limit": 1, "context": 1}),
+        ),
+    )
+    .await;
+    assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
+    for line in ["a.txt-1- before", "a.txt:2: needle one", "a.txt-3- after"] {
+        assert!(
+            result.content.contains(line),
+            "context around the kept hit {line:?}: {}",
+            result.content
+        );
+    }
+    assert!(
+        result.content.contains("[Match limit of 1 reached"),
+        "{}",
+        result.content
+    );
+}

@@ -492,3 +492,7 @@ mod typed_tool_errors;
 // Gh #392: edit/write previews precede permission; a match error asks nothing.
 #[path = "392-preview-before-permission.rs"]
 mod preview_before_permission_392;
+
+// Gh #785: grep keeps the matches of the file in which it reaches the limit.
+#[path = "785-grep-limit-keeps-matches.rs"]
+mod grep_limit_keeps_matches_785;

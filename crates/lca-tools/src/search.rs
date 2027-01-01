@@ -484,7 +484,7 @@ impl ToolExecutor {
                     }
                     if match_count >= limit {
                         capped = true;
-                        break 'files;
+                        break;
                     }
                     match_count += 1;
                     hits.push(index);
@@ -505,6 +505,9 @@ impl ToolExecutor {
                             matches.push(format!("{display_path}-{}- {rendered}", lineno + 1));
                         }
                     }
+                }
+                if capped {
+                    break 'files;
                 }
             }
             Ok(Found {
