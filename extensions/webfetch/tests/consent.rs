@@ -326,7 +326,10 @@ fn a_deny_rule_outranks_the_consent_offer() {
         asked.lock().expect("asked").is_empty(),
         "a deny rule never reaches the prompt"
     );
-    assert!(err.contains("matches no granted"), "{err}");
+    assert!(
+        err.contains("127.0.0.1 is denied by a rule"),
+        "gh #777 moved the deny-rule refusal ahead of the match-path text: {err}"
+    );
     drop(server);
 }
 
