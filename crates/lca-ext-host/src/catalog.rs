@@ -61,7 +61,7 @@ pub(super) fn catalog_specs_work(inner: &Inner) -> Result<Vec<ToolSpec>, CallErr
                     return Ok(specs);
                 }
                 drop(declared);
-                crate::exclusive::enter(inner)?
+                crate::exclusive::enter(inner, "", None)?
             }
         }
     } else {
@@ -71,7 +71,7 @@ pub(super) fn catalog_specs_work(inner: &Inner) -> Result<Vec<ToolSpec>, CallErr
     let specs = instance
         .lca_ext_catalog()
         .call_get_tools(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_tool_catalog(store, instance);
     specs.iter().map(parse_catalog_spec).collect()
 }
@@ -82,7 +82,7 @@ pub(super) fn execute_catalog_work(
     call: ToolCall,
     view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
-    let _pass = crate::exclusive::enter(inner)?;
+    let _pass = crate::exclusive::enter(inner, &call.call_id, call.parent_call_id.as_deref())?;
     let (mut store, instance) = inner.checkout_tool_catalog(CallKind::Turn)?;
     store.data_mut().call_tools_view = view;
     store.data_mut().executing_call = Some(call.call_id.clone());
@@ -97,7 +97,7 @@ pub(super) fn execute_catalog_work(
     let guest_result = instance
         .lca_ext_catalog_run()
         .call_run_tool(&mut store, name, &guest_call)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_tool_catalog(store, instance);
     let mut result = map_guest_result(guest_result);
     // Gh #353: the second result crossing. A tool served through the catalog is

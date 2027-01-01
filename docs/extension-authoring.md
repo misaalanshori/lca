@@ -1801,7 +1801,7 @@ The other three keys opt in to state-preserving behaviour:
 
 - `cancel_grace_ms` (0..2000, default 0) lets a cancelled call finish for that long before it is interrupted. A blocking import still returns as soon as the turn is cancelled, so a guest that sets this key must treat that error as "stop now" and return; the instance is then kept. A guest that never returns is stopped when the grace ends, and a call that inherits a cancel at its start gets no grace. Zero keeps the 50 ms cancellation rule (NFR-29).
 - `on_crash` is `"disable"` (the default) or `"restart"`. With `"restart"`, a trap or a memory-limit failure discards the instance and reports what happened (including the MiB ceiling for an out-of-memory failure) while keeping the extension enabled; the third such failure within ten minutes disables it. Fuel exhaustion and cancellation never count as crashes. State in the old instance is gone after a crash either way.
-- `exclusive = true` (default false) runs at most one tool call of the extension at a time, so two sessions share one instance one after the other instead of each getting a fresh one. A waiting call still ends on Esc. While a call runs, the tool list is answered from the specs already declared, so the interface does not wait for a page load.
+- `exclusive = true` (default false) runs at most one tool call of the extension at a time, so two sessions share one instance one after the other instead of each getting a fresh one. A waiting call still ends on Esc. While a call runs, the tool list is answered from the specs already declared, so the interface does not wait for a page load. One of its tools cannot call another of its own tools: a nested call is refused instead of waiting for itself.
 
 ## Testing
 

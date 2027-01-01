@@ -42,7 +42,7 @@ pub(super) fn provider_models_work(
     let models = instance
         .lca_ext_provider_models()
         .call_list_models(&mut store, &pairs)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     lca_debug::wasm::event(
         "export.models.done",
         &format!(
@@ -84,7 +84,7 @@ pub(super) fn provider_stream_work(
     let created = instance
         .lca_ext_provider_completion()
         .call_stream_completion(&mut store, &wit_request)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     let stream = match created {
         Ok(stream) => stream,
         Err(detail) => {
@@ -103,7 +103,7 @@ pub(super) fn provider_stream_work(
                 .lca_ext_provider_completion()
                 .completion_stream()
                 .call_next(&mut store, stream)
-                .map_err(|err| inner.classify(err))?;
+                .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
             match next {
                 Some(event) => {
                     let event = from_wit_event(event);
@@ -149,7 +149,7 @@ pub(super) fn provider_stream_work(
             inner.checkin_provider(store, instance);
             Ok(())
         }
-        (Ok(()), Err(err)) => Err(inner.classify(err)),
+        (Ok(()), Err(err)) => Err(inner.classify(err, store.data().limits.refused())),
         (Err(call_err), _) => Err(call_err),
     }
 }
@@ -168,11 +168,11 @@ pub(super) fn identity_simple_work(
         IdentityOp::Login => instance
             .lca_ext_provider_identity()
             .call_login(&mut store)
-            .map_err(|err| inner.classify(err))?,
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?,
         IdentityOp::Logout => instance
             .lca_ext_provider_identity()
             .call_logout(&mut store)
-            .map_err(|err| inner.classify(err))?,
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?,
     };
     inner.checkin_provider(store, instance);
     Ok(from_wit_identity(outcome))
@@ -185,7 +185,7 @@ pub(super) fn identity_usage_work(
     let outcome = instance
         .lca_ext_provider_identity()
         .call_usage(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_provider(store, instance);
     Ok(match outcome {
         Ok(usage) => Ok(from_wit_identity_usage(usage)),
@@ -215,7 +215,7 @@ pub(super) fn login_options_work(
     let options = instance
         .lca_ext_provider_login()
         .call_login_options(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_provider(store, instance);
     Ok(options.into_iter().map(from_wit_login_option).collect())
 }
@@ -255,7 +255,7 @@ pub(super) fn login_submit_work(
     let result = instance
         .lca_ext_provider_login()
         .call_login_submit(&mut store, &wit_answer)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     // A `Failed` answer is the guest's healthy verdict, not a poisoned
     // guest: the instance stays cached (#103).
     inner.checkin_provider(store, instance);

@@ -61,7 +61,7 @@ pub(super) fn compact_work(
     let summary = instance
         .lca_ext_compact()
         .call_compact(&mut store, &wit_records)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     // A refusal is the guest's healthy verdict, not a poisoned guest:
     // the instance stays cached (#103).
     let summary = match summary {
@@ -218,7 +218,7 @@ pub(super) fn transform_work(
     let outcome = instance
         .lca_ext_transform()
         .call_transform(&mut store, &wit_messages)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     // A rejection is the guest's healthy verdict (FR-CTX-3), not a
     // poisoned guest: the instance stays cached (#103).
     inner.checkin_transform(store, instance);

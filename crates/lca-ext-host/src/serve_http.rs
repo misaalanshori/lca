@@ -131,7 +131,7 @@ fn serve_work(
     let outcome = instance
         .lca_ext_handler()
         .call_handle(&mut store, base_url, &wasm_request)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_serve_http(store, instance);
     match outcome {
         Ok(response) => Ok(lca_protocol::http::HttpResponse {

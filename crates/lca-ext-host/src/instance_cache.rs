@@ -137,7 +137,7 @@ macro_rules! cached_world {
             let mut store = self.build_store(kind)?;
             let instance = pre
                 .instantiate(&mut store)
-                .map_err(|err| self.classify(err))?;
+                .map_err(|err| self.classify(err, store.data().limits.refused()))?;
             Ok((store, instance))
         }
 

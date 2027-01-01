@@ -592,10 +592,6 @@ struct Inner {
     /// the host reads manifest-declared provider needs off it.
     manifest_text: String,
     limits: ExtensionLimits,
-    /// The memory-limit refusal flag shared by every store's [`MemoryGate`]
-    /// (gh #769 part 2): set when a growth is refused and read once by
-    /// `classify`.
-    memory_refused: Arc<AtomicBool>,
     /// Timestamps of restarted crashes within the ten-minute window
     /// (gh #769 part 3, FR-EXT-12).
     crashes: Mutex<Vec<std::time::Instant>>,
@@ -745,7 +741,7 @@ impl Inner {
         // "one tick past the epoch I just read".
         // Gh #769 part 2: a fresh call starts with no stale refusal from a
         // prior call on the same parked store.
-        self.memory_refused.store(false, Ordering::SeqCst);
+        store.data_mut().limits.clear();
         store.set_epoch_deadline(1);
         store.data_mut().scope = Some(scope);
         // Gh #407 §4.7: the lease this call's UI deliveries carry. Read here,
@@ -819,7 +815,7 @@ impl Inner {
             HostState {
                 wasi,
                 table: ResourceTable::new(),
-                limits: MemoryGate::new(self.limits.memory_bytes, self.memory_refused.clone()),
+                limits: MemoryGate::new(self.limits.memory_bytes),
                 logs: self.logs.clone(),
                 log_limit: self.limits.log_limit_bytes,
                 cap: self.cap.clone(),

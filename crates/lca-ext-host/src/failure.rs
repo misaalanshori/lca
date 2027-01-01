@@ -207,7 +207,7 @@ impl Inner {
     /// disabling; one naming `allocation` disabled the extension).
     /// The one live string was `Trap::AllocationTooLarge`'s message,
     /// which now matches by code with the same outcome.
-    pub(super) fn classify(&self, err: wasmtime::Error) -> CallError {
+    pub(super) fn classify(&self, err: wasmtime::Error, memory_refused: bool) -> CallError {
         // #103: every Wasmtime failure evicts the whole cache. A
         // trapped, fuel-exhausted, or epoch-interrupted guest is
         // mid-execution in an unknown state; the next call builds
@@ -216,20 +216,12 @@ impl Inner {
         lock(&self.cache).clear();
         // Gh #771: a trapped or crashe guest leaves no page request running.
         self.cap.browse_reset();
-        // Gh #769 part 2: the memory gate's refusal flag is read once, before
-        // the trap kind is inspected, so a guest that aborted after a refused
-        // growth is named as out of memory instead of as an anonymous trap.
-        let memory = self
-            .memory_refused
-            .swap(false, Ordering::SeqCst)
-            .then(|| self.memory_mib());
         use wasmtime::Trap;
         if let Some(trap) = err.downcast_ref::<Trap>() {
-            if let Some(mib) = memory {
-                return self.crashed(Some(mib), TrapClass::Unknown, trap.to_string());
-            }
-            return match trap {
-                Trap::OutOfFuel => CallError::FuelExhausted,
+            // Gh #769: fuel exhaustion and a cancel are never memory failures,
+            // even when the guest refused a growth earlier in the call.
+            match trap {
+                Trap::OutOfFuel => return CallError::FuelExhausted,
                 Trap::Interrupt => {
                     // Gh #190: the receipt for "the cancel reached a running
                     // guest". Counted here rather than at `interrupt` because a
@@ -237,8 +229,14 @@ impl Inner {
                     // nothing (the re-arm in `arm` is what makes *that* case
                     // still end cancelled, and it is a different fact).
                     self.interrupt_traps.fetch_add(1, Ordering::SeqCst);
-                    CallError::Cancelled
+                    return CallError::Cancelled;
                 }
+                _ => {}
+            }
+            if memory_refused {
+                return self.crashed(Some(self.memory_mib()), TrapClass::Unknown, trap.to_string());
+            }
+            return match trap {
                 Trap::AllocationTooLarge => self.crashed(
                     Some(self.memory_mib()),
                     TrapClass::Unknown,

@@ -2,7 +2,6 @@
 //! and the crash policy that decides disable vs restart (gh #769 parts 2-3).
 
 use super::*;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 
@@ -12,17 +11,27 @@ use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 /// like any other crash; the flag is what tells them apart.
 pub(crate) struct MemoryGate {
     inner: StoreLimits,
-    refused: Arc<AtomicBool>,
+    refused: bool,
 }
 
 impl MemoryGate {
-    /// Build the gate for one instance's byte ceiling and the extension's
-    /// shared refusal flag.
-    pub(crate) fn new(memory_bytes: usize, refused: Arc<AtomicBool>) -> MemoryGate {
+    /// Build the gate for one store's byte ceiling (gh #769: the refusal flag
+    /// lives in the store, not in the extension).
+    pub(crate) fn new(memory_bytes: usize) -> MemoryGate {
         MemoryGate {
             inner: StoreLimitsBuilder::new().memory_size(memory_bytes).build(),
-            refused,
+            refused: false,
         }
+    }
+
+    /// Whether this store refused a memory growth since the call started.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused
+    }
+
+    /// Clear the flag at the start of a call.
+    pub(crate) fn clear(&mut self) {
+        self.refused = false;
     }
 }
 
@@ -35,7 +44,7 @@ impl ResourceLimiter for MemoryGate {
     ) -> wasmtime::Result<bool> {
         let allowed = self.inner.memory_growing(current, desired, maximum)?;
         if !allowed {
-            self.refused.store(true, Ordering::SeqCst);
+            self.refused = true;
         }
         Ok(allowed)
     }

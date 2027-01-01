@@ -503,7 +503,6 @@ impl ExtHost {
                 granted_env,
                 gate: effective_limits.exclusive.then(exclusive::Gate::new),
                 limits: effective_limits,
-                memory_refused: Arc::new(AtomicBool::new(false)),
                 crashes: Mutex::new(Vec::new()),
                 enabled: Arc::new(AtomicBool::new(true)),
                 in_flight: AtomicU64::new(0),

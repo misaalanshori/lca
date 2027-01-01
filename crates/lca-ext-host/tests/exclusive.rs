@@ -185,3 +185,43 @@ fn the_tool_list_is_answered_while_a_call_runs() {
     assert!(outcome.is_err(), "the loop was interrupted");
     lister.join().expect("lister joins");
 }
+
+
+// Verifies: gh #769 - a nested call to the same exclusive extension is
+// refused instead of waiting for itself.
+#[test]
+fn a_nested_call_to_the_same_exclusive_extension_is_refused_not_awaited() {
+    let mut host = ExtHost::new(limits(), env("nested-self"));
+    let extension = Arc::new(host.load(FIXTURE, &manifest()).expect("loads"));
+    let outer = {
+        let h = extension.clone();
+        std::thread::spawn(move || run_tool(h, call("loop")))
+    };
+    wait_in_flight(&extension);
+    let (tx, rx) = mpsc::channel();
+    let h = extension.clone();
+    let nested = ToolCall {
+        call_id: "c1/1".into(),
+        parent_call_id: Some("c1".into()),
+        ..call("ok")
+    };
+    let inner = std::thread::spawn(move || {
+        let _ = tx.send(run_tool(h, nested));
+    });
+    let answer = rx.recv_timeout(Duration::from_secs(3));
+    extension.interrupt();
+    let _ = outer.join();
+    let _ = inner.join();
+    let Ok(result) = answer else {
+        panic!("the nested call was not refused in time: {answer:?}");
+    };
+    let Err(error) = result else {
+        panic!("the nested call was not refused: {result:?}");
+    };
+    assert!(
+        error.contains(
+            "this extension runs one call at a time, so one of its tools cannot call another of its own tools"
+        ),
+        "{error}"
+    );
+}

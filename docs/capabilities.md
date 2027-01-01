@@ -910,7 +910,9 @@ lower, up to the host maximums. `memory_mb` is mebibytes (1..512, default
 `on_crash` is `"disable"` (default) or `"restart"`: restart discards the
 instance and keeps the extension enabled up to three crashes in ten minutes.
 `exclusive = true` (default false) runs at most one tool call of the
-extension at a time so sessions share one instance. The table applies whether
+extension at a time so sessions share one instance. One of its tools cannot
+call another of its own tools: a nested call is refused instead of waiting
+for itself. The table applies whether
 or not the manifest declares `[capabilities]`. See the authoring guide's
 "Capabilities in practice" for the practical advice.
 

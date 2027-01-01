@@ -173,7 +173,7 @@ pub(super) fn render_editor_work(
         let answer = instance
             .lca_ext_editor()
             .call_render(&mut store, &wasm_composer)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         inner.checkin_editor_component(store, instance);
         Ok(match answer {
             Ok(nodes) => Ok(lca_protocol::WidgetTree {
@@ -218,7 +218,7 @@ pub(super) fn render_tool_card_work(
         let answer = instance
             .lca_ext_tool_card()
             .call_render(&mut store, &wasm_card)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         inner.checkin_tool_renderer(store, instance);
         Ok(match answer {
             Ok(nodes) => Ok(lca_protocol::WidgetTree {
@@ -253,7 +253,7 @@ pub(super) fn render_work(
         let tree = instance
             .lca_ext_render()
             .call_render(&mut store, to_wit_region(region))
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         inner.checkin_ui(store, instance);
         Ok(tree.map(|nodes| lca_protocol::WidgetTree {
             nodes: nodes.into_iter().map(from_wit_widget).collect(),
@@ -282,7 +282,7 @@ pub(super) fn event_work(
         let effect = instance
             .lca_ext_interaction()
             .call_handle(&mut store, to_wit_region(region), &wasm_input)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         use ui_exports::interaction::Effect;
         inner.checkin_ui(store, instance);
         Ok(match effect {

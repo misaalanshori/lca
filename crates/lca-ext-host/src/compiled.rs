@@ -224,6 +224,33 @@ mod tests {
         }
     }
 
+    // Verifies: gh #769 - a prior refused memory growth does not turn fuel
+    // exhaustion or a cancel into a memory crash.
+    #[test]
+    fn fuel_and_cancel_stay_non_crashing_after_a_refused_memory_growth() {
+        let root = scratch("memory-flag");
+        let mut host = ExtHost::new(limits(), env(&root));
+        let extension = host.load(FIXTURE, MANIFEST).expect("loads");
+        for trap in [wasmtime::Trap::OutOfFuel, wasmtime::Trap::Interrupt] {
+            let err = wasmtime::Error::new(trap);
+            let outcome = extension.inner.classify(err, true);
+            match trap {
+                wasmtime::Trap::OutOfFuel => assert!(
+                    matches!(outcome, CallError::FuelExhausted),
+                    "{outcome:?}"
+                ),
+                wasmtime::Trap::Interrupt => {
+                    assert!(matches!(outcome, CallError::Cancelled), "{outcome:?}")
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                extension.is_enabled(),
+                "{trap:?} does not disable the extension"
+            );
+        }
+    }
+
     // Verifies: FR-EXT-15, gh #770 - a saved copy loads and answers exactly like the
     // original: the same tool list and the same tool answer.
     #[test]

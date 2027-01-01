@@ -36,7 +36,7 @@ pub(crate) fn cli_run_work(inner: &Inner, argv: &[String]) -> Result<i32, CallEr
     let before_instantiate = store.get_fuel().unwrap_or(inner.limits.fuel_per_call);
     let instance = pre
         .instantiate(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     let instantiate_used =
         before_instantiate.saturating_sub(store.get_fuel().unwrap_or(inner.limits.fuel_per_call));
     let outcome = {
@@ -59,7 +59,7 @@ pub(crate) fn cli_run_work(inner: &Inner, argv: &[String]) -> Result<i32, CallEr
         Ok(Err(())) => Ok(1),
         Err(err) => match exit_code(&err) {
             Some(code) => Ok(code),
-            None => Err(inner.classify(err)),
+            None => Err(inner.classify(err, store.data().limits.refused())),
         },
     }
 }
@@ -80,7 +80,7 @@ pub(crate) fn cli_spec_work(inner: &Inner) -> Result<Option<lca_protocol::CliSpe
     let spec = instance
         .lca_ext_cli_spec()
         .call_get_spec(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_cli_spec(store, instance);
     Ok(Some(lca_protocol::CliSpec {
         name: spec.name,

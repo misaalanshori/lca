@@ -9,7 +9,7 @@ use std::time::Duration;
 /// [`Gate::try_enter`] never waits (used by spec discovery so the interface
 /// does not block behind a page load).
 pub(crate) struct Gate {
-    busy: Mutex<bool>,
+    running: Mutex<Option<String>>,
     free: Condvar,
 }
 
@@ -20,7 +20,7 @@ pub(crate) struct Pass<'a> {
 
 impl Drop for Pass<'_> {
     fn drop(&mut self) {
-        *lock(&self.gate.busy) = false;
+        *lock(&self.gate.running) = None;
         self.gate.free.notify_one();
     }
 }
@@ -29,47 +29,73 @@ impl Gate {
     /// A free gate.
     pub(crate) fn new() -> Gate {
         Gate {
-            busy: Mutex::new(false),
+            running: Mutex::new(None),
             free: Condvar::new(),
         }
     }
 
-    /// Wait for the running call. `None` when the turn is cancelled first.
-    pub(crate) fn enter(&self, cancelled: impl Fn() -> bool) -> Option<Pass<'_>> {
-        let mut busy = lock(&self.busy);
+    /// Wait for the running call, or refuse a nested call of the same
+    /// extension (gh #769: it would wait for itself). `None` when the turn is
+    /// cancelled first.
+    pub(crate) fn enter(
+        &self,
+        cancelled: impl Fn() -> bool,
+        call_id: &str,
+        parent: Option<&str>,
+    ) -> Result<Pass<'_>, CallError> {
+        let mut running = lock(&self.running);
         loop {
             if cancelled() {
-                return None;
+                return Err(CallError::Cancelled);
             }
-            if !*busy {
-                *busy = true;
-                return Some(Pass { gate: self });
+            match running.as_deref() {
+                None => {
+                    *running = Some(call_id.to_string());
+                    return Ok(Pass { gate: self });
+                }
+                Some(current) => {
+                    if let Some(parent) = parent
+                        && (parent == current || parent.starts_with(&format!("{current}/")))
+                    {
+                        return Err(CallError::InvalidArguments(
+                            "this extension runs one call at a time, so one of its tools cannot call another of its own tools"
+                                .to_string(),
+                        ));
+                    }
+                }
             }
             let (guard, _) = self
                 .free
-                .wait_timeout(busy, Duration::from_millis(50))
+                .wait_timeout(running, Duration::from_millis(50))
                 .unwrap_or_else(|poison| poison.into_inner());
-            busy = guard;
+            running = guard;
         }
     }
 
     /// Take the gate only if it is free right now.
     pub(crate) fn try_enter(&self) -> Option<Pass<'_>> {
-        let mut busy = lock(&self.busy);
-        if *busy {
+        let mut running = lock(&self.running);
+        if running.is_some() {
             return None;
         }
-        *busy = true;
+        *running = Some(String::new());
         Some(Pass { gate: self })
     }
 }
 
 /// Enter the extension's exclusive gate when it has one (gh #769 part 5).
-pub(crate) fn enter(inner: &Inner) -> Result<Option<Pass<'_>>, CallError> {
+pub(crate) fn enter<'a>(
+    inner: &'a Inner,
+    call_id: &str,
+    parent: Option<&str>,
+) -> Result<Option<Pass<'a>>, CallError> {
     match &inner.gate {
         Some(gate) => gate
-            .enter(|| inner.turn_cancel.load(Ordering::SeqCst))
-            .ok_or(CallError::Cancelled)
+            .enter(
+                || inner.turn_cancel.load(Ordering::SeqCst),
+                call_id,
+                parent,
+            )
             .map(Some),
         None => Ok(None),
     }
@@ -95,7 +121,7 @@ mod tests {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let waiter =
-            std::thread::spawn(move || other.enter(|| flag.load(Ordering::SeqCst)).is_some());
+            std::thread::spawn(move || other.enter(|| flag.load(Ordering::SeqCst), "waiter", None).is_ok());
         std::thread::sleep(Duration::from_millis(80));
         cancelled.store(true, Ordering::SeqCst);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);

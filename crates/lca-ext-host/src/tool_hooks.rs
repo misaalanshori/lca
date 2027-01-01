@@ -124,7 +124,7 @@ pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
                 if let Some(spec) = lock(&inner.declared_specs).values().next().cloned() {
                     return Ok(spec);
                 }
-                crate::exclusive::enter(inner)?
+                crate::exclusive::enter(inner, "", None)?
             }
         }
     } else {
@@ -134,7 +134,7 @@ pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
     let schema = instance
         .lca_ext_tool_schema()
         .call_get_schema(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     let parameters = serde_json::from_str(&schema.parameters)
         .unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
     inner.checkin_tool(store, instance);
@@ -258,7 +258,7 @@ pub(super) fn execute_work(
     call: ToolCall,
     view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
-    let _pass = crate::exclusive::enter(inner)?;
+    let _pass = crate::exclusive::enter(inner, &call.call_id, call.parent_call_id.as_deref())?;
     let (mut store, instance) = inner.checkout_tool(CallKind::Turn)?;
     // Gh #622: this call's `tools` surface, if the turn handed one in.
     store.data_mut().call_tools_view = view;
@@ -282,7 +282,7 @@ pub(super) fn execute_work(
     let guest_result = instance
         .lca_ext_execute()
         .call_run(&mut store, &guest_call)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     // Gh #149: the guest's status is a `tool-status` enum now, so the log line
     // prints the protocol name the four cases map to - the wire spelling, which
     // is what a reader of `LCA_LOG` already expects.
@@ -339,7 +339,7 @@ pub(super) fn command_specs_work(inner: &Inner) -> Result<Vec<DispatchCommandSpe
     let spec = instance
         .lca_ext_command_spec()
         .call_get_spec(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_command(store, instance);
     Ok(vec![DispatchCommandSpec {
         name: spec.name,
@@ -363,7 +363,7 @@ pub(super) fn autocomplete_triggers_work(inner: &Inner) -> Result<Vec<String>, C
     let prefixes = instance
         .lca_ext_autocomplete()
         .call_get_triggers(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_autocomplete_trigger(store, instance);
     for prefix in &prefixes {
         if let Err(refusal) = lca_protocol::validate_trigger(prefix) {
@@ -388,7 +388,7 @@ pub(super) fn autocomplete_query_work(
     let answer = instance
         .lca_ext_autocomplete()
         .call_query(&mut store, prefix, token)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_autocomplete_trigger(store, instance);
     Ok(match answer {
         Ok(rows) => {
@@ -434,7 +434,7 @@ pub(super) fn invoke_work(
         let effect = instance
             .lca_ext_invoke()
             .call_run(&mut store, argument)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         let _ = leaf;
         inner.checkin_command(store, instance);
         // Gh #123: the guest answers with an ordered plan; the host only
@@ -466,7 +466,7 @@ pub(super) fn invoke_argv_work(
         let effects = instance
             .lca_ext_command_argv()
             .call_invoke_argv(&mut store, args)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
         let _ = leaf;
         inner.checkin_command_argv(store, instance);
         Ok(effects.into_iter().map(to_effect_argv).collect())
@@ -542,7 +542,7 @@ pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction,
                 extras: Vec::new(),
             },
         )
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     use lca_ext_abi::host::hooks::exports::lca::ext::hook_pre_tool_use::Action;
     inner.checkin_hooks(store, instance);
     Ok(match action {
@@ -595,17 +595,17 @@ pub(super) fn observe_work(
                     extras: Vec::new(),
                 },
             )
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     } else if let Some(status) = status {
         instance
             .lca_ext_hook_post_turn_end()
             .call_on_post_turn_end(&mut store, to_wit_turn_status(status))
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     } else if let Some(reason) = attention {
         instance
             .lca_ext_hook_attention_required()
             .call_on_attention_required(&mut store, reason)
-            .map_err(|err| inner.classify(err))?;
+            .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     }
     inner.checkin_hooks(store, instance);
     Ok(())
@@ -623,7 +623,7 @@ pub(super) fn pre_turn_work(inner: &Inner, prompt: &str) -> Result<Option<String
     let answer = instance
         .lca_ext_hook_pre_turn()
         .call_on_pre_turn(&mut store, prompt)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks(store, instance);
     Ok(answer.filter(|level| !level.trim().is_empty()))
 }
@@ -633,7 +633,7 @@ pub(super) fn session_close_work(inner: &Inner) -> Result<(), CallError> {
     instance
         .lca_ext_hook_session_close()
         .call_on_session_close(&mut store)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks(store, instance);
     Ok(())
 }
@@ -650,7 +650,7 @@ pub(super) fn message_end_work(
     let out = instance
         .lca_ext_hook_message_end()
         .call_on_message_end(&mut store, role, text)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_message(store, instance);
     Ok(out.replacement)
 }
@@ -673,7 +673,7 @@ pub(super) fn tool_call_work(
     let out = instance
         .lca_ext_hook_tool_call()
         .call_on_tool_call(&mut store, &guest)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_tool_call(store, instance);
     Ok(lca_protocol::ToolCallPatch {
         arguments: out.arguments,
@@ -716,7 +716,7 @@ pub(super) fn tool_result_work(
     let out = instance
         .lca_ext_hook_tool_result()
         .call_on_tool_result(&mut store, &guest_call, &guest_result)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_tool_result(store, instance);
     Ok(lca_protocol::ToolResultPatch {
         content: out.content,
@@ -738,7 +738,7 @@ pub(super) fn stream_event_work(
     instance
         .lca_ext_hook_stream_event()
         .call_on_stream_event(&mut store, provider, model, kind, data)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_stream(store, instance);
     Ok(())
 }
@@ -759,7 +759,7 @@ pub(super) fn stream_guard_work(
     let verdict = instance
         .lca_ext_hook_stream_guard()
         .call_check_text(&mut store, tail, window_dropped)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_stream_guard(store, instance);
     use lca_ext_abi::host::hooks_stream_guard::exports::lca::ext::hook_stream_guard::Verdict as Wit;
     Ok(match verdict {
@@ -807,7 +807,7 @@ pub(super) fn turn_end_work(
     let out = instance
         .lca_ext_hook_turn_end()
         .call_on_turn_end(&mut store, summary)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_settle(store, instance);
     Ok(map_settle(out))
 }
@@ -831,7 +831,7 @@ pub(super) fn before_settle_work(
     let out = instance
         .lca_ext_hook_agent_before_settle()
         .call_on_agent_before_settle(&mut store, summary)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_settle(store, instance);
     Ok(map_settle(out))
 }
@@ -847,7 +847,7 @@ pub(super) fn before_compact_work(
     let out = instance
         .lca_ext_hook_session_before_compact()
         .call_on_session_before_compact(&mut store, reason)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     use lca_ext_abi::host::hooks_compaction::exports::lca::ext::hook_session_before_compact::CompactVerdict as WitVerdict;
     inner.checkin_hooks_compaction(store, instance);
     Ok(match out {
@@ -868,7 +868,7 @@ pub(super) fn compact_failed_work(
     instance
         .lca_ext_hook_session_compact_failed()
         .call_on_session_compact_failed(&mut store, reason, error)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_compaction(store, instance);
     Ok(())
 }
@@ -885,7 +885,7 @@ pub(super) fn cache_decision_work(
     let out = instance
         .lca_ext_hook_cache_warming()
         .call_on_cache_warming_decision(&mut store, provider, model)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_cache(store, instance);
     Ok(out.warm)
 }
@@ -901,7 +901,7 @@ pub(super) fn trust_work(
     let out = instance
         .lca_ext_hook_project_trust()
         .call_on_project_trust(&mut store, cwd)
-        .map_err(|err| inner.classify(err))?;
+        .map_err(|err| inner.classify(err, store.data().limits.refused()))?;
     inner.checkin_hooks_trust(store, instance);
     Ok((lca_protocol::TrustVote::parse(&out.trusted), out.remember))
 }
