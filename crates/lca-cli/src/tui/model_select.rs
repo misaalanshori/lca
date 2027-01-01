@@ -116,10 +116,16 @@ impl Ui {
         suffix_level: Option<String>,
     ) -> CommandEffect {
         let argument = argument.as_str();
-        let signed_in = crate::provider_ready(&self.live_name(), &self.data);
+        let active_provider = self.live_name();
+        let signed_in = crate::provider_ready(&active_provider, &self.data);
+        let live_listed = models.iter().any(|m| {
+            m.extras
+                .get("provider")
+                .is_none_or(|p| p.as_str() == active_provider.as_str())
+        });
         let resolves = crate::models::resolve_pattern(argument, &models)
             .is_ok_and(|resolved| models.iter().any(|model| model.id == resolved.id))
-            || (models.is_empty() && signed_in && !argument.trim().is_empty());
+            || (!live_listed && signed_in && !argument.trim().is_empty());
         // An empty list with an env-configured endpoint means live
         // discovery is about to happen (gh #31 review): consent first,
         // off this thread so the modal can render. The list arrives

@@ -17,6 +17,9 @@ pub(super) fn model_picker_text(
     provider: &str,
     signed_in: bool,
 ) -> String {
+    let live_listed = models
+        .iter()
+        .any(|m| m.extras.get("provider").is_none_or(|p| p == provider));
     if models.is_empty() {
         if signed_in {
             return format!(
@@ -44,6 +47,11 @@ pub(super) fn model_picker_text(
         lines.push(format!("  {}{marker}{origin}{label}", model.id));
     }
     lines.push("set one with /model <id>".to_string());
+    if !live_listed && signed_in {
+        lines.push(format!(
+            "{provider} did not list its models. Check the connection and try /model again, or name one: /model <id>"
+        ));
+    }
     lines.join("\n")
 }
 
@@ -164,25 +172,11 @@ pub(super) fn model_effect_on(
     let target = crate::models::resolve_pattern(argument, models)
         .map(|resolved| resolved.id)
         .unwrap_or_else(|_| argument.to_string());
-    // A signed-in provider with no list cannot check a name: accept it with an
-    // unknown window and say it was not checked (gh #766).
-    if models.is_empty() && signed_in {
-        if let Some(cell) = model_cell {
-            let mut current = cell.lock().unwrap_or_else(|err| err.into_inner());
-            current.id = target.clone();
-            current.window = 0;
-        }
-        if let Some(label) = label_cell {
-            *label.lock().unwrap_or_else(|err| err.into_inner()) =
-                format!("{provider_name}/{target}");
-        }
-        if let Some(backend) = backend {
-            backend.set_model(target.clone());
-        }
-        return CommandEffect::ShowWidget(format!(
-            "model for this session: {provider_name}/{target} (not checked: {provider_name} did not list its models)"
-        ));
-    }
+    let live_listed = models.iter().any(|m| {
+        m.extras
+            .get("provider")
+            .is_none_or(|p| p == active_provider)
+    });
     match models.iter().find(|model| model.id == target) {
         Some(model) => {
             if let Some(cell) = model_cell {
@@ -212,6 +206,26 @@ pub(super) fn model_effect_on(
             ))
         }
         None => {
+            // A signed-in provider whose own models were not listed cannot
+            // check a name: accept it with an unknown window and say it was
+            // not checked (gh #766).
+            if !live_listed && signed_in {
+                if let Some(cell) = model_cell {
+                    let mut current = cell.lock().unwrap_or_else(|err| err.into_inner());
+                    current.id = target.clone();
+                    current.window = 0;
+                }
+                if let Some(label) = label_cell {
+                    *label.lock().unwrap_or_else(|err| err.into_inner()) =
+                        format!("{provider_name}/{target}");
+                }
+                if let Some(backend) = backend {
+                    backend.set_model(target.clone());
+                }
+                return CommandEffect::ShowWidget(format!(
+                    "model for this session: {provider_name}/{target} (not checked: {provider_name} did not list its models)"
+                ));
+            }
             let offered: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
             CommandEffect::ShowWidget(format!(
                 "no model named `{argument}` for {provider_name}; offered: {}",
@@ -305,5 +319,52 @@ mod tests {
             assert!(text.contains("no model named `missing`"), "{text}");
             assert!(text.contains("listed"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_name_is_accepted_when_only_another_provider_listed_models() {
+        let mut other = lca_protocol::ModelInfo {
+            id: "claude-opus-5-6".into(),
+            name: "Claude Opus 5.6".into(),
+            context_window: 1_000_000,
+            max_tokens: 0,
+            extras: Default::default(),
+        };
+        other.extras.insert("provider".into(), "anthropic".into());
+        let cell = Arc::new(Mutex::new(ModelChoice {
+            id: "old".into(),
+            window: 9,
+        }));
+        let effect = model_effect_on(
+            &[other],
+            "openrouter",
+            "openrouter",
+            "vendor/new-model",
+            Some(&cell),
+            None,
+            None,
+            true,
+        );
+        let CommandEffect::ShowWidget(text) = effect else {
+            panic!("text")
+        };
+        assert!(text.contains("did not list its models"), "{text}");
+        assert_eq!(cell.lock().expect("cell").id, "vendor/new-model");
+    }
+
+    #[test]
+    fn a_picker_with_only_another_providers_models_says_so_as_the_last_line() {
+        let mut other = lca_protocol::ModelInfo {
+            id: "claude-opus-5-6".into(),
+            name: "Claude Opus 5.6".into(),
+            context_window: 1_000_000,
+            max_tokens: 0,
+            extras: Default::default(),
+        };
+        other.extras.insert("provider".into(), "anthropic".into());
+        let text = model_picker_text(&[other], "", "openrouter", true);
+        let last = text.lines().last().expect("picker has lines");
+        assert!(last.contains("did not list its models"), "{text}");
+        assert!(text.contains("claude-opus-5-6"), "{text}");
     }
 }
