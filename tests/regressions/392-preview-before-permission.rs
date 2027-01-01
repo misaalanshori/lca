@@ -124,10 +124,10 @@ async fn a_text_that_is_not_found_gives_the_red_header_and_no_question() {
         "notfound",
         one_call_provider(
             "edit",
-            serde_json::json!({"path": "a.txt", "edits": [{"oldText": "missing", "newText": "x"}]}),
+            serde_json::json!({"path": "../outside.txt", "edits": [{"oldText": "missing", "newText": "x"}]}),
         ),
     );
-    std::fs::write(f.project.join("a.txt"), "alpha\n").expect("write");
+    std::fs::write(f.root.join("outside.txt"), "alpha\n").expect("write");
     let mut prompt = ScriptedPrompt {
         answer: Decision::Once,
         asked: 0,

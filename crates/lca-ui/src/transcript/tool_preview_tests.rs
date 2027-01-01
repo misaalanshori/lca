@@ -100,8 +100,15 @@ fn a_500_line_write_in_50_pieces_shows_10_lines_and_the_count() {
         "the last ten lines are shown:\n{rows}"
     );
     assert!(
-        !rows.contains("line 400\n"),
+        !rows.lines().any(|row| row.trim() == "line 400"),
         "earlier lines are folded away:\n{rows}"
+    );
+    assert_eq!(
+        rows.lines()
+            .filter(|row| row.trim().starts_with("line "))
+            .count(),
+        10,
+        "exactly the last ten content lines are shown:\n{rows}"
     );
 }
 
