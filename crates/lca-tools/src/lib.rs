@@ -365,6 +365,7 @@ impl ToolExecutor {
     /// The spill path rides the structured fields (gh #40), so the
     /// `--json` envelope and the session record name the file instead of
     /// burying it in prose.
+    #[allow(clippy::too_many_arguments)] // one explicit count beside the spill's existing fields.
     fn spilled(
         &self,
         call_id: &str,
