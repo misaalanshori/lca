@@ -198,9 +198,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # A shard is `ceil(mutants / MUTATION_SHARD_TARGET)` at ~7.4 s per mutant
-    # (measured; see the testing plan), i.e. ~110 minutes for the default 900 -
-    # and a job killed by its own ceiling reports nothing, which is why the
-    # shard count exists instead of one job per crate.
+    # on the 4-core box at 4 jobs, and slower on the 2-job runner; the 800-
+    # mutant `lca-ui` shards took 114-163 minutes there, so the default 600
+    # keeps a shard under the 180-minute ceiling. A job killed by its own
+    # ceiling reports nothing, which is why the shard count exists.
     timeout-minutes: 180
     strategy:
       # Every shard's result matters: one crate's survivors must not hide
@@ -233,9 +234,12 @@ jobs:
           status=0
           # A mutant can turn a loop into one that eats all memory. Inside this
           # scope the kernel stops that test; without it the runner itself died
-          # and the part left no report.
+          # and the part left no report. OOMPolicy=continue is what keeps the
+          # scope (and cargo-mutants) alive after that kill: the default stop
+          # policy SIGTERMed the whole shard, exit 143, with no summary.
           sudo --preserve-env systemd-run --scope --quiet \
             --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=12G -p MemorySwapMax=0 \
+            -p OOMPolicy=continue \
             env "PATH=$PATH" "HOME=$HOME" \
             bash scripts/mutants.sh baseline ${{ matrix.package }} \
             --shard ${{ matrix.shard }}/${{ matrix.shards }} 2>&1 | tee "$log" \

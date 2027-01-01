@@ -354,6 +354,24 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
     );
 }
 
+// Verifies: gh #754 - **a runaway-memory mutant stops one test, not the
+// shard.** The sweep's memory-capped scope must keep running after the kernel
+// kills the test; the default stop policy sent SIGTERM to cargo-mutants and
+// every worker, so the shard exited 143 with no report.
+#[test]
+fn the_sweep_scope_keeps_running_after_an_oom_kill() {
+    let workflow = read(".github/workflows/mutation.yml");
+    let sweep = job(&workflow, "sweep");
+    assert!(
+        sweep.contains("MemoryMax=12G"),
+        "the sweep scope caps memory so one mutant cannot kill the runner: {sweep}"
+    );
+    assert!(
+        sweep.contains("-p OOMPolicy=continue"),
+        "an OOM kill in the scope must not stop cargo-mutants or the shard: {sweep}"
+    );
+}
+
 #[cfg(unix)]
 /// Run `scripts/mutation-matrix.sh` with the stub answering `--list`.
 fn matrix(scratch: &Scratch, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
@@ -465,6 +483,25 @@ fn the_sweep_matrix_shards_a_big_crate_and_keeps_a_small_one_whole() {
         Some(2),
         "a zero shard target is a usage error: {stderr}"
     );
+}
+
+// Verifies: gh #754 - **the default shard target fits the 180-minute job
+// ceiling.** The ~800-mutant shards took up to 163 minutes on the 2-job runner;
+// a 601-mutant list must therefore split into two rather than one job.
+#[test]
+#[cfg(unix)]
+fn the_default_shard_target_keeps_a_shard_at_most_600_mutants() {
+    let scratch = Scratch::new("default-target");
+    let (code, stdout, stderr) = matrix(&scratch, &[("STUB_LIST", "601"), ("MUTATION_TIERS", "3")]);
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|err| panic!("{err}: {stdout}"));
+    for entry in &entries {
+        assert_eq!(
+            entry["shards"], 2,
+            "601 mutants split over the default target: {entry}"
+        );
+    }
 }
 
 // Verifies: gh #416 - **a shard travels to the tool, and a malformed one is

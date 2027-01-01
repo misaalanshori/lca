@@ -14,16 +14,18 @@
 #   [{"tier":2,"package":"lca-provider","shard":0,"shards":1}, ...]
 #
 # Measured on this tree (2026-11-30, 4-core box, 4 jobs): ~7.4 s per mutant for
-# `lca-provider` (54 mutants in 398 s), so the default 900-mutant shard is
-# ~110 minutes - under the workflow's 180-minute ceiling with room for the
-# crate's own cold build.
+# `lca-provider` (54 mutants in 398 s). The GitHub runner runs the script's
+# default 2 jobs and is slower: the ~800-mutant `lca-ui` shards took 114-163
+# minutes there on 2027-01-01, and one hit the 180-minute ceiling. So the
+# default 600-mutant shard is ~85-122 minutes on that runner, under the
+# ceiling with room for the crate's cold build and its slow mutants.
 #
 # Verifies: docs/testing-plan.md section 13, gh #416.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly TARGET="${MUTATION_SHARD_TARGET:-900}"
+readonly TARGET="${MUTATION_SHARD_TARGET:-600}"
 readonly TIERS="${MUTATION_TIERS:-2 3}"
 
 mutants_bin="${MUTANTS_BIN:-}"
