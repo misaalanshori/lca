@@ -504,8 +504,13 @@ fn a_powershell_encoded_command_reviews_inside_a_trusted_folder() {
     }
     // The script-file form stays folder-trustable, like `python3 script.py`: the
     // folder's own code is what folder trust trusts. (An outside script still
-    // fails the path check.)
+    // fails the path check.) Gh #790 requires `-File`; a positional word asks.
     assert!(workspace_scoped(
+        "pwsh -File scripts/build.ps1",
+        &project,
+        &project
+    ));
+    assert!(!workspace_scoped(
         "pwsh scripts/build.ps1",
         &project,
         &project

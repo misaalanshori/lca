@@ -516,3 +516,7 @@ mod later_commands_follow_cd_788;
 // Gh #789: PowerShell and cmd path spellings cannot hide an outside path.
 #[path = "789-windows-path-spellings.rs"]
 mod windows_path_spellings_789;
+
+// Gh #790: second spellings of refused forms review.
+#[path = "790-second-spellings-review.rs"]
+mod second_spellings_review_790;

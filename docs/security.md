@@ -201,13 +201,22 @@ and refuses anything it cannot read. Three lists are visible to you:
   worktree, write-tree. Any other subcommand (including `push`, `fetch`, `ls-remote`, and
   aliases) asks; `rebase --exec`/`-x`, `grep --open-files-in-pager`/`-O`,
   `archive --exec`/`--remote`, `apply`/`am --unsafe-paths` and `bisect run` ask.
-- **Package runners**: `cargo`, `pip`, `pip3`, `uv`, `go` and the npm family approve their
-  ordinary local verbs; install/publish/global-style verbs ask even behind an option or
-  `cargo +nightly`. `npx`, `pipx`, `bunx`, `pnpx`, `uvx`, `npm x`, `npm create`,
-  `yarn create`, `pnpm dlx` and `go run pkg@latest` ask.
+- **Package runners**: `cargo`, `pip` (including `pip3.12`), `uv`, `go` and the npm family
+  approve their ordinary local verbs; install/publish/global-style verbs ask even behind an
+  option or `cargo +nightly`. The npm family approves only `run`, `run-script`, `test`, `t`,
+  `start`, `stop`, `ls`, `list`, `outdated`, `why`, `view`, `version` without an operand,
+  `--version` and `-v`; everything else (`ci`, `in`, `it`, `exe`, install and global forms)
+  asks. `npx`, `pipx`, `bunx`, `pnpx`, `uvx`, `npm x`, `npm create`, `yarn create`,
+  `pnpm dlx` and `go run pkg@latest` ask.
 
 From now on `npx`, `pipx`, `watch`, `strace`, unlisted variables, unlisted git subcommands,
-and `if`/`for` lines ask rather than run silently. The analyzer still trusts an unknown
+and `if`/`for` lines ask rather than run silently. Second spellings ask too (gh #790):
+`.`, `jobs` and `compgen`; interpreter single-dash letter groups carrying an eval flag
+(`python3 -uc`, `perl -ne`, `ruby -ne`) with value-taking letters stopping the scan; a
+language runtime or `awk` with no script operand or a `-`/`/dev/stdin` script; PowerShell
+unless it runs a workspace script with `-File` (`-Version` alone stays allowed); shortened
+`tar` program-valued flags; every `sed -e` script and `e` after a blank or `!`; and
+`awk -e`, `--source`, `-f -` or `-f /dev/stdin` even after an earlier `-f`. The analyzer still trusts an unknown
 ordinary program in a trusted folder (the folder's own tools). See ADR-0039's 2026-12-25
 addendum for the full lexer and wrapper tables.
 

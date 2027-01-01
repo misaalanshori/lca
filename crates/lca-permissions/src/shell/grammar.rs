@@ -12,7 +12,7 @@
 //! Split from `shell.rs` when the additions took it past 1,200 lines. The
 //! rules, their comments, and their guards are unchanged.
 
-use super::basename;
+use super::{basename, is_flag, is_version_or_help};
 
 /// Programs that take a **program as a positional argument** rather than behind
 /// an eval flag (gh #365): the same class gh #347 closed for `python3 -c`, on
@@ -54,27 +54,62 @@ pub(super) fn positional_program_text(program: &str, args: &[String]) -> bool {
     if !PROGRAM_TEXT_PROGRAMS.contains(&program) {
         return false;
     }
-    // `-f file` / `--file=file`: the program is a file, so the folder-trust
-    // contract applies and the ordinary path check decides.
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == PROGRAM_FILE_FLAG || arg.starts_with("--file=") {
-            return false;
+    if is_version_or_help(args) {
+        return false;
+    }
+    let mut program_in_file = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-e" || arg == "--source" || arg.starts_with("--source=") {
+            return true;
+        }
+        if arg == PROGRAM_FILE_FLAG {
+            let Some(value) = args.get(i + 1) else {
+                return true;
+            };
+            if value == "-" || value == "/dev/stdin" {
+                return true;
+            }
+            program_in_file = true;
+            i += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--file=") {
+            if value == "-" || value == "/dev/stdin" {
+                return true;
+            }
+            program_in_file = true;
+            i += 1;
+            continue;
+        }
+        if arg == "--file" {
+            let Some(value) = args.get(i + 1) else {
+                return true;
+            };
+            if value == "-" || value == "/dev/stdin" {
+                return true;
+            }
+            program_in_file = true;
+            i += 2;
+            continue;
         }
         // `-v name=value` (and `--assign=…`) take the value with them; skip the
         // pair so the assignment's value is never mistaken for the program.
         if matches!(arg.as_str(), "-v" | "--assign") {
-            let _ = iter.next();
+            i += 2;
             continue;
         }
         if arg.starts_with('-') {
+            i += 1;
             continue;
         }
-        // The first free-standing argument is the program text.
-        return true;
+        if !program_in_file {
+            return true;
+        }
+        i += 1;
     }
-    // No program argument at all (`awk` reading from stdin): nothing proven.
-    true
+    !program_in_file
 }
 
 /// Whether a `sed` invocation's script runs a shell command through the `e`
@@ -97,30 +132,44 @@ pub(super) fn positional_program_text(program: &str, args: &[String]) -> bool {
 /// A `sed -f script` script may also contain `e`, but that file is the folder's
 /// own code (the trust contract), so it is not treated as file-less.
 pub(super) fn sed_script_executes(args: &[String]) -> bool {
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        // `-f file` / `--file=file`: the script is a file in the folder.
-        if arg == PROGRAM_FILE_FLAG || arg.starts_with("--file=") {
-            return false;
-        }
-        // `-e script` / `--expression=script`: the script follows.
-        let script = if arg == "-e" || arg == "--expression" {
-            match iter.next() {
-                Some(script) => script.as_str(),
-                None => return true,
+    let mut explicit = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        i += 1;
+        if arg == PROGRAM_FILE_FLAG || arg == "--file" {
+            explicit = true;
+            if i < args.len() {
+                i += 1;
             }
+            continue;
+        }
+        if arg.starts_with("--file=") {
+            explicit = true;
+            continue;
+        }
+        let script = if arg == "-e" || arg == "--expression" {
+            explicit = true;
+            let Some(script) = args.get(i) else {
+                return true;
+            };
+            i += 1;
+            script.as_str()
         } else if let Some(rest) = arg.strip_prefix("--expression=") {
+            explicit = true;
             rest
         } else if let Some(rest) = arg.strip_prefix("-e") {
-            // `-e's/x/y/e'`, glued.
+            explicit = true;
             rest
-        } else if arg.starts_with('-') {
+        } else if arg.starts_with('-') || explicit {
             continue;
         } else {
-            // The first free-standing argument is the script.
+            explicit = true;
             arg.as_str()
         };
-        return s_command_executes(script);
+        if s_command_executes(script) {
+            return true;
+        }
     }
     false
 }
@@ -136,12 +185,7 @@ fn s_command_executes(script: &str) -> bool {
             // `$e id`). A `/`-addressed `e` (`/x/e`) is not distinguished from
             // a replacement that starts with `e`, so it is not listed here;
             // the substitution scan above catches the common spellings.
-            'e' if i == 0
-                || matches!(bytes[i - 1], ';' | '\n' | '}' | '$')
-                || bytes[i - 1].is_ascii_digit() =>
-            {
-                return true;
-            }
+            'e' if standalone_e_command(&bytes, i) => return true,
             // An `s` command: `s<delim>pattern<delim>replacement<delim>flags`.
             //
             // Every `s` is examined, not just one at a command start: an `s`
@@ -182,6 +226,16 @@ fn s_command_executes(script: &str) -> bool {
         i += 1;
     }
     false
+}
+
+/// Whether the `e` at `i` is a standalone sed command, skipping blanks and
+/// `!` between its address and the command letter (gh #790).
+fn standalone_e_command(bytes: &[char], i: usize) -> bool {
+    let mut j = i;
+    while j > 0 && matches!(bytes[j - 1], ' ' | '\t' | '!') {
+        j -= 1;
+    }
+    j == 0 || matches!(bytes[j - 1], ';' | '\n' | '}' | '$') || bytes[j - 1].is_ascii_digit()
 }
 
 #[cfg(test)]
@@ -533,25 +587,25 @@ fn editor_command_flag(args: &[String]) -> bool {
 /// is why this scans characters: `-I` can appear after other short flags.
 fn tar_program_flag(args: &[String]) -> bool {
     for (index, arg) in args.iter().enumerate() {
-        // The long spellings, `=`-attached or detached.
-        if TAR_PROGRAM_FLAGS
-            .iter()
-            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
-        {
+        // The long spellings, `=`-attached or detached, including tar's
+        // shortened long options.
+        if TAR_PROGRAM_FLAGS.iter().any(|flag| is_flag(arg, flag)) {
             return true;
         }
         // `--checkpoint-action=exec=CMDLINE`: only the `exec=` action runs a
         // program. `echo=`, `ttyout=`, `dot`, `sleep=` do not.
-        if let Some(action) = arg.strip_prefix("--checkpoint-action=") {
-            if action.starts_with("exec=") {
-                return true;
-            }
-        } else if arg == "--checkpoint-action" {
-            // Detached: the action is the next token.
-            if let Some(next) = args.get(index + 1)
-                && next.starts_with("exec=")
-            {
-                return true;
+        if is_flag(arg, "--checkpoint-action") {
+            if let Some((_, action)) = arg.split_once('=') {
+                if action.starts_with("exec=") {
+                    return true;
+                }
+            } else if arg.split_once('=').is_none() {
+                // Detached: the action is the next token.
+                if let Some(next) = args.get(index + 1)
+                    && next.starts_with("exec=")
+                {
+                    return true;
+                }
             }
         }
         // A short-flag cluster: `-I` and `-F` are the program-valued short

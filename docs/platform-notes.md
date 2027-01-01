@@ -486,7 +486,9 @@ What is **not** modelled, and will not be by a lexical analyzer:
 - **PowerShell's grammar.** `$(...)` is caught by the existing `$` guard, but
   `Invoke-Expression` on a string built from parts, splatting (`@args`), and `& $cmd`
   indirection are not names in any table. Inline code is refused (`-c`, `-command`, their
-  abbreviations, `-EncodedCommand`); a script *file* in the workspace is trusted the way
+  abbreviations, `-EncodedCommand`, and the short `-e`/`-ec`); since gh #790 PowerShell is
+  approved only when it runs a workspace script with `-File` (or a prefix of it), and
+  `-Version` alone stays allowed. A script *file* in the workspace is trusted the way
   `python3 script.py` is, because folder trust is trust in the folder's own code.
 - **`cmd`'s own parsing.** `for /f` over command output, `call :label`, and substring forms
   (`%VAR:~0,3%`) are covered only in that they carry a `%`.

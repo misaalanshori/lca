@@ -89,6 +89,9 @@ const DENY_PROGRAMS: &[&str] = &[
     "command",
     "builtin",
     "source",
+    ".",
+    "jobs",
+    "compgen",
     "chdir",
     "sl",
     "set-location",
@@ -639,7 +642,10 @@ fn segment_ok(
     if reading == Reading::Cmd && name == "set" && args.iter().any(|arg| arg.contains('=')) {
         return false;
     }
-    if interpreter_inline_eval(&name, args) {
+    if is_powershell(&name) && !powershell_file_only(args, folders, workspace, windows) {
+        return false;
+    }
+    if interpreter_inline_eval(&name, args) || interpreter_script_missing(&name, args) {
         return false;
     }
     if positional_program_text(&name, args) {
@@ -809,6 +815,7 @@ fn interpreter_inline_eval(program: &str, args: &[String]) -> bool {
     };
     args.iter().any(|token| {
         flags.iter().any(|flag| eval_flag_matches(token, flag))
+            || interpreter_flag_group(name, token)
             // Gh #630: PowerShell binds an *unambiguous prefix* of a parameter
             // name, so the long spellings in the table are not the only ones -
             // `-enc`, `-enco`, `-encoded` all bind `-EncodedCommand`, and
@@ -818,6 +825,167 @@ fn interpreter_inline_eval(program: &str, args: &[String]) -> bool {
             // ambiguous enough that PowerShell itself refuses it.
             || (is_powershell(name) && powershell_binds_a_prefix(token))
     })
+}
+
+/// Whether a single-dash letter group on a language runtime contains an
+/// eval letter before any letter that takes a value (gh #790).
+fn interpreter_flag_group(program: &str, token: &str) -> bool {
+    let Some((eval, value)) = interpreter_group_spec(program) else {
+        return false;
+    };
+    let Some(group) = token.strip_prefix('-') else {
+        return false;
+    };
+    if group.is_empty() || group.starts_with('-') {
+        return false;
+    }
+    for ch in group.chars() {
+        if value.contains(&ch) {
+            return false;
+        }
+        if eval.contains(&ch) {
+            return true;
+        }
+        if !ch.is_ascii_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+fn interpreter_group_spec(program: &str) -> Option<(&'static [char], &'static [char])> {
+    if interpreter_name_matches(program, "python") || interpreter_name_matches(program, "pypy") {
+        Some((&['c'], &['W', 'X', 'm']))
+    } else if interpreter_name_matches(program, "perl") {
+        Some((&['e', 'E'], &['I', 'M', 'm']))
+    } else if interpreter_name_matches(program, "ruby") {
+        Some((&['e'], &['I', 'r']))
+    } else if interpreter_name_matches(program, "php") {
+        Some((&['r'], &[]))
+    } else if interpreter_name_matches(program, "lua") {
+        Some((&['e'], &[]))
+    } else if interpreter_name_matches(program, "node") || program == "nodejs" {
+        Some((&['e', 'p'], &[]))
+    } else {
+        None
+    }
+}
+
+/// Whether an interpreter has no script operand, or reads it from stdin
+/// (gh #790). `--version`, `-V`, `-v` and `--help` alone stay allowed.
+fn interpreter_script_missing(program: &str, args: &[String]) -> bool {
+    let Some(value_taking) = interpreter_value_taking(program) else {
+        return false;
+    };
+    if is_version_or_help(args) {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            return match args.get(i + 1) {
+                None => true,
+                Some(script) => is_stdin_script(script),
+            };
+        }
+        if arg == "-" {
+            return true;
+        }
+        if let Some(rest) = arg.strip_prefix('-') {
+            if rest.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            let chars: Vec<char> = rest.chars().collect();
+            let mut consumes_next = false;
+            for (index, ch) in chars.iter().enumerate() {
+                if value_taking.contains(ch) {
+                    consumes_next = index + 1 == chars.len();
+                    break;
+                }
+            }
+            i += if consumes_next { 2 } else { 1 };
+            continue;
+        }
+        return is_stdin_script(arg);
+    }
+    true
+}
+
+fn interpreter_value_taking(program: &str) -> Option<&'static [char]> {
+    if interpreter_name_matches(program, "python") || interpreter_name_matches(program, "pypy") {
+        Some(&['W', 'X', 'm'])
+    } else if interpreter_name_matches(program, "perl") {
+        Some(&['I', 'M', 'm'])
+    } else if interpreter_name_matches(program, "ruby") {
+        Some(&['I', 'r'])
+    } else if interpreter_name_matches(program, "php")
+        || interpreter_name_matches(program, "lua")
+        || interpreter_name_matches(program, "node")
+        || program == "nodejs"
+    {
+        Some(&[])
+    } else {
+        None
+    }
+}
+
+fn is_stdin_script(script: &str) -> bool {
+    script == "-" || script == "/dev/stdin"
+}
+
+/// Whether `args` are exactly one version or help flag (gh #790).
+pub(super) fn is_version_or_help(args: &[String]) -> bool {
+    args.len() == 1
+        && matches!(
+            args[0].to_ascii_lowercase().as_str(),
+            "--version" | "-v" | "--help"
+        )
+}
+
+/// PowerShell only runs a workspace script file (`-File`); code flags and a
+/// positional command ask, while `-Version` alone stays allowed (gh #790).
+fn powershell_file_only(
+    args: &[String],
+    folders: &[PathBuf],
+    workspace: &Path,
+    windows: bool,
+) -> bool {
+    if args.len() == 1 && args[0].eq_ignore_ascii_case("-version") {
+        return true;
+    }
+    let mut i = 0usize;
+    let mut file = None;
+    while i < args.len() {
+        let arg = &args[i];
+        let lower = arg.to_ascii_lowercase();
+        if matches!(lower.as_str(), "-e" | "-ec") || powershell_binds_a_prefix(arg) {
+            return false;
+        }
+        if is_powershell_file_flag(&lower) {
+            let Some(path) = args.get(i + 1) else {
+                return false;
+            };
+            file = Some(path.as_str());
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    let Some(path) = file else {
+        return false;
+    };
+    if path.starts_with('-') {
+        return false;
+    }
+    folders
+        .iter()
+        .all(|folder| path_word_ok(path, folder, workspace, windows))
+}
+
+fn is_powershell_file_flag(lower: &str) -> bool {
+    lower.starts_with("-f") && "-file".starts_with(lower)
 }
 
 /// Whether this table entry is one of the PowerShell hosts.
@@ -908,25 +1076,50 @@ fn is_package_mutation(program: &str, args: &[String]) -> bool {
         // as the `-g`/`--global` flags - found by gh #415: the flag spelling
         // was covered and the verb spelling was not, so `yarn global add`
         // auto-approved.
-        "npm" | "pnpm" | "yarn" | "bun" => {
-            let joined: Vec<&str> = args.iter().map(String::as_str).collect();
-            verb_is(
-                args,
-                &[
-                    "install", "i", "add", "publish", "exec", "dlx", "global", "x", "create",
-                ],
-            ) || (verb_is(args, &["init"])
-                && args.iter().filter(|arg| !arg.starts_with('-')).count() > 1)
-                || joined.contains(&"-g")
-                || joined.contains(&"--global")
-        }
-        "pip" | "pip3" => verb_is(args, &["install"]),
+        "npm" | "pnpm" | "yarn" | "bun" => npm_family_mutation(args),
+        _ if interpreter_name_matches(program, "pip") => verb_is(args, &["install"]),
         "go" => verb_is(args, &["install", "get"]) || args.iter().any(|arg| arg.contains('@')),
         "uv" => verb_is(args, &["tool", "pip"]),
         "apt" | "apt-get" | "dnf" | "yum" | "pacman" | "zypper" | "apk" | "brew" | "snap"
         | "nix" => true,
         _ => false,
     }
+}
+
+/// The npm-family verbs that stay scoped; everything else asks (gh #790).
+const NPM_ALLOWED_VERBS: &[&str] = &[
+    "run",
+    "run-script",
+    "test",
+    "t",
+    "start",
+    "stop",
+    "ls",
+    "list",
+    "outdated",
+    "why",
+    "view",
+    "version",
+];
+
+fn npm_family_mutation(args: &[String]) -> bool {
+    let joined: Vec<&str> = args.iter().map(String::as_str).collect();
+    if joined.contains(&"-g") || joined.contains(&"--global") {
+        return true;
+    }
+    let Some(first) = args.first() else {
+        return true;
+    };
+    if args.len() == 1 && matches!(first.as_str(), "-v" | "--version") {
+        return false;
+    }
+    if first.starts_with('-') || !NPM_ALLOWED_VERBS.contains(&first.as_str()) {
+        return true;
+    }
+    if first == "version" && args[1..].iter().any(|arg| !arg.starts_with('-')) {
+        return true;
+    }
+    false
 }
 
 /// Whether `token` is a shell assignment (`NAME=value`).
