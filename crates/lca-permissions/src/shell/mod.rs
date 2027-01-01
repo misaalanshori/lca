@@ -31,7 +31,7 @@
 //! rlib. Nothing here widened: the helpers a sibling now calls are `pub(super)`,
 //! which is exactly the reach they had as private items in one file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod grammar;
 mod paths;
@@ -88,7 +88,12 @@ const DENY_PROGRAMS: &[&str] = &[
     "setsid",
     "command",
     "builtin",
-    "source", // system / disk
+    "source",
+    "chdir",
+    "sl",
+    "set-location",
+    "push-location",
+    "pop-location", // system / disk
     "dd",
     "mkfs",
     "mkfs.ext4",
@@ -476,8 +481,9 @@ pub fn workspace_scoped_with(
         if commands.is_empty() {
             return false;
         }
+        let mut folders = vec![cwd.clone()];
         for simple in &commands {
-            if !segment_ok(simple, &cwd, &workspace, *reading, windows) {
+            if !segment_ok(simple, &mut folders, &workspace, *reading, windows) {
                 return false;
             }
         }
@@ -542,19 +548,21 @@ fn path_word_ok(word: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool
     }
 }
 
-/// One simple command is workspace-scoped.
+/// One simple command is workspace-scoped in every folder it can run in.
 fn segment_ok(
     command: &Simple,
-    cwd: &Path,
+    folders: &mut Vec<PathBuf>,
     workspace: &Path,
     reading: Reading,
     windows: bool,
 ) -> bool {
-    for redirect in &command.redirects {
-        if let Some(target) = redirection_target(redirect)
-            && !path_ok(target, cwd, workspace, windows)
-        {
-            return false;
+    for folder in folders.iter() {
+        for redirect in &command.redirects {
+            if let Some(target) = redirection_target(redirect)
+                && !path_ok(target, folder, workspace, windows)
+            {
+                return false;
+            }
         }
     }
     if command.words.is_empty() {
@@ -570,13 +578,26 @@ fn segment_ok(
     {
         return false;
     }
-    let program_ok = |word: &str| path_word_ok(word, cwd, workspace, windows);
+    let program_ok = |word: &str| {
+        folders
+            .iter()
+            .all(|folder| path_word_ok(word, folder, workspace, windows))
+    };
     let Some(words) = real_command(&command.words, &program_ok) else {
         return false;
     };
     let Some(program) = words.first() else {
         return false;
     };
+    let lower_program = program.to_ascii_lowercase();
+    if lower_program.starts_with("cd")
+        && lower_program
+            .chars()
+            .nth(2)
+            .is_some_and(|c| matches!(c, '\\' | '/' | '.' | '~'))
+    {
+        return false;
+    }
     let name = basename(program);
     if DENY_PROGRAMS.contains(&name.as_str()) {
         return false;
@@ -636,14 +657,28 @@ fn segment_ok(
     }
     if name == "cd" {
         // The `cd <project> && …` idiom is everywhere, so allow a `cd` whose
-        // target resolves inside the workspace. Later relative paths resolve
-        // against the original cwd, which is conservative: it can over-review,
-        // never over-allow (a path that would be inside only relative to the
-        // new, deeper cwd is refused).
-        return match args.first() {
-            Some(target) if !target.starts_with('-') => path_ok(target, cwd, workspace, windows),
-            _ => false,
+        // target resolves inside the workspace. Every later command is checked
+        // in every folder the line can be in: the old folders stay because the
+        // `cd` can fail, and each passing target adds a new possibility.
+        let Some(target) = args.first() else {
+            return false;
         };
+        if target.starts_with('-') {
+            return false;
+        }
+        let mut next = Vec::new();
+        for folder in folders.iter() {
+            if !path_ok(target, folder, workspace, windows) {
+                return false;
+            }
+            next.push(crate::scope::canonicalize_deepest(&folder.join(target)));
+        }
+        for folder in next {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        return folders.len() <= 8;
     }
     if name == "pushd" || name == "popd" {
         return false;
@@ -656,7 +691,10 @@ fn segment_ok(
     }
     for token in args {
         for candidate in path_candidates(&name, token) {
-            if !path_word_ok(&candidate, cwd, workspace, windows) {
+            if !folders
+                .iter()
+                .all(|folder| path_word_ok(&candidate, folder, workspace, windows))
+            {
                 return false;
             }
         }

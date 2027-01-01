@@ -508,3 +508,7 @@ mod acp_offers_mcp_tools_786;
 // Gh #787: a blank other than space, tab and newline makes the shell check ask.
 #[path = "787-blanks-the-shell-does-not-know.rs"]
 mod blanks_the_shell_does_not_know_787;
+
+// Gh #788: later commands are checked in every folder a cd can reach.
+#[path = "788-later-commands-follow-cd.rs"]
+mod later_commands_follow_cd_788;

@@ -540,3 +540,15 @@ true unless it is space, tab or newline, after normalizing `\r\n` to `\n` for
 the Cmd and PowerShell readings only (POSIX shells keep the CR in the word, so
 that line asks). A form feed, lone CR, no-break space or similar character can
 no longer turn the rest of a command into a comment the analyzer skips.
+
+## Addendum (2027-01-01, gh #788) — later commands follow every folder a `cd` can reach
+
+A `cd` whose target passes no longer leaves later relative paths checked only
+against the starting folder. The analyzer keeps the possible folders for the
+line: the old folder stays (the `cd` can fail), and each passing target adds
+`canonicalize_deepest(folder.join(target))`; every later command is checked in
+every folder the line can be in, and more than eight folders asks. Later `cd`
+targets resolve against every folder too. `chdir`, `sl`, `set-location`,
+`push-location` and `pop-location` ask in every reading without regard to case,
+and a program word glued to `cd` with `\`, `/`, `.` or `~` asks because it has
+no separator before the path.

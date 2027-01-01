@@ -1187,3 +1187,35 @@ fn a_blank_the_shell_does_not_know_always_reviews() {
     ));
     assert!(ps("cargo test\r\n"));
 }
+
+// Verifies: gh #788 - later commands follow the folders a cd can reach.
+#[test]
+fn a_cd_puts_every_later_command_in_every_folder_it_can_reach() {
+    for command in [
+        "chdir; rm -rf Documents",
+        "chdir",
+        "sl Documents",
+        "set-location Documents",
+        "push-location Documents",
+        "pop-location",
+        "cd sub && cd .. && cat ../x",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for reading in [Reading::Cmd, Reading::PowerShell] {
+        assert!(!workspace_scoped_with(
+            r"cd\",
+            &ws(),
+            &ws(),
+            Some(reading),
+            true
+        ));
+    }
+    for command in [
+        "cd sub && cargo test",
+        "cd sub && echo x > new.txt",
+        "cd /work/proj && ls src",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
