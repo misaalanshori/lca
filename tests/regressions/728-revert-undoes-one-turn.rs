@@ -17,14 +17,129 @@ mod common;
 
 use common::{MemFs, ScriptDialogs};
 use revert::commands::{self, Answer, Pick};
-use revert::store::{self, RevertFs};
+use revert::store::{self, RevertFs, Stat};
 
-fn take_pre(fs: &MemFs, turn: u32, record_id: &str) {
+fn take_pre(fs: &dyn RevertFs, turn: u32, record_id: &str) {
     store::take_pre_turn_for_turn(fs, Some("s1"), turn, Some(record_id)).unwrap();
 }
 
-fn take_post(fs: &MemFs) -> store::PostTurn {
+fn take_post(fs: &dyn RevertFs) -> store::PostTurn {
     store::take_post_turn(fs, Some("s1"), "ok").unwrap()
+}
+
+/// A wrapper over `MemFs` whose workspace paths resolve without regard to
+/// case, keeping the stored spelling of an existing path.
+struct CaseInsensitiveFs {
+    inner: MemFs,
+}
+
+impl CaseInsensitiveFs {
+    fn new() -> Self {
+        Self {
+            inner: MemFs::new(),
+        }
+    }
+
+    fn resolved(&self, path: &str) -> Result<Option<String>, String> {
+        let path = path.trim_start_matches("./");
+        if path.is_empty() || path == "." {
+            return Ok(Some(String::new()));
+        }
+        let mut current = String::new();
+        for segment in path.split('/') {
+            if segment.is_empty() {
+                continue;
+            }
+            let dir = if current.is_empty() {
+                "."
+            } else {
+                current.as_str()
+            };
+            let listed = self.inner.list("workspace", dir)?;
+            let Some(found) = listed
+                .iter()
+                .find(|name| name.eq_ignore_ascii_case(segment))
+            else {
+                return Ok(None);
+            };
+            if !current.is_empty() {
+                current.push('/');
+            }
+            current.push_str(found);
+        }
+        Ok(Some(current))
+    }
+
+    fn write_path(&self, path: &str) -> Result<String, String> {
+        let path = path.trim_start_matches("./");
+        if let Some(found) = self.resolved(path)? {
+            return Ok(found);
+        }
+        match path.rsplit_once('/') {
+            Some((dir, base)) => {
+                let parent = self.resolved(dir)?.unwrap_or_else(|| dir.to_string());
+                Ok(if parent.is_empty() {
+                    base.to_string()
+                } else {
+                    format!("{parent}/{base}")
+                })
+            }
+            None => Ok(path.to_string()),
+        }
+    }
+}
+
+impl RevertFs for CaseInsensitiveFs {
+    fn read(&self, scope: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+        if scope != "workspace" {
+            return self.inner.read(scope, path);
+        }
+        match self.resolved(path)? {
+            Some(found) => self.inner.read(scope, &found),
+            None => Ok(None),
+        }
+    }
+
+    fn write(&self, scope: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if scope != "workspace" {
+            return self.inner.write(scope, path, bytes);
+        }
+        let found = self.write_path(path)?;
+        self.inner.write(scope, &found, bytes)
+    }
+
+    fn delete(&self, scope: &str, path: &str) -> Result<(), String> {
+        if scope != "workspace" {
+            return self.inner.delete(scope, path);
+        }
+        match self.resolved(path)? {
+            Some(found) => self.inner.delete(scope, &found),
+            None => Ok(()),
+        }
+    }
+
+    fn list(&self, scope: &str, path: &str) -> Result<Vec<String>, String> {
+        if scope != "workspace" {
+            return self.inner.list(scope, path);
+        }
+        let found = self.resolved(path)?.unwrap_or_else(|| path.to_string());
+        let target = if found.is_empty() {
+            "."
+        } else {
+            found.as_str()
+        };
+        self.inner.list(scope, target)
+    }
+
+    fn stat(&self, scope: &str, path: &str) -> Result<Option<Stat>, String> {
+        if scope != "workspace" {
+            return self.inner.stat(scope, path);
+        }
+        match self.resolved(path)? {
+            Some(found) => self.inner.stat(scope, &found),
+            None => Ok(None),
+        }
+    }
 }
 
 // Verifies: gh #728 (case 1) - a pre-turn snapshot refused because the
@@ -518,4 +633,70 @@ fn undo_refuses_to_drop_edits_made_since_the_revert() {
         "{error}"
     );
     assert_eq!(fs.ws_text("a.txt").as_deref(), Some("after the revert\n"));
+}
+
+// Verifies: gh #728 - a case-only rename on a case-insensitive file system is
+// reverted by restoring the old spelling and its bytes.
+#[test]
+fn a_case_only_rename_is_reverted_on_a_case_insensitive_file_system() {
+    let fs = CaseInsensitiveFs::new();
+    fs.inner.ws("readme.md", "old\n");
+    take_pre(&fs, 1, "r1");
+    fs.inner.remove_ws("readme.md");
+    fs.inner.ws("README.md", "old\n");
+    take_post(&fs);
+
+    commands::revert_latest(&fs, Some("s1")).expect("the case-only rename is reverted");
+    assert_eq!(
+        fs.inner.list("workspace", ".").expect("list"),
+        vec!["readme.md".to_string()],
+        "the old spelling is back and no second file remains"
+    );
+    assert_eq!(fs.inner.ws_text("readme.md").as_deref(), Some("old\n"));
+}
+
+// Verifies: gh #728 - a case-only rename with changed content on a
+// case-insensitive file system is reverted without a false conflict.
+#[test]
+fn a_case_only_rename_with_changed_content_is_reverted_on_a_case_insensitive_file_system() {
+    let fs = CaseInsensitiveFs::new();
+    fs.inner.ws("readme.md", "old\n");
+    take_pre(&fs, 1, "r1");
+    fs.inner.remove_ws("readme.md");
+    fs.inner.ws("README.md", "new\n");
+    take_post(&fs);
+
+    commands::revert_latest(&fs, Some("s1")).expect("the rename with new content is reverted");
+    assert_eq!(
+        fs.inner.list("workspace", ".").expect("list"),
+        vec!["readme.md".to_string()]
+    );
+    assert_eq!(fs.inner.ws_text("readme.md").as_deref(), Some("old\n"));
+}
+
+// Verifies: gh #728 - on a case-respecting file system both names can exist
+// and the pair is not treated as one file.
+#[test]
+fn both_case_names_on_a_case_respecting_file_system_are_kept_apart() {
+    let fs = MemFs::new();
+    fs.ws("readme.md", "old\n");
+    take_pre(&fs, 1, "r1");
+    fs.ws("readme.md", "new\n");
+    fs.ws("README.md", "other\n");
+    take_post(&fs);
+    let mut before = fs.list("workspace", ".").expect("list");
+    before.sort();
+    assert_eq!(
+        before,
+        vec!["README.md".to_string(), "readme.md".to_string()],
+        "both names exist before the revert"
+    );
+
+    commands::revert_latest(&fs, Some("s1")).expect("the turn is reverted");
+    assert_eq!(
+        fs.list("workspace", ".").expect("list"),
+        vec!["readme.md".to_string()],
+        "the file the turn created is removed"
+    );
+    assert_eq!(fs.ws_text("readme.md").as_deref(), Some("old\n"));
 }

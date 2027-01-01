@@ -791,7 +791,25 @@ pub fn plan_restore(
 /// The first write/delete failure, naming the path it happened on.
 pub fn apply_plan(fs: &dyn RevertFs, actions: &[RestoreAction]) -> Result<Summary, String> {
     let mut sorted: Vec<&RestoreAction> = actions.iter().collect();
-    sorted.sort_by(|left, right| left.path().cmp(right.path()));
+    sorted.sort_by(|left, right| {
+        let left_path = left.path();
+        let right_path = right.path();
+        if left_path != right_path && left_path.to_lowercase() == right_path.to_lowercase() {
+            // A case-only rename deletes the new spelling before writing the
+            // old one, so the delete cannot remove the file just written (gh #728).
+            match (left, right) {
+                (RestoreAction::Delete { .. }, RestoreAction::Write { .. }) => {
+                    std::cmp::Ordering::Less
+                }
+                (RestoreAction::Write { .. }, RestoreAction::Delete { .. }) => {
+                    std::cmp::Ordering::Greater
+                }
+                _ => std::cmp::Ordering::Equal,
+            }
+        } else {
+            left_path.cmp(right_path)
+        }
+    });
     let mut summary = Summary::default();
     for action in sorted {
         match action {

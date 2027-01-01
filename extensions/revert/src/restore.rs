@@ -68,6 +68,17 @@ pub fn current_state(
     }
 }
 
+fn parent_dir(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_string(),
+        _ => ".".to_string(),
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct UndoBlob {
     hash: String,
@@ -113,6 +124,36 @@ pub fn restore(
     for action in actions {
         by_path.insert(action.path().to_string(), action);
     }
+    // 0. On a case-insensitive file system a rename is a Delete of the new
+    // spelling paired with a Write of the old one. When the parent folder lists
+    // only one of the two names, both name one file (gh #728).
+    let mut paired_writes: BTreeMap<String, String> = BTreeMap::new();
+    for (write_path, action) in &by_path {
+        if !matches!(action, RestoreAction::Write { .. }) {
+            continue;
+        }
+        let lower = write_path.to_lowercase();
+        let Some(delete_path) = by_path.iter().find_map(|(path, candidate)| {
+            (matches!(candidate, RestoreAction::Delete { .. }) && path.to_lowercase() == lower)
+                .then(|| path.clone())
+        }) else {
+            continue;
+        };
+        let parent = parent_dir(write_path);
+        let listing = fs.list("workspace", &parent)?;
+        let write_name = file_name(write_path).to_lowercase();
+        let delete_name = file_name(&delete_path).to_lowercase();
+        let held = listing
+            .iter()
+            .filter(|name| {
+                let lower = name.to_lowercase();
+                lower == write_name || lower == delete_name
+            })
+            .count();
+        if held == 1 {
+            paired_writes.insert(write_path.clone(), delete_path);
+        }
+    }
     // 1. Read the current state of every path; drop an action whose result is
     // already there.
     struct Changing {
@@ -131,7 +172,7 @@ pub fn restore(
             },
             RestoreAction::Delete { .. } => FileState::Absent,
         };
-        if state == target {
+        if state == target && !paired_writes.contains_key(&path) {
             continue;
         }
         changing.push(Changing {
@@ -149,7 +190,10 @@ pub fn restore(
     if let Some(expected) = expected {
         let mut conflicts: Vec<(&str, &'static str)> = Vec::new();
         for item in &changing {
-            let Some(want) = expected.states.get(&item.path) else {
+            let expected_key = paired_writes
+                .get(&item.path)
+                .map_or(item.path.as_str(), String::as_str);
+            let Some(want) = expected.states.get(expected_key) else {
                 continue;
             };
             let reason = match &item.state {
