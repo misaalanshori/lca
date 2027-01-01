@@ -544,15 +544,13 @@ fn powershell_provider_path(word: &str) -> bool {
     if word.contains("::") {
         return true;
     }
-    let mut chars_before = 0usize;
-    for (idx, ch) in word.char_indices() {
+    for (chars_before, (idx, ch)) in word.char_indices().enumerate() {
         if ch == ':' && chars_before >= 2 {
             let next = word[idx + 1..].chars().next();
             if next.is_none() || matches!(next, Some('\\' | '/')) {
                 return true;
             }
         }
-        chars_before += 1;
     }
     false
 }
