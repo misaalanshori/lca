@@ -72,72 +72,6 @@ pub fn assemble_rows(
     rows
 }
 
-/// Capability names a manifest declares, for the catalog-row check:
-/// the install worker refuses a manifest reaching past what the row
-/// (and the consent modal) named.
-pub fn manifest_capability_names(manifest: &lca_ext_host::Manifest) -> Vec<String> {
-    let mut names = Vec::new();
-    if !manifest.fs.is_empty() {
-        names.push("fs".to_string());
-    }
-    if manifest.process {
-        names.push("process".to_string());
-    }
-    if manifest.pty {
-        names.push("pty".to_string());
-    }
-    if !manifest.net.is_empty() {
-        names.push("net".to_string());
-    }
-    if !manifest.net_local.is_empty() {
-        names.push("net-local".to_string());
-    }
-    if manifest.oauth.is_some() {
-        names.push("oauth".to_string());
-    }
-    if manifest.credentials {
-        names.push("credentials".to_string());
-    }
-    if manifest.completion {
-        names.push("completion".to_string());
-    }
-    if manifest.tools {
-        names.push("tools".to_string());
-    }
-    if !manifest.ui_regions.is_empty() {
-        names.push("ui".to_string());
-    }
-    if manifest.env_declared {
-        names.push("env".to_string());
-    }
-    if manifest.serve_http.is_some() {
-        names.push("serve-http".to_string());
-    }
-    if manifest.screen {
-        names.push("screen".to_string());
-    }
-    if !manifest.tool_cards.is_empty() {
-        names.push("tool-renderer".to_string());
-    }
-    if manifest.editor_component {
-        names.push("editor-component".to_string());
-    }
-    if manifest.cli {
-        names.push("cli".to_string());
-    }
-    if manifest.session_control {
-        names.push("session-control".to_string());
-    }
-    if manifest.autocomplete_trigger {
-        names.push("autocomplete.trigger".to_string());
-    }
-    if manifest.stream_guard {
-        names.push("stream-guard".to_string());
-    }
-    names.sort();
-    names
-}
-
 /// Verify a resolved manifest against the hub row consent approved:
 /// same extension, same version, and no capability past what the row
 /// named. A stale catalog row aborts before anything is written.
@@ -183,9 +117,11 @@ pub fn verify_against_row(
             manifest.version
         ));
     }
-    let mut extra: Vec<String> = manifest_capability_names(manifest)
-        .into_iter()
+    let mut extra: Vec<String> = manifest
+        .capability_names
+        .iter()
         .filter(|cap| !row_capabilities.contains(cap))
+        .cloned()
         .collect();
     extra.sort();
     if extra.is_empty() {
@@ -848,5 +784,145 @@ mod tests {
         let err = verify_against_row(&screen, "probe", "1.0.0", &[], release)
             .expect_err("screen is named");
         assert!(err.contains("screen"), "error names capability: {err}");
+    }
+
+    /// Verifies: gh #745 - an empty `[capabilities.net]`, an empty
+    /// `[capabilities.fs]` and `[capabilities.browse]` are declarations the
+    /// row must name, and the error names the missing capability.
+    #[test]
+    fn an_empty_net_fs_and_browse_declaration_must_be_named_by_the_row() {
+        let manifest = |cap_toml: &str| {
+            let text = format!(
+                "name = \"probe\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n{cap_toml}"
+            );
+            lca_ext_host::Manifest::parse(&text).expect("test manifest parses")
+        };
+        let release = lca_registry::Channel::Release;
+        for (capability, declaration) in [
+            (
+                "browse",
+                "[capabilities.browse]\nreason = \"Reads pages the user approved.\"\n",
+            ),
+            ("net", "[capabilities.net]\nhosts = []\n"),
+            ("fs", "[capabilities.fs]\n"),
+        ] {
+            let manifest = manifest(declaration);
+            let err = verify_against_row(&manifest, "probe", "1.0.0", &[], release)
+                .expect_err("the row leaves the capability out");
+            assert!(err.contains(capability), "error names {capability}: {err}");
+            assert!(
+                verify_against_row(
+                    &manifest,
+                    "probe",
+                    "1.0.0",
+                    &[capability.to_string()],
+                    release
+                )
+                .is_ok(),
+                "a row naming {capability} passes"
+            );
+        }
+    }
+
+    /// Verifies: gh #745 - every capability in the manifest schema is read
+    /// from the `[capabilities]` table and checked against its row.
+    #[test]
+    fn every_schema_capability_is_checked_against_its_row() {
+        let schema_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schemas/extension-manifest.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&schema_path).expect("read schema"))
+                .expect("schema parses");
+        let mut schema_names: Vec<String> = schema["properties"]["capabilities"]["properties"]
+            .as_object()
+            .expect("capabilities properties")
+            .keys()
+            .cloned()
+            .collect();
+        schema_names.sort();
+
+        let text = r#"name = "probe"
+version = "1.0.0"
+abi = "0.7"
+worlds = ["tool"]
+
+[capabilities.net]
+hosts = ["example.com"]
+
+[capabilities.net-local]
+addresses = ["localhost"]
+
+[capabilities.fs]
+workspace = "read"
+
+[capabilities.credentials]
+namespace = "probe"
+
+[capabilities.oauth]
+redirect_path = "/callback"
+
+[capabilities.process]
+reason = "Runs the probe's command."
+
+[capabilities.pty]
+reason = "Runs the probe's terminal."
+
+[capabilities.ui]
+regions = ["status-line"]
+
+[capabilities.completion]
+reason = "Completes the probe's text."
+
+[capabilities.tools]
+reason = "Calls the probe's tools."
+
+[capabilities.env]
+keys = ["LCA_PROBE"]
+
+[capabilities.serve-http]
+reason = "Serves the probe's page."
+
+[capabilities.screen]
+reason = "Reads the probe's screen."
+
+[capabilities.tool-renderer]
+tools = ["probe"]
+reason = "Draws the probe's card."
+
+[capabilities.editor-component]
+reason = "Draws the probe's composer."
+
+[capabilities.cli]
+reason = "Runs the probe on the command line."
+
+[capabilities.session-control]
+reason = "Controls the probe's session."
+
+[capabilities."autocomplete.trigger"]
+reason = "Completes the probe's prompt."
+
+[capabilities.stream-guard]
+reason = "Guards the probe's stream."
+
+[capabilities.browse]
+reason = "Reads pages the user approved."
+"#;
+        let manifest = lca_ext_host::Manifest::parse(text).expect("full manifest parses");
+        assert_eq!(manifest.capability_names, schema_names);
+        let release = lca_registry::Channel::Release;
+        assert!(
+            verify_against_row(&manifest, "probe", "1.0.0", &schema_names, release).is_ok(),
+            "a row naming every schema capability passes"
+        );
+        for missing in &schema_names {
+            let row: Vec<String> = schema_names
+                .iter()
+                .filter(|name| *name != missing)
+                .cloned()
+                .collect();
+            let err = verify_against_row(&manifest, "probe", "1.0.0", &row, release)
+                .expect_err("a row missing one capability is refused");
+            assert!(err.contains(missing), "error names {missing}: {err}");
+        }
     }
 }

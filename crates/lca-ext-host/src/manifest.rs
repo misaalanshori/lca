@@ -119,6 +119,9 @@ pub struct Manifest {
     /// too; a manifest that declares it without this grant is refused at link
     /// time.
     pub browse: bool,
+    /// Every key present in the `[capabilities]` table, sorted (gh #745):
+    /// the hub checks a catalog row names all of them before install.
+    pub capability_names: Vec<String>,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -343,10 +346,13 @@ impl Manifest {
         let mut autocomplete_trigger = false;
         let mut stream_guard = false;
         let mut browse = false;
+        let mut capability_names = Vec::new();
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
             })?;
+            capability_names = table.keys().cloned().collect();
+            capability_names.sort();
             for key in table.keys() {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
@@ -766,6 +772,7 @@ impl Manifest {
             autocomplete_trigger,
             stream_guard,
             browse,
+            capability_names,
             limits: parsed_limits,
             login_env_base_url,
         })
