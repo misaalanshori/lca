@@ -354,3 +354,71 @@ fn ext_info_names_a_component_changed_after_install() {
         "info names the changed file: {out}"
     );
 }
+
+/// The installed component path under the sandbox's word-count tree.
+fn installed_component(sandbox: &Sandbox) -> PathBuf {
+    std::fs::read_dir(sandbox.extensions_root().join("word-count"))
+        .expect("read install dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("sha256-") && name.ends_with(".wasm"))
+        })
+        .expect("installed component")
+}
+
+// Verifies: gh #727 - a changed component file is not "up to date" and
+// `ext update` repairs it from the source.
+#[test]
+fn a_changed_component_file_is_repaired_by_ext_update() {
+    let sandbox = sandbox("ext-update-727-changed-component");
+    let component = package(&sandbox, V1, b"v1-component-bytes");
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let installed = installed_component(&sandbox);
+    std::fs::write(&installed, b"damaged-component-bytes").expect("damage component");
+    let output = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "y\n");
+    let out = stdout(&output);
+    assert!(
+        !out.contains("up to date"),
+        "a damaged tree is not up to date: {out}"
+    );
+    assert_eq!(
+        std::fs::read(&installed).expect("read repaired component"),
+        b"v1-component-bytes",
+        "the update restores the component bytes"
+    );
+}
+
+// Verifies: gh #727 - a deleted component file is not "up to date" and
+// `ext update` restores it from the source.
+#[test]
+fn a_deleted_component_file_is_repaired_by_ext_update() {
+    let sandbox = sandbox("ext-update-727-deleted-component");
+    let component = package(&sandbox, V1, b"v1-component-bytes");
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let installed = installed_component(&sandbox);
+    std::fs::remove_file(&installed).expect("delete component");
+    let output = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "y\n");
+    let out = stdout(&output);
+    assert!(
+        !out.contains("up to date"),
+        "a missing component is not up to date: {out}"
+    );
+    assert_eq!(
+        std::fs::read(&installed).expect("read repaired component"),
+        b"v1-component-bytes",
+        "the update restores the component bytes"
+    );
+}

@@ -95,7 +95,8 @@ pub fn load_installed(
     for (name, entry) in entries {
         // A data-only package (ADR-0030) carries no component: the host
         // reads its `resources/` directly (skills), so there is nothing to
-        // register. A missing component file is that case, not an error.
+        // register. A missing file in a package that carries a component is
+        // damage and gets the same repair warning as a changed file (gh #727).
         let manifest = match tree.manifest(&name) {
             Ok(manifest) => manifest,
             Err(err) => {
@@ -103,17 +104,23 @@ pub fn load_installed(
                 continue;
             }
         };
+        let data_only =
+            lca_ext_host::Manifest::parse(&manifest).is_ok_and(|parsed| parsed.worlds.is_empty());
         let bytes = match tree.component(&name, &entry.digest) {
             Ok(bytes) => bytes,
             Err(lca_registry::Error::DigestMismatch { .. }) => {
                 eprintln!(
-                    "warning: skipping `{name}`: its file changed after you installed it. Install it again: lca ext install {name}"
+                    "warning: skipping `{name}`: its file changed after you installed it. Repair it: lca ext update {name}"
                 );
                 continue;
             }
-            // A data-only package (or a missing component file) has nothing to
-            // register, as before.
-            Err(_) => continue,
+            Err(_) if data_only => continue,
+            Err(_) => {
+                eprintln!(
+                    "warning: skipping `{name}`: its file changed after you installed it. Repair it: lca ext update {name}"
+                );
+                continue;
+            }
         };
         let copy = lca_ext_host::CompiledCopy::new(tree.compiled_dir(&name), &entry.digest);
         match host.load_installed(&bytes, &manifest, &copy) {

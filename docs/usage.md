@@ -81,7 +81,7 @@ made by another LCA version, is replaced on update, and is removed with
 its copy is made; a preparation failure is a warning, not a failed install.
 
 At load the component is checked against the lockfile digest. A changed file
-is skipped with `warning: skipping `NAME`: its file changed after you installed it. Install it again: lca ext install NAME`,
+is skipped with `warning: skipping `NAME`: its file changed after you installed it. Repair it: lca ext update NAME`,
 and `lca ext info NAME` prints `file: changed after install`.
 
 ## Send a prompt

@@ -498,10 +498,10 @@ verifier nor anything to derive it from.
 Before an installed component is loaded, `InstallTree::component` hashes the
 bytes it read and compares them with the lockfile's recorded digest. A
 changed, damaged, or replaced file is refused with
-`warning: skipping `NAME`: its file changed after you installed it. Install it again: lca ext install NAME`,
+`warning: skipping `NAME`: its file changed after you installed it. Repair it: lca ext update NAME`,
 the extension is not registered, and `lca ext info NAME` prints
-`file: changed after install`. A component missing from the folder is still
-the resources-only package shape and is skipped as before.
+`file: changed after install`. A missing component file in a package that
+carries one prints the same repair warning; a data-only package stays silent.
 
 The compiled copy of each installed extension lives at
 `<extensions>/<name>/compiled/<key>-<sum>.bin`. The key combines the

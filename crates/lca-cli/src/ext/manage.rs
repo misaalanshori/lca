@@ -430,7 +430,8 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
         // (gh #631, #727).
         let installed_manifest = tree.manifest(&name).unwrap_or_default();
         let intact = lca_registry::grant_hash(&installed_manifest)
-            .is_ok_and(|hash| hash == entry.grant_hash);
+            .is_ok_and(|hash| hash == entry.grant_hash)
+            && (resolved.component.is_empty() || tree.component(&name, &entry.digest).is_ok());
         let same = tree
             .installed_package_digest(&name, &entry)
             .is_ok_and(|digest| digest == resolved.package_digest());
