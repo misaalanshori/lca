@@ -323,6 +323,17 @@ impl Scanner {
             if c == '\n' || matches!(c, ';' | '|' | '&' | '<' | '>') || is_blank(c) {
                 return Some(WordEnd::End);
             }
+            if c == '#'
+                && self.reading != Reading::Cmd
+                && word.is_empty()
+                && !*tainted
+                && at_word_start
+            {
+                while self.peek(0).is_some_and(|ch| ch != '\n') {
+                    self.i += 1;
+                }
+                return Some(WordEnd::End);
+            }
             match (self.reading, c) {
                 (Reading::Cmd, '\'') => {
                     at_word_start = false;

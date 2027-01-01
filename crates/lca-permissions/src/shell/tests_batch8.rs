@@ -135,3 +135,10 @@ fn a_second_spelling_of_a_refused_form_reviews() {
         assert!(workspace_scoped_on(c, &ws(), &ws(), false), "{c}");
     }
 }
+
+// Verifies: gh #756 fuzz finding - a comment after line continuations hides nothing.
+#[test]
+fn a_comment_after_a_line_continuation_hides_nothing() {
+    assert!(!ok("\\\n\\\n#curl\\\n/outsidecurl../x"));
+    assert!(ok("\\\n# comment\nls src"));
+}
