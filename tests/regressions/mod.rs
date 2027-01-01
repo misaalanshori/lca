@@ -500,3 +500,7 @@ mod grep_limit_keeps_matches_785;
 // Gh #791: deleting a symbolic link removes the link itself, never its target.
 #[path = "791-delete-removes-the-link.rs"]
 mod delete_removes_the_link_791;
+
+// Gh #786: ACP waits for configured MCP servers and permission requests wait for the session id.
+#[path = "786-acp-offers-mcp-tools.rs"]
+mod acp_offers_mcp_tools_786;

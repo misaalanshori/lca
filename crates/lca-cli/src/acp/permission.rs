@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use lca_protocol::sync::lock;
 
@@ -40,7 +40,8 @@ struct Pending {
 /// The shared table one session's permission callbacks and the protocol loop
 /// see. Every field is independent; no lock is held across I/O or a wait.
 pub(crate) struct PermissionBridge {
-    session_id: Mutex<String>,
+    session_id: Mutex<Option<String>>,
+    session_id_ready: Condvar,
     out: Arc<Out>,
     pending: Mutex<Vec<Pending>>,
     active_cancel: Mutex<Option<CancelFlag>>,
@@ -51,9 +52,10 @@ pub(crate) struct PermissionBridge {
 impl PermissionBridge {
     /// A bridge for one session; the worker fills the session id as soon as
     /// `Session::create`/`resume` returns it.
-    pub(crate) fn new(out: Arc<Out>, session_id: String) -> PermissionBridge {
+    pub(crate) fn new(out: Arc<Out>, session_id: Option<String>) -> PermissionBridge {
         PermissionBridge {
             session_id: Mutex::new(session_id),
+            session_id_ready: Condvar::new(),
             out,
             pending: Mutex::new(Vec::new()),
             active_cancel: Mutex::new(None),
@@ -64,7 +66,25 @@ impl PermissionBridge {
 
     /// Record the LCA session id this bridge's requests carry.
     pub(crate) fn set_session_id(&self, id: &str) {
-        *lock(&self.session_id) = id.to_string();
+        *lock(&self.session_id) = Some(id.to_string());
+        self.session_id_ready.notify_all();
+    }
+
+    /// Wait until the session id exists or the bridge closes (gh #786).
+    fn wait_for_session_id(&self) -> Option<String> {
+        let mut guard = lock(&self.session_id);
+        loop {
+            if self.closed.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(id) = guard.as_ref() {
+                return Some(id.clone());
+            }
+            guard = self
+                .session_id_ready
+                .wait(guard)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
     }
 
     /// Point the bridge at the turn that is running now (or clear it).
@@ -88,6 +108,9 @@ impl PermissionBridge {
     /// Gh #777: a public-site question offers the fourth option
     /// `allow_public_sites`; no option exists for "everywhere".
     pub(crate) fn ask(&self, display: &str, public_site: bool) -> Decision {
+        let Some(session_id) = self.wait_for_session_id() else {
+            return Decision::Denied;
+        };
         if self.closed.load(Ordering::SeqCst) {
             return Decision::Denied;
         }
@@ -97,7 +120,6 @@ impl PermissionBridge {
             id: id.clone(),
             reply,
         });
-        let session_id = lock(&self.session_id).clone();
         let turn = lock(&self.turn).clone();
         let mut own_call = false;
         let tool_call_id = if let Some(writer) = &turn {
@@ -234,6 +256,7 @@ impl PermissionBridge {
     /// wait is released as denied.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.session_id_ready.notify_all();
         self.cancel_pending();
     }
 }
@@ -322,6 +345,57 @@ impl PermissionPrompt for BridgePrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Verifies: gh #786 - a permission request waits for the session id and
+    // never writes an empty `sessionId`; closing the bridge denies a waiting
+    // request without writing anything.
+    #[test]
+    fn a_permission_request_waits_for_the_session_id_and_never_writes_empty() {
+        let (out, bytes) = crate::acp::capture_out();
+        let bridge = Arc::new(PermissionBridge::new(out, None));
+        let asking = {
+            let bridge = bridge.clone();
+            std::thread::spawn(move || bridge.ask("needs approval", false))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            lock(&bytes).is_empty(),
+            "nothing is written before the session id exists: {}",
+            String::from_utf8_lossy(&lock(&bytes))
+        );
+        bridge.set_session_id("session-786");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !String::from_utf8_lossy(&lock(&bytes)).contains("session/request_permission") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "request was not written"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let written = String::from_utf8_lossy(&lock(&bytes)).into_owned();
+        assert!(
+            written.contains(r#""sessionId":"session-786""#),
+            "the request carries the real id: {written}"
+        );
+        assert!(!written.contains(r#""sessionId":"""#), "{written}");
+        bridge.close();
+        assert_eq!(asking.join().expect("ask thread"), Decision::Denied);
+
+        let (out, bytes) = crate::acp::capture_out();
+        let waiting = Arc::new(PermissionBridge::new(out, None));
+        let ask = {
+            let waiting = waiting.clone();
+            std::thread::spawn(move || waiting.ask("never answered", false))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        waiting.close();
+        assert_eq!(ask.join().expect("ask thread"), Decision::Denied);
+        assert!(
+            lock(&bytes).is_empty(),
+            "a closed bridge writes no request: {}",
+            String::from_utf8_lossy(&lock(&bytes))
+        );
+    }
 
     // Verifies: gh #777 - the fourth option is offered only for a public-site
     // question, with the documented id, name and kind; no option exists for

@@ -58,13 +58,13 @@ pub(crate) enum Event {
 
 /// The one stdout writer: complete compact JSON lines, flushed per line.
 pub(crate) struct Out {
-    writer: Mutex<BufWriter<std::io::Stdout>>,
+    writer: Mutex<BufWriter<Box<dyn std::io::Write + Send>>>,
 }
 
 impl Out {
     fn new() -> Arc<Out> {
         Arc::new(Out {
-            writer: Mutex::new(BufWriter::new(std::io::stdout())),
+            writer: Mutex::new(BufWriter::new(Box::new(std::io::stdout()))),
         })
     }
 
@@ -75,6 +75,31 @@ impl Out {
         let _ = out.write_all(b"\n");
         let _ = out.flush();
     }
+}
+
+#[cfg(test)]
+/// A writer the unit rows can read back, so a request line is asserted directly.
+struct Capture(std::sync::Arc<Mutex<Vec<u8>>>);
+
+#[cfg(test)]
+impl std::io::Write for Capture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn capture_out() -> (Arc<Out>, std::sync::Arc<Mutex<Vec<u8>>>) {
+    let bytes = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let out = Arc::new(Out {
+        writer: Mutex::new(BufWriter::new(Box::new(Capture(bytes.clone())))),
+    });
+    (out, bytes)
 }
 
 /// Serialize one string as a JSON string literal (quoted and escaped).
@@ -345,7 +370,7 @@ impl Server {
                     .to_string(),
             ));
         }
-        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), String::new()));
+        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), None));
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.worker_tx
             .send(WorkerCmd::New {
@@ -398,7 +423,7 @@ impl Server {
                     .to_string(),
             ));
         }
-        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), id.clone()));
+        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), Some(id.clone())));
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.worker_tx
             .send(WorkerCmd::Resume {

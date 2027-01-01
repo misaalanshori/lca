@@ -69,7 +69,7 @@ struct OpenedSession {
     endpoint_host: Option<String>,
     yolo: bool,
     _temp: crate::SessionTempGuard,
-    _mcp: Arc<lca_mcp::manager::McpManager>,
+    mcp: Arc<lca_mcp::manager::McpManager>,
     _cwd: PathBuf,
 }
 
@@ -123,12 +123,18 @@ fn worker_loop(
                 bridge,
                 reply,
             } => {
-                let result = open_session(&cwd, None, &options, bridge).map(|opened| {
-                    let id = opened.session.id().to_string();
-                    sessions.retain(|(existing, _)| existing != &id);
-                    sessions.push((id.clone(), opened));
-                    id
-                });
+                let result = match open_session(&cwd, None, &options, bridge.clone()) {
+                    Ok(opened) => {
+                        let id = opened.session.id().to_string();
+                        sessions.retain(|(existing, _)| existing != &id);
+                        sessions.push((id.clone(), opened));
+                        Ok(id)
+                    }
+                    Err(err) => {
+                        bridge.close();
+                        Err(err)
+                    }
+                };
                 let _ = reply.send(result);
             }
             WorkerCmd::Resume {
@@ -138,12 +144,18 @@ fn worker_loop(
                 bridge,
                 reply,
             } => {
-                let result = open_session(&cwd, Some(&id), &options, bridge).map(|opened| {
-                    let resumed = opened.session.id().to_string();
-                    sessions.retain(|(existing, _)| existing != &resumed);
-                    sessions.push((resumed.clone(), opened));
-                    resumed
-                });
+                let result = match open_session(&cwd, Some(&id), &options, bridge.clone()) {
+                    Ok(opened) => {
+                        let resumed = opened.session.id().to_string();
+                        sessions.retain(|(existing, _)| existing != &resumed);
+                        sessions.push((resumed.clone(), opened));
+                        Ok(resumed)
+                    }
+                    Err(err) => {
+                        bridge.close();
+                        Err(err)
+                    }
+                };
                 let _ = reply.send(result);
             }
             WorkerCmd::Prompt {
@@ -187,6 +199,25 @@ async fn run_turn(
     cancel: &CancelFlag,
     out: &Arc<Out>,
 ) -> (TurnOutcome, Option<String>) {
+    let still_connecting = entry.mcp.wait_for_startup();
+    if !still_connecting.is_empty() {
+        eprintln!(
+            "{} still connecting; their tools appear once they land",
+            still_connecting.join(", ")
+        );
+    }
+    if cancel.is_cancelled() {
+        return (
+            TurnOutcome {
+                status: TurnStatus::Ok,
+                stop_reason: StopReason::Cancelled,
+                usage: Default::default(),
+                error: None,
+                error_class: None,
+            },
+            None,
+        );
+    }
     let mut _lease = None;
     if let Some(host) = entry.endpoint_host.as_deref() {
         let mut prompt = BridgePrompt::new(entry.bridge.clone(), entry.yolo);
@@ -436,7 +467,7 @@ fn open_session(
         endpoint_host,
         yolo,
         _temp: temp_guard,
-        _mcp: mcp,
+        mcp,
         _cwd: cwd.to_path_buf(),
     })
 }

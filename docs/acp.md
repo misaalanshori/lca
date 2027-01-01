@@ -84,7 +84,7 @@ existing login flows.
 |---|---|---|
 | `initialize` | yes | `protocolVersion: 1`; no auth methods. |
 | `session/new` | yes | `cwd` must be an absolute directory. Empty/absent `mcpServers` accepted; non-empty `mcpServers` and `additionalDirectories` are refused by name (`lca mcp` configures MCP for the session registry). Returns `{"sessionId": "<lca id>"}`. |
-| `session/prompt` | yes | `prompt` content blocks: `text` blocks are joined with a blank line; `resource_link` becomes `[name](uri)`; image/audio/resource blocks are refused by name. A prompt response resolves when the turn ends and carries the v1 `stopReason`. |
+| `session/prompt` | yes | `prompt` content blocks: `text` blocks are joined with a blank line; `resource_link` becomes `[name](uri)`; image/audio/resource blocks are refused by name. A prompt response resolves when the turn ends and carries the v1 `stopReason`. The first prompt waits up to 10 seconds for configured direct-exposure MCP servers; tools from servers still connecting are omitted then and appear on a later turn. |
 | `session/cancel` | yes | Notification (or request). Cancels the in-flight turn through the same `CancelFlag` path as Ctrl+C, cancels pending permission requests, and the turn ends `cancelled`. A cancel while idle is a harmless no-op that emits no update. |
 | `session/resume` | yes | `sessionId` + absolute `cwd`; attaches an existing LCA session without replaying history (the response is `{}`). Unknown ids are refused with `-32002` naming the id. |
 | `session/list` | yes | Optional absolute `cwd` filter; when omitted lists sessions across projects. Returns `{"sessions": [{"sessionId", "cwd", "title"}]}`. Cursor pagination is refused by name. |

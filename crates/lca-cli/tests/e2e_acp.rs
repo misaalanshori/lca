@@ -9,6 +9,9 @@ mod common;
 // Gh #716: trust flags reach the editor session's grant store.
 #[path = "e2e_acp/trust.rs"]
 mod trust;
+// Gh #786: configured MCP servers offer their tools in an editor session.
+#[path = "e2e_acp/mcp.rs"]
+mod mcp;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
