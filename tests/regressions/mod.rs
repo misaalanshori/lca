@@ -520,3 +520,7 @@ mod windows_path_spellings_789;
 // Gh #790: second spellings of refused forms review.
 #[path = "790-second-spellings-review.rs"]
 mod second_spellings_review_790;
+
+// Gh #792: dot-leading patterns a POSIX shell could expand to `..` review.
+#[path = "792-dot-patterns-review.rs"]
+mod dot_patterns_review_792;

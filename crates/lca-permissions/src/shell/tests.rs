@@ -1168,3 +1168,24 @@ fn an_option_before_the_verb_does_not_hide_it() {
 // Batch 8's rows (gh #787-#792) live in a sibling for gate 11; `include!`
 // keeps their paths as `shell::tests::<row>`, exactly as the header requires.
 include!("tests_batch8.rs");
+
+// Verifies: gh #792 - a dot pattern that can become the parent folder reviews.
+#[test]
+fn a_dot_pattern_that_can_become_the_parent_folder_reviews() {
+    for c in [
+        "cat .[.]/.[.]/.ssh/id_rsa",
+        "rm -rf .?/other",
+        "ls .*/",
+        "echo x > .[.]/out",
+    ] {
+        assert!(!workspace_scoped_on(c, &ws(), &ws(), false), "{c}");
+    }
+    for c in [
+        "ls src/*.rs",
+        "ls .github/*",
+        "rm -f *.log",
+        "grep -r x .github",
+    ] {
+        assert!(workspace_scoped_on(c, &ws(), &ws(), false), "{c}");
+    }
+}

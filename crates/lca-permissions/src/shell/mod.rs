@@ -558,8 +558,19 @@ fn powershell_provider_path(word: &str) -> bool {
     false
 }
 
+/// Whether a POSIX word has a dot-leading component that a shell glob could
+/// expand into `..` (gh #792).
+fn posix_dot_pattern(word: &str) -> bool {
+    word.split('/').any(|component| {
+        component.starts_with('.') && component.chars().any(|c| matches!(c, '*' | '?' | '['))
+    })
+}
+
 /// Whether `token` is a path-shaped word (or a link in `cwd`) that escapes.
-fn path_word_ok(word: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
+fn path_word_ok(word: &str, cwd: &Path, workspace: &Path, windows: bool, reading: Reading) -> bool {
+    if reading == Reading::Posix && posix_dot_pattern(word) {
+        return false;
+    }
     if looks_like_path_on(word, windows) || names_link_in_cwd(word, cwd) {
         path_ok(word, cwd, workspace, windows)
     } else {
@@ -578,7 +589,8 @@ fn segment_ok(
     for folder in folders.iter() {
         for redirect in &command.redirects {
             if let Some(target) = redirection_target(redirect)
-                && !path_ok(target, folder, workspace, windows)
+                && ((reading == Reading::Posix && posix_dot_pattern(target))
+                    || !path_ok(target, folder, workspace, windows))
             {
                 return false;
             }
@@ -599,7 +611,7 @@ fn segment_ok(
     let program_ok = |word: &str| {
         folders
             .iter()
-            .all(|folder| path_word_ok(word, folder, workspace, windows))
+            .all(|folder| path_word_ok(word, folder, workspace, windows, reading))
     };
     let Some(words) = real_command(&command.words, &program_ok, reading) else {
         return false;
@@ -715,7 +727,7 @@ fn segment_ok(
         for candidate in path_candidates(&name, token, reading) {
             if !folders
                 .iter()
-                .all(|folder| path_word_ok(&candidate, folder, workspace, windows))
+                .all(|folder| path_word_ok(&candidate, folder, workspace, windows, reading))
             {
                 return false;
             }
@@ -981,7 +993,7 @@ fn powershell_file_only(
     }
     folders
         .iter()
-        .all(|folder| path_word_ok(path, folder, workspace, windows))
+        .all(|folder| path_word_ok(path, folder, workspace, windows, Reading::PowerShell))
 }
 
 fn is_powershell_file_flag(lower: &str) -> bool {
