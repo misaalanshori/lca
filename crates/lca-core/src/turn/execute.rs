@@ -648,16 +648,20 @@ impl Agent<'_> {
             self.tools.set_read_filter(filter);
             if let Some(preview) = self.tools.preview(call) {
                 match preview {
-                    Preview::Diff(diff) => sink.on_event(TurnEvent::ToolPreview {
-                        call_id: call.call_id.clone(),
-                        diff: Some(diff),
-                        error: None,
-                    }),
+                    Preview::Diff(diff) => {
+                        let (diff, _) = lca_debug::secret::redact_tool_text(&diff);
+                        sink.on_event(TurnEvent::ToolPreview {
+                            call_id: call.call_id.clone(),
+                            diff: Some(diff),
+                            error: None,
+                        })
+                    }
                     Preview::Error(error) => {
+                        let (shown, _) = lca_debug::secret::redact_tool_text(&error);
                         sink.on_event(TurnEvent::ToolPreview {
                             call_id: call.call_id.clone(),
                             diff: None,
-                            error: Some(error.clone()),
+                            error: Some(shown),
                         });
                         return TurnStep::Continue(ToolResult::error(call.call_id.clone(), error));
                     }

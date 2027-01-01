@@ -156,7 +156,15 @@ impl Chat {
     fn apply_model_refresh(&mut self, result: Result<Vec<crate::state::ModelRow>, String>) {
         match result {
             Err(provider) => {
-                if let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() {
+                let initial_empty = self
+                    .world
+                    .overlays
+                    .get::<ModelPicker>()
+                    .is_some_and(|picker| picker.loading && picker.models.is_empty());
+                if initial_empty {
+                    self.world.overlays.clear::<ModelPicker>();
+                    self.dispatch_extension_command("model", "");
+                } else if let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() {
                     picker.loading = false;
                     picker.refresh_status = ModelRefreshStatus::Failed(provider);
                 }

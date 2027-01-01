@@ -78,7 +78,7 @@ fn the_settle_paints_the_outcome_error_only_when_the_turn_painted_nothing() {
 fn the_error_event_sets_the_flag_and_a_new_turn_clears_it() {
     let events = crate::module_text("crates/lca-ui/src/chat_turn_events.rs");
     let error_arm = events
-        .find("TurnEvent::Error { message, .. } => {")
+        .find("TurnEvent::Error { message, class, .. } => {")
         .expect("the error arm still exists");
     let arm_end = error_arm
         + events[error_arm..]

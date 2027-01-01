@@ -161,7 +161,13 @@ fn the_thinking_save_keeps_the_model_saves_key() {
 // which means both hint rows are built, not one hard-coded and one forgotten.
 #[test]
 fn both_pickers_build_their_hint_from_the_live_bindings() {
-    let source = code_only(&read("crates/lca-ui/src/chat_overlays.rs"));
+    // Gh #396 split the model body into `chat_model_overlays.rs` at gate 11's
+    // ceiling; both files are the overlay subject this guard covers.
+    let source = format!(
+        "{}\n{}",
+        code_only(&read("crates/lca-ui/src/chat_overlays.rs")),
+        code_only(&read("crates/lca-ui/src/chat_model_overlays.rs"))
+    );
     assert!(
         source.contains("\"app.models.save\""),
         "the model picker's hint names its save action"
@@ -171,7 +177,7 @@ fn both_pickers_build_their_hint_from_the_live_bindings() {
         "and the thinking picker's names its own"
     );
     // Both go through the one hint builder, so the wording cannot drift between
-    // them.
+    // them (the builder, its thinking caller, and its model caller).
     assert!(
         source.matches("save_hint(").count() >= 3,
         "one builder, two call sites (plus its definition)"

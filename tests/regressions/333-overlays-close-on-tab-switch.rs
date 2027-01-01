@@ -172,6 +172,9 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     // Gh #45: the plan's execution prompt waiting on its `clear` compaction;
     // it is not a surface, and a veto drops it when the poll settles.
     "plan_clear_prompt",
+    // Gh #396: the catalog cache's fetch time, paired with `model_rows_cache`.
+    // A cache timestamp, not a surface; a tab switch must not make it stale.
+    "model_rows_fetched_at",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.
