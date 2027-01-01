@@ -119,7 +119,7 @@ async fn run(f: &mut Fixture, prompt: &mut ScriptedPrompt) -> Vec<TurnEvent> {
 // Verifies: gh #392 - **a missing old text gives the red header and no question**:
 // the preview reports the match failure and no permission prompt is raised.
 #[tokio::test]
-async fn a_missing_old_text_stops_before_the_permission_question() {
+async fn a_text_that_is_not_found_gives_the_red_header_and_no_question() {
     let mut f = fixture(
         "notfound",
         one_call_provider(

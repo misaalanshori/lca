@@ -252,6 +252,9 @@ fn scoped_models(chat: &mut Chat) {
             rows: Vec::new(),
             checked: Vec::new(),
             selected: 0,
+            query: String::new(),
+            matches: Vec::new(),
+            dirty: false,
         });
 }
 

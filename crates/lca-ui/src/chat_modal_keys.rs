@@ -18,8 +18,7 @@ use super::chat_pickers::TRUST_OPTIONS;
 use super::state::{Action, TrustChoice};
 use crate::chat_pickers::SteppedWizard;
 use crate::chat_pickers::{
-    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
-    ThinkingPicker, TrustPicker,
+    ForkPicker, GrantPicker, SettingsPicker, ThemePicker, ThinkingPicker, TrustPicker,
 };
 use crate::chat_tree::TreePicker;
 use crate::resume::ResumePicker;
@@ -795,69 +794,6 @@ impl Chat {
         None
     }
 
-    /// The `/scoped-models` checklist keys (gh #204): up/down move,
-    /// space toggles the row, `a` flips the whole list, enter saves
-    /// (an empty save refuses - an empty scope means no restriction),
-    /// escape discards.
-    pub(super) fn handle_scoped_models_key(
-        &mut self,
-        _data: &str,
-        key: Option<&str>,
-    ) -> Option<Action> {
-        if let Some(mut picker) = self.world.overlays.take::<ScopedModelsPicker>() {
-            match key {
-                Some("escape") => {}
-                Some("up") => {
-                    picker.selected = picker.selected.saturating_sub(1);
-                    self.world.overlays.set(picker);
-                }
-                Some("down") => {
-                    if !picker.rows.is_empty() {
-                        picker.selected = (picker.selected + 1).min(picker.rows.len() - 1);
-                    }
-                    self.world.overlays.set(picker);
-                }
-                Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
-                    if let Some(next) = key.and_then(|key| {
-                        Self::page_selected(
-                            picker.selected,
-                            picker.rows.len().saturating_sub(1),
-                            key,
-                        )
-                    }) {
-                        picker.selected = next;
-                    }
-                    self.world.overlays.set(picker);
-                }
-                Some("space") => {
-                    picker.toggle_selected();
-                    self.world.overlays.set(picker);
-                }
-                Some("a") => {
-                    picker.toggle_all();
-                    self.world.overlays.set(picker);
-                }
-                Some("enter") => {
-                    if picker.checked.is_empty() {
-                        self.say("keep at least one model in rotation".to_string());
-                        self.world.overlays.set(picker);
-                    } else if let Some(save) = self.world.options.hooks.save_scoped_models.clone() {
-                        // gh #233: the rotation scope shapes the offered set.
-                        self.invalidate_models();
-                        self.say(save(picker.checked.clone()));
-                    } else {
-                        self.say("scoped models are not available in this host".to_string());
-                    }
-                }
-                _ => {
-                    self.world.overlays.set(picker);
-                }
-            }
-            return Some(Action::Continue);
-        }
-        None
-    }
-
     /// The `/fork` user-message picker's keys (gh #203): up/down move
     /// (wrapping, pi's shape), enter forks and switches in-process,
     /// escape closes.
@@ -1078,98 +1014,6 @@ impl Chat {
                     if edited {
                         self.resume_index_missing();
                     }
-                }
-            }
-            return Some(Action::Continue);
-        }
-        None
-    }
-
-    /// The `/model` picker's keys (R9): a search box where up/down navigate and printable keys edit the query.
-    pub(super) fn handle_model_picker_key(
-        &mut self,
-        data: &str,
-        key: Option<&str>,
-    ) -> Option<Action> {
-        // The `/model` picker owns the keyboard while open (R9): a search box
-        // where up/down navigate and printable keys edit the query.
-        if let Some(mut picker) = self.world.overlays.take::<ModelPicker>() {
-            match key {
-                // pi's `app.models.save`: the highlighted row becomes the
-                // default every new session resolves (gh #8). The host
-                // writes it - the config file is its file - and answers
-                // with what to show; the picker stays open, pi's shape.
-                Some("ctrl+s") => {
-                    if let Some(id) = picker.selected_model().map(str::to_string) {
-                        let notice = match &self.world.options.hooks.save_default_model {
-                            Some(save) => save(&id),
-                            None => {
-                                "saving a default model is not available in this host".to_string()
-                            }
-                        };
-                        self.say(crate::state::sanitize_block(&notice));
-                    }
-                    self.world.overlays.set(picker);
-                }
-                Some("escape") => {}
-                Some("enter") => {
-                    if let Some(id) = picker.selected_model().map(str::to_string) {
-                        // The row's id, raw: the label decoration never
-                        // reaches this path (G2).
-                        // Gh #123: the invoker answers with a plan now, so the
-                        // picker runs it through the same executor every command
-                        // goes through instead of reading one effect out of it.
-                        // Gh #672: the model record belongs to the visible tab.
-                        let effects = self.with_live_session(|chat| {
-                            (chat.world.options.invoke_command)("model", &id)
-                        });
-                        // A silent plan still needs a receipt here: confirming a
-                        // picker row must name what it chose (gh #386 gap 2's row),
-                        // and a command that says nothing is normal everywhere else.
-                        let silent = effects
-                            .iter()
-                            .all(|effect| matches!(effect, lca_protocol::CommandEffect::None));
-                        if self.run_command_effects(effects) == Action::Submit {
-                            return Some(Action::Submit);
-                        }
-                        if silent {
-                            self.say_status("model", format!("model: {id}"));
-                        }
-                    }
-                }
-                Some("up") => {
-                    picker.selected = picker.selected.saturating_sub(1);
-                    self.world.overlays.set(picker);
-                }
-                Some("down") => {
-                    if !picker.matches.is_empty() {
-                        picker.selected = (picker.selected + 1).min(picker.matches.len() - 1);
-                    }
-                    self.world.overlays.set(picker);
-                }
-                Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
-                    if let Some(next) = key.and_then(|key| {
-                        Self::page_selected(
-                            picker.selected,
-                            picker.matches.len().saturating_sub(1),
-                            key,
-                        )
-                    }) {
-                        picker.selected = next;
-                    }
-                    self.world.overlays.set(picker);
-                }
-                Some("backspace") => {
-                    picker.query.pop();
-                    picker.refilter();
-                    self.world.overlays.set(picker);
-                }
-                _ => {
-                    if let Some(text) = printable(data).or_else(|| paste_text(data)) {
-                        picker.query.push_str(&text);
-                        picker.refilter();
-                    }
-                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);

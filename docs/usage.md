@@ -943,6 +943,24 @@ back to a single truncated line on the hint, so the list never loses a row to it
 ### Rotate the model quickly
 
 - `/scoped-models` — choose which models `Ctrl+P` cycles through.
+  In its checklist: `↑`/`↓` move, typing searches the ranked list, `Space`
+  toggles the highlighted row, `Ctrl+A` toggles every matching row, `Alt+↑`/
+  `Alt+↓` reorder the highlighted entry when the query is empty, `Enter` saves
+  the rotation, and `Esc` discards. The title reads `scoped-models (unsaved)`
+  until `Enter` saves, and a row whose model is in no offered list is struck
+  through and marked `[unavailable]`.
+- `/model` — in its picker: `↑`/`↓` move, typing filters by model identity,
+  `Tab` switches between `scope: all` and `scope: chosen (n)`, `Enter` picks,
+  `Ctrl+S` saves the highlighted model as the new-session default, and `Esc`
+  cancels. The scope row sits under the search field and the last row names
+  the highlighted model's provider, id, context size, and price; both always
+  occupy their space. A stored list older than ten minutes opens at once and
+  refreshes in the background (`refreshing…`, then `updated` or
+  `could not refresh: <provider>`), keeping the highlighted model by id.
+- `Shift+Tab` (`app.thinking.cycle`) steps through the thinking levels the
+  current model supports, updating the footer and the editor border. It is
+  unbound when another action claims `Shift+Tab`, and it does not cycle in
+  plan mode.
 
 ### The full command surface
 

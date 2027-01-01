@@ -196,6 +196,13 @@ pub fn tui_keybindings() -> &'static [(&'static str, KeybindingDefinition)] {
             "app.thinking.toggle",
             def!(&["alt+t"], "Expand the thinking run"),
         ),
+        // Gh #396: cycle the current model's thinking levels in place. The
+        // default is Shift+Tab only while that key is free in the resolved
+        // keymap; `rebuild` unbinds it when another action claims it.
+        (
+            "app.thinking.cycle",
+            def!(&["shift+tab"], "Cycle the thinking level"),
+        ),
         ("app.tabs.new", def!(&["ctrl+t"], "Open a session tab")),
         (
             "app.tabs.close",
@@ -677,6 +684,23 @@ impl KeybindingsManager {
                 None => defaults,
             };
             self.keys_by_action.insert((*action).to_string(), keys);
+        }
+        // Gh #396: Shift+Tab is the thinking-cycle default only when it is
+        // free in the current keymap; if any other action claims it, the
+        // cycle action stays unbound rather than conflicting.
+        if !self.user_bindings.contains_key("app.thinking.cycle")
+            && self
+                .keys_by_action
+                .get("app.thinking.cycle")
+                .is_some_and(|keys| keys.iter().any(|key| key == "shift+tab"))
+        {
+            let taken = self.keys_by_action.iter().any(|(action, keys)| {
+                action != "app.thinking.cycle" && keys.iter().any(|key| key == "shift+tab")
+            });
+            if taken {
+                self.keys_by_action
+                    .insert("app.thinking.cycle".to_string(), Vec::new());
+            }
         }
     }
 

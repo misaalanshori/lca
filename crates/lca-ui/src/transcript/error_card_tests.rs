@@ -69,7 +69,7 @@ fn expanded_error_shows_its_last_line() {
 // Verifies: gh #390 - **one-line errors look as today**: the whole text in the
 // error role, no digest marker and no extra rows.
 #[test]
-fn a_one_line_error_looks_as_it_did_before() {
+fn one_line_errors_look_as_today() {
     let theme = Theme::colored();
     let mut transcript = Transcript::new();
     transcript.push_error("provider returned HTTP 401");

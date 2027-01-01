@@ -31,14 +31,14 @@ pub use crate::state_hooks::{
     DoubleEscapeAction, EditorComponentRenderer, ExternalEditor, ForkAt, ForkAtRecord, GrantList,
     GrantRevoke, InteractiveShell, KeyInjector, ListLabels, LoadAttachment, LoginCancel,
     LoginComplete, LoginConfirm, LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll,
-    ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist, PollBugSummaryState,
-    ProjectSettingPersist, PromptTemplates, RecordTurn, RegionInteractor, RegionRenderer, Reload,
-    RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenFrame,
-    ScreenModePersist, ScreenPublisher, SessionControlAction, SessionControlPoll,
-    SessionControlView, SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart,
-    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, StartBugSummary, SwitchConfirm,
-    SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply,
-    TrustNeeded,
+    ModelCycle, ModelDetail, ModelFacts, ModelList, ModelRefresh, ModelSave, NewSession, OpenUrl,
+    PlanModePersist, PollBugSummaryState, ProjectSettingPersist, PromptTemplates, RecordTurn,
+    RegionInteractor, RegionRenderer, Reload, RenameSession, ResumeElsewhere, ResumePlanMode,
+    SaveScopedModels, ScopedModels, ScreenFrame, ScreenModePersist, ScreenPublisher,
+    SessionControlAction, SessionControlPoll, SessionControlView, SessionIndexStart, SessionList,
+    SessionStreamPoll, SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner,
+    StageBug, StartBugSummary, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave,
+    ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -616,6 +616,11 @@ pub struct UiHooks {
     /// The live model list for `/model` (falls back to the startup
     /// `UiOptions::models` when absent).
     pub models: Option<ModelList>,
+    /// The background refresh for `/model` (gh #396): `Ok(rows)` updates the
+    /// cached list, `Err(provider)` names the provider that failed.
+    pub model_refresh: Option<ModelRefresh>,
+    /// Detail-line facts for the highlighted `/model` row (gh #396).
+    pub model_detail: Option<ModelDetail>,
     /// The prompt templates for `/name` commands (gh #58): collected
     /// live, so a new file works without a restart. Absent keeps the
     /// unknown-command refusal.

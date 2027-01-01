@@ -130,6 +130,14 @@ impl Chat {
             self.transcript.toggle_thinking_expanded();
             return Action::Continue;
         }
+        // Gh #396: `app.thinking.cycle` steps the current model's supported
+        // levels. Plan mode keeps its own claim on the key when bound there.
+        if self.keybindings.matches(data, "app.thinking.cycle") {
+            if !self.world.options.hooks.plan_mode.snapshot().enabled() {
+                self.cycle_thinking_level();
+            }
+            return Action::Continue;
+        }
         // gh #209: session tabs - new, close (empty composer only,
         // so Ctrl+W keeps deleting words with text), cycle, and
         // Alt+digit direct jumps. Pickers own the keyboard while open

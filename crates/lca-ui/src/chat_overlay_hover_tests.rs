@@ -178,6 +178,9 @@ fn scoped_models_click_toggles_instead_of_saving() {
             }],
             checked: vec!["a".to_string()],
             selected: 0,
+            query: String::new(),
+            matches: vec![0],
+            dirty: false,
         });
     chat.confirm_picker_item();
     assert!(

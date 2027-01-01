@@ -232,101 +232,7 @@ pub struct HubRow {
     pub installed: bool,
 }
 
-/// The `/model` picker (R9): a searchable list of the provider's models,
-/// pi's `model-selector.ts` shape (minus the catalog refresh, which the
-/// host does at startup).
-pub struct ModelPicker {
-    /// Every offered row, with the provider its search needs (gh #396).
-    /// Selection returns the id; rendering shows the label (G2: labels are
-    /// display-only - which is why the label could not be searched as the
-    /// identity).
-    pub models: Vec<crate::chat_model_search::ModelEntry>,
-    /// The typed search query.
-    pub query: String,
-    /// The indices into `models` that match.
-    pub matches: Vec<usize>,
-    /// The highlighted row (an index into `matches`).
-    pub selected: usize,
-    /// A background discovery is still running (gh #232): the body
-    /// shows a loading line until the rows land.
-    pub loading: bool,
-    /// The spinner frame's clock (bumped by `Chat::tick` on its 80 ms
-    /// cadence while `loading` holds).
-    pub loading_advanced: std::time::Instant,
-    /// The visible spinner frame.
-    pub loading_frame: usize,
-}
-
-impl ModelPicker {
-    /// Open the picker over `(id, label, provider)` rows (gh #396).
-    pub fn new(models: Vec<crate::state::ModelRow>) -> ModelPicker {
-        let matches = (0..models.len()).collect();
-        ModelPicker {
-            models,
-            query: String::new(),
-            matches,
-            selected: 0,
-            loading: false,
-            loading_advanced: std::time::Instant::now(),
-            loading_frame: 0,
-        }
-    }
-
-    /// Advance the loading spinner (gh #232): one frame per 80 ms
-    /// cadence while a background discovery runs. Returns `true` when
-    /// the frame moved, so the loop knows to repaint.
-    pub fn tick(&mut self) -> bool {
-        if !self.loading || self.loading_advanced.elapsed() < crate::separator::FRAME_MS {
-            return false;
-        }
-        self.loading_frame += 1;
-        self.loading_advanced = std::time::Instant::now();
-        true
-    }
-
-    /// Re-filter after a query change, keeping the selection in range.
-    ///
-    /// Gh #396: the match is over the model's **identity** (provider, `provider/id`,
-    /// bare id) and the result is **scored**, not merely filtered. The old
-    /// `label.contains(query)` could not tell `openai/gpt-5` from
-    /// `openrouter/openai/gpt-5` - the proxy's label contains the direct entry's
-    /// whole name - and it could not see a transposition.
-    pub fn refilter(&mut self) {
-        self.matches = crate::chat_model_search::rank(&self.models, &self.query);
-        if self.selected >= self.matches.len() {
-            self.selected = self.matches.len().saturating_sub(1);
-        }
-    }
-
-    /// Apply the defined unfiltered order (current, then default, then
-    /// alphabetical) and clear the query (gh #396 rule 4).
-    ///
-    /// Called when the picker opens and when a query is cleared, so the order a
-    /// reader sees is defined rather than "whatever order the catalog arrived in".
-    pub fn reset_order(&mut self, current: Option<&str>, default: Option<&str>) {
-        let ordered = crate::chat_model_search::default_order(&self.models, current, default);
-        let mut reordered: Vec<crate::chat_model_search::ModelEntry> =
-            Vec::with_capacity(ordered.len());
-        for index in &ordered {
-            if let Some(entry) = self.models.get(*index) {
-                reordered.push(entry.clone());
-            }
-        }
-        self.models = reordered;
-        self.query.clear();
-        self.refilter();
-        // The current model leads the unfiltered list, so its row is the start.
-        self.selected = 0;
-    }
-
-    /// The highlighted row's raw id, when any: what selection passes on.
-    pub fn selected_model(&self) -> Option<&str> {
-        self.matches
-            .get(self.selected)
-            .and_then(|index| self.models.get(*index))
-            .map(|entry| entry.id.as_str())
-    }
-}
+pub use crate::chat_model_picker::{ModelPicker, ModelRefreshStatus};
 
 /// The `/fork` user-message picker (gh #203): the transcript's user
 /// messages in order, pi's `UserMessageSelector` shape (one-line preview
@@ -349,14 +255,21 @@ impl ForkPicker {
 /// The `/scoped-models` checklist (gh #204): every offered model with
 /// its checked state, pi's `scoped-models-selector` shape (checkbox +
 /// label + context) in our picker chrome. Enter saves, escape
-/// discards, `a` flips the whole list.
+/// discards, `Ctrl+A` flips the matching rows, `/` searches, `Alt+Up`/
+/// `Alt+Down` reorder the highlighted entry.
 pub struct ScopedModelsPicker {
-    /// The rows in catalog order.
+    /// The rows in display order (reordered in place by Alt+Up/Down).
     pub rows: Vec<crate::state::ScopedModelRow>,
     /// The checked ids (starts as the ids flagged enabled).
     pub checked: Vec<String>,
-    /// The highlighted row.
+    /// The highlighted row (a position into `matches`).
     pub selected: usize,
+    /// The type-to-filter query (ranked with `/model`'s identity search).
+    pub query: String,
+    /// The indices into `rows` that match the query, in display order.
+    pub matches: Vec<usize>,
+    /// Whether the checklist has changed since it opened (`(unsaved)` title).
+    pub dirty: bool,
 }
 
 impl ScopedModelsPicker {
@@ -367,11 +280,58 @@ impl ScopedModelsPicker {
             .filter(|row| row.enabled)
             .map(|row| row.id.clone())
             .collect();
+        let matches = (0..rows.len()).collect();
         ScopedModelsPicker {
             rows,
             checked,
             selected: 0,
+            query: String::new(),
+            matches,
+            dirty: false,
         }
+    }
+
+    /// Re-rank the rows against the query using `/model`'s identity search.
+    pub fn refilter(&mut self) {
+        if self.query.trim().is_empty() {
+            self.matches = (0..self.rows.len()).collect();
+        } else {
+            let entries: Vec<crate::chat_model_search::ModelEntry> = self
+                .rows
+                .iter()
+                .map(|row| {
+                    crate::chat_model_search::ModelEntry::without_provider(
+                        row.id.clone(),
+                        row.label.clone(),
+                    )
+                })
+                .collect();
+            self.matches = crate::chat_model_search::rank(&entries, &self.query);
+        }
+        self.selected = self.selected.min(self.matches.len().saturating_sub(1));
+    }
+
+    /// The visible rows in display order, with their drawn position.
+    #[must_use]
+    pub fn visible(&self) -> Vec<(usize, &crate::state::ScopedModelRow)> {
+        self.matches
+            .iter()
+            .enumerate()
+            .filter_map(|(position, index)| self.rows.get(*index).map(|row| (position, row)))
+            .collect()
+    }
+
+    /// The highlighted row's index into `rows`.
+    #[must_use]
+    pub fn selected_row_index(&self) -> Option<usize> {
+        self.matches.get(self.selected).copied()
+    }
+
+    /// The highlighted row itself.
+    #[must_use]
+    pub fn selected_row(&self) -> Option<&crate::state::ScopedModelRow> {
+        self.selected_row_index()
+            .and_then(|index| self.rows.get(index))
     }
 
     /// Whether the row's id is checked.
@@ -381,14 +341,15 @@ impl ScopedModelsPicker {
 
     /// Flip the highlighted row's checked state.
     pub fn toggle_selected(&mut self) {
-        let Some(row) = self.rows.get(self.selected) else {
+        let Some(id) = self.selected_row().map(|row| row.id.clone()) else {
             return;
         };
-        if let Some(at) = self.checked.iter().position(|id| id == &row.id) {
+        if let Some(at) = self.checked.iter().position(|checked| *checked == id) {
             self.checked.remove(at);
         } else {
-            self.checked.push(row.id.clone());
+            self.checked.push(id);
         }
+        self.dirty = true;
     }
 
     /// How many models are explicitly configured: `0` when every row is
@@ -403,13 +364,50 @@ impl ScopedModelsPicker {
         }
     }
 
+    /// Flip every **matching** row (gh #396, `Ctrl+A`): all matching become
+    /// checked unless all are already checked, then all matching clear.
+    pub fn toggle_matching(&mut self) {
+        let ids: Vec<String> = self
+            .matches
+            .iter()
+            .filter_map(|index| self.rows.get(*index).map(|row| row.id.clone()))
+            .collect();
+        let all_checked = !ids.is_empty() && ids.iter().all(|id| self.is_checked(id));
+        if all_checked {
+            self.checked.retain(|id| !ids.contains(id));
+        } else {
+            for id in ids {
+                if !self.checked.contains(&id) {
+                    self.checked.push(id);
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
     /// Check every row, or clear the whole list when all are checked.
     pub fn toggle_all(&mut self) {
-        if self.checked.len() == self.rows.len() {
-            self.checked.clear();
-        } else {
-            self.checked = self.rows.iter().map(|row| row.id.clone()).collect();
+        self.toggle_matching();
+    }
+
+    /// Move the highlighted entry up/down in the ordering and keep the
+    /// highlight on it (gh #396, only without a query).
+    pub fn move_selected_entry(&mut self, delta: isize) {
+        if !self.query.trim().is_empty() || self.rows.is_empty() {
+            return;
         }
+        let Some(current) = self.selected_row_index() else {
+            return;
+        };
+        let last = self.rows.len() as isize - 1;
+        let target = (current as isize + delta).clamp(0, last) as usize;
+        if target == current {
+            return;
+        }
+        self.rows.swap(current, target);
+        self.matches = (0..self.rows.len()).collect();
+        self.selected = target;
+        self.dirty = true;
     }
 }
 

@@ -460,9 +460,13 @@ pub struct Chat {
     /// hook. `None` means unlisted; login, switch, grant, reload, and
     /// scope events clear it (see `invalidate_models`).
     pub(crate) model_rows_cache: Option<Vec<crate::state::ModelRow>>,
-    /// A background catalog discovery's rows (gh #232): the picker
-    /// opened instantly and this fills it when the thread lands.
-    pub(crate) model_refresh: Option<std::sync::mpsc::Receiver<Vec<crate::state::ModelRow>>>,
+    /// When the cached catalog was fetched (gh #396): older than ten minutes
+    /// triggers a background refresh on the next `/model` open.
+    pub(crate) model_rows_fetched_at: Option<std::time::Instant>,
+    /// A background catalog discovery's result (gh #232/#396): the picker
+    /// opened instantly and this fills or refreshes it when the thread lands.
+    pub(crate) model_refresh:
+        Option<std::sync::mpsc::Receiver<Result<Vec<crate::state::ModelRow>, String>>>,
     /// A dialog-capable extension command running off the interface thread
     /// (gh #224): the owning tab and the channel its plan returns on. The owner
     /// is an id (gh #726), never a bar position.
@@ -711,6 +715,7 @@ impl Chat {
             },
             shell: None,
             model_rows_cache: None,
+            model_rows_fetched_at: None,
             model_refresh: None,
             dialog_command: None,
             queue_parked_for_command: false,
@@ -1085,6 +1090,9 @@ mod resume_delete_tests;
 #[path = "chat_precedence_tests.rs"]
 mod precedence_tests;
 // Gh #388: border colour mode signal rows.
+#[cfg(test)]
+#[path = "chat_audit396_tests.rs"]
+mod audit396_tests;
 #[cfg(test)]
 #[path = "chat_border_tests.rs"]
 mod border_tests;

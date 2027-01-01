@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::chat::Chat;
-use crate::chat_pickers::ModelPicker;
+use crate::chat_pickers::{ModelPicker, ModelRefreshStatus};
 
 impl Chat {
     /// The models `/model` should offer: the host's live list when one is
@@ -30,27 +30,79 @@ impl Chat {
         self.model_rows_cache.clone()
     }
 
+    /// The chosen-rotation ids from the scoped-models hook (gh #396).
+    fn chosen_model_ids(&self, rows: &[crate::state::ModelRow]) -> Vec<String> {
+        match &self.world.options.hooks.scoped_models {
+            Some(list) => list()
+                .into_iter()
+                .filter(|row| row.enabled)
+                .map(|row| row.id)
+                .collect(),
+            None => rows.iter().map(|row| row.id.clone()).collect(),
+        }
+    }
+
+    /// Whether the cached catalog is older than ten minutes (gh #396).
+    fn catalog_is_stale(&self) -> bool {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(600);
+        self.model_rows_fetched_at
+            .is_none_or(|at| at.elapsed() >= TTL)
+    }
+
+    /// Ask the providers in the background (gh #396): `model_refresh` when
+    /// wired, else the plain `models` hook.
+    fn spawn_model_refresh(&mut self) {
+        if self.model_refresh.is_some() {
+            return;
+        }
+        let refresh = self.world.options.hooks.model_refresh.clone();
+        let fallback = self.world.options.hooks.models.clone();
+        if refresh.is_none() && fallback.is_none() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.model_refresh = Some(rx);
+        std::thread::spawn(move || {
+            let result = match refresh {
+                Some(refresh) => refresh(),
+                None => Ok(fallback.map(|list| list()).unwrap_or_default()),
+            };
+            let _ = tx.send(result);
+        });
+    }
+
     /// Open the picker instantly (gh #232): snapshot rows show on the
     /// same frame with no refresh; a missing (or empty) snapshot opens
     /// a loading picker and enumerates on a background thread, which
     /// `poll_model_refresh` collects. Never blocks on providers. A
     /// host without a list hook gets the startup snapshot (a cheap
     /// clone); empty still falls through to consent below.
+    ///
+    /// Gh #396: a stored list older than ten minutes still opens at once and
+    /// starts a background refresh; the footer names its state.
     pub(crate) fn open_model_picker(&mut self) {
         // A usable snapshot answers on the same frame; missing or
         // listed-but-empty falls to the loader below (consent may
         // still answer).
         match self.model_rows_snapshot() {
             Some(rows) if !rows.is_empty() => {
-                let mut picker = ModelPicker::new(rows);
+                let mut picker = ModelPicker::new(rows.clone());
                 picker.loading = false;
+                let chosen = self.chosen_model_ids(&rows);
+                picker.chosen_ids = chosen;
                 // Gh #396 rule 4: a defined unfiltered order, not catalog order.
-                // The default is not reachable from here (the host owns the config
-                // file), so the picker orders current-first-then-alphabetical and
-                // the host's `save_default_model` is what a user reaches for.
                 let current = self.model_label();
                 picker.reset_order(Some(&current), None);
+                let can_refresh = self.world.options.hooks.model_refresh.is_some()
+                    || self.world.options.hooks.models.is_some();
+                let stale = self.catalog_is_stale() && can_refresh;
+                if stale {
+                    picker.refresh_status = ModelRefreshStatus::Refreshing;
+                }
                 self.world.overlays.set(picker);
+                if stale {
+                    self.spawn_model_refresh();
+                }
                 return;
             }
             _ => {}
@@ -58,7 +110,9 @@ impl Chat {
         let Some(list) = self.world.options.hooks.models.clone() else {
             let rows = self.world.options.models.clone();
             if !rows.is_empty() {
-                let mut picker = ModelPicker::new(rows);
+                let mut picker = ModelPicker::new(rows.clone());
+                let chosen = self.chosen_model_ids(&rows);
+                picker.chosen_ids = chosen;
                 let current = self.model_label();
                 picker.reset_order(Some(&current), None);
                 self.world.overlays.set(picker);
@@ -67,14 +121,10 @@ impl Chat {
         };
         let mut picker = ModelPicker::new(Vec::new());
         picker.loading = true;
+        picker.refresh_status = ModelRefreshStatus::Refreshing;
         self.world.overlays.set(picker);
-        if self.model_refresh.is_none() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.model_refresh = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(list());
-            });
-        }
+        let _ = list;
+        self.spawn_model_refresh();
     }
 
     /// Collect a landed background discovery (gh #232): stash the
@@ -83,12 +133,12 @@ impl Chat {
     /// the loader and run the extension `model` command so endpoint
     /// consent (gh #31) still fires. Returns `true` when rows landed.
     pub(crate) fn poll_model_refresh(&mut self) -> bool {
-        let rows = match self.model_refresh.as_ref().map(|rx| rx.try_recv()) {
-            Some(Ok(rows)) => rows,
+        let result = match self.model_refresh.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(result)) => result,
             _ => return false,
         };
         self.model_refresh = None;
-        self.apply_model_refresh(rows);
+        self.apply_model_refresh(result);
         true
     }
 
@@ -96,34 +146,48 @@ impl Chat {
     /// deterministic (the hook answers instantly there).
     #[cfg(test)]
     pub(crate) fn drain_model_refresh(&mut self) {
-        let rows = self.model_refresh.take().and_then(|rx| rx.recv().ok());
-        if let Some(rows) = rows {
-            self.apply_model_refresh(rows);
+        let result = self.model_refresh.take().and_then(|rx| rx.recv().ok());
+        if let Some(result) = result {
+            self.apply_model_refresh(result);
+        }
+    }
+
+    /// Apply one background refresh result (gh #396).
+    fn apply_model_refresh(&mut self, result: Result<Vec<crate::state::ModelRow>, String>) {
+        match result {
+            Err(provider) => {
+                if let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() {
+                    picker.loading = false;
+                    picker.refresh_status = ModelRefreshStatus::Failed(provider);
+                }
+            }
+            Ok(rows) => self.apply_model_rows(rows),
         }
     }
 
     /// Stash arriving rows and settle the open picker (gh #232).
-    fn apply_model_refresh(&mut self, rows: Vec<crate::state::ModelRow>) {
+    fn apply_model_rows(&mut self, rows: Vec<crate::state::ModelRow>) {
         self.model_rows_cache = Some(rows.clone());
+        self.model_rows_fetched_at = Some(std::time::Instant::now());
         // Read the active model before borrowing the picker (gh #396).
         let current = self.model_label();
+        let chosen = self.chosen_model_ids(&rows);
         let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() else {
             return;
         };
-        if !picker.loading {
-            return;
-        }
+        let was_loading = picker.loading;
         if rows.is_empty() {
-            self.world.overlays.clear::<ModelPicker>();
-            self.dispatch_extension_command("model", "");
+            if was_loading {
+                self.world.overlays.clear::<ModelPicker>();
+                self.dispatch_extension_command("model", "");
+            } else {
+                picker.refresh_status = ModelRefreshStatus::Updated;
+            }
             return;
         }
-        picker.models = rows;
         picker.loading = false;
-        // Gh #396: the arriving rows get the same defined order the opening path
-        // applies, so a background discovery does not reintroduce catalog order.
-        picker.reset_order(Some(&current), None);
-        picker.selected = picker.selected.min(picker.matches.len().saturating_sub(1));
+        picker.replace_rows(rows, Some(&current), chosen);
+        picker.refresh_status = ModelRefreshStatus::Updated;
     }
 
     /// Clear the catalog snapshot (gh #233): login, switch, grant,
@@ -132,6 +196,7 @@ impl Chat {
     /// dies with it (gh #232): its rows predate the event.
     pub(crate) fn invalidate_models(&mut self) {
         self.model_rows_cache = None;
+        self.model_rows_fetched_at = None;
         self.model_refresh = None;
     }
 }

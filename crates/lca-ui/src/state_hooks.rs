@@ -281,6 +281,26 @@ pub type CurrentSessionId = Arc<dyn Fn() -> String + Send + Sync>;
 /// after the endpoint's ad-hoc grant) reaches the picker without a restart.
 pub type ModelList = Arc<dyn Fn() -> Vec<ModelRow> + Send + Sync>;
 
+/// The host's background catalog refresh (gh #396): asks the providers for
+/// rows, returning an error naming the provider that could not refresh.
+pub type ModelRefresh = Arc<dyn Fn() -> Result<Vec<ModelRow>, String> + Send + Sync>;
+
+/// Facts about one model row for the `/model` detail line (gh #396).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelFacts {
+    /// The provider that bills the call.
+    pub provider: String,
+    /// The raw model id.
+    pub id: String,
+    /// Context window in tokens (0 unknown).
+    pub context: u32,
+    /// `(input, output)` USD per million tokens, when priced.
+    pub price: Option<(f64, f64)>,
+}
+
+/// Look up the detail-line facts for one highlighted model id (gh #396).
+pub type ModelDetail = Arc<dyn Fn(&str) -> Option<ModelFacts> + Send + Sync>;
+
 /// Cycles the session's model one step (`"forward"` / `"backward"`),
 /// returning the notice to show (gh #8, pi's `cycleForward`/`cycleBackward`).
 /// The host owns the switch, so a cycle is a `/model` switch in every

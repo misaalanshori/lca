@@ -379,6 +379,8 @@ impl Ui {
                     super::display::model_rows(&ui.offered_models(), &ui.live_name())
                 }))
             },
+            model_refresh: Some(super::model_hooks::refresh(self.clone())),
+            model_detail: Some(super::model_hooks::detail(self.clone())),
             prompt_templates: {
                 let ui = self.clone();
                 Some(Arc::new(move || {

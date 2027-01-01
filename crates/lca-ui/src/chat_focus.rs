@@ -56,6 +56,8 @@ pub(crate) fn paint_caret(theme_is_colored: bool, show_hardware_cursor: bool) ->
 pub enum Field {
     /// `/model` search.
     ModelSearch,
+    /// `/scoped-models` search.
+    ScopedSearch,
     /// `/resume` search.
     ResumeSearch,
     /// `/resume`'s inline rename (`Ctrl+R`, gh #395 slice 4).
@@ -91,6 +93,7 @@ impl Field {
         use crate::overlays::OverlayKind;
         match self {
             Field::ModelSearch => OverlayKind::Model,
+            Field::ScopedSearch => OverlayKind::ScopedModels,
             Field::ResumeSearch | Field::ResumeRename => OverlayKind::Resume,
             Field::ExtensionFilter => OverlayKind::ExtensionHub,
             Field::SettingsSearch | Field::SettingsEdit => OverlayKind::Settings,

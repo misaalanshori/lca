@@ -9,11 +9,10 @@ use crate::chat_mcp::McpManager;
 use crate::chat_pickers::SteppedWizard;
 use crate::chat_pickers::TRUST_OPTIONS;
 use crate::chat_pickers::{
-    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
-    ThinkingPicker, TrustPicker,
+    ForkPicker, GrantPicker, SettingsPicker, ThemePicker, ThinkingPicker, TrustPicker,
 };
 use crate::chat_tree::TreePicker;
-use crate::empty_states::{EmptySurface, collection_summary, empty_state};
+use crate::empty_states::{EmptySurface, empty_state};
 use crate::resume::ResumePicker;
 use crate::state::PickerPrompt;
 
@@ -81,7 +80,6 @@ pub(super) fn sensitive_read_name(action: &str) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     lca_permissions::sensitive::is_sensitive(path).then(|| name.to_string())
 }
-const HINT_SCOPED_MODELS: &str = "↑↓ move · space toggle · a all · enter save · esc close";
 
 /// The modal's title from one rendered line (gh #172): a bordered box
 /// paints its `[title]` in the border role, so the chrome strips escapes
@@ -528,44 +526,9 @@ impl Chat {
             );
             return true;
         }
-        // Gh #204: the `/scoped-models` checklist - checkbox + label +
-        // context, pi's `scoped-models-selector` rows in our chrome.
-        if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
-            let cycle_key = self.keybindings.display_keys("app.model.cycleForward");
-            let cycle = if cycle_key.is_empty() {
-                String::new()
-            } else {
-                format!(" ({cycle_key})")
-            };
-            let summary = collection_summary(picker.configured_count());
-            let mut body = vec![
-                format!("Toggle the quick-cycle rotation{cycle}: {summary}"),
-                String::new(),
-            ];
-            for (row, item) in picker.rows.iter().enumerate() {
-                let mark = if picker.is_checked(&item.id) {
-                    "[x]"
-                } else {
-                    "[ ]"
-                };
-                let cur = if row == picker.selected { '>' } else { ' ' };
-                let context = if item.context == 0 {
-                    String::new()
-                } else {
-                    format!(" ({}k ctx)", item.context / 1_000)
-                };
-                body.push(format!(" {cur} {mark} {}{context}", item.label));
-            }
-            self.picker_overlay(
-                viewport,
-                width,
-                height,
-                "scoped-models",
-                &body,
-                HINT_SCOPED_MODELS,
-                &self.theme,
-                (!picker.rows.is_empty()).then_some(2 + picker.selected),
-            );
+        // Gh #204 + gh #396: the scoped checklist and the `/model` body live
+        // in `chat_model_overlays.rs` (gate 11's ceiling).
+        if self.compose_scoped_models(viewport, width, height) {
             return true;
         }
         if let Some(picker) = self.world.overlays.get::<GrantPicker>() {
@@ -832,61 +795,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = self.world.overlays.get::<ModelPicker>() {
-            let active = self.model_label();
-            let mut body = vec![
-                self.caret_row(
-                    "  search: ",
-                    &picker.query,
-                    "",
-                    crate::chat_focus::Field::ModelSearch,
-                ),
-                String::new(),
-            ];
-            if picker.models.is_empty() && picker.loading {
-                // gh #232: the background discovery is still running -
-                // a spinner line, never a blank box.
-                let frame = crate::separator::FRAMES
-                    .get(picker.loading_frame % crate::separator::FRAMES.len());
-                body.push(format!("  {} Loading models…", frame.unwrap_or(&"…")));
-            } else if picker.models.is_empty() {
-                body.push(format!("  {}", empty_state(EmptySurface::ModelNoModels)));
-            } else if picker.matches.is_empty() {
-                body.push(format!("  {}", empty_state(EmptySurface::ModelNoMatches)));
-            }
-            for (row, index) in picker.matches.iter().enumerate() {
-                let entry = &picker.models[*index];
-                let (raw_id, label) = (&entry.id, &entry.label);
-                if label.trim().is_empty() {
-                    continue;
-                }
-                let cur = if row == picker.selected { '>' } else { ' ' };
-                let mark = if active.ends_with(&format!("/{raw_id}")) || active == raw_id.as_str() {
-                    "  ✓"
-                } else {
-                    ""
-                };
-                body.push(format!(" {cur} {label}{mark}"));
-            }
-            // pi's `(1/126)` position/size row (model-selector.ts): the
-            // list says where you are in it and how big it is.
-            if !picker.matches.is_empty() {
-                body.push(format!(
-                    "  ({}/{})",
-                    picker.selected + 1,
-                    picker.matches.len()
-                ));
-            }
-            self.picker_overlay(
-                viewport,
-                width,
-                height,
-                "model",
-                &body,
-                &save_hint(&self.keybindings, "app.models.save", true),
-                &self.theme,
-                (!picker.matches.is_empty()).then_some(2 + picker.selected),
-            );
+        if self.compose_model_picker(viewport, width, height) {
             return true;
         }
         if let Some(consent) = self.world.overlays.get::<InstallConsent>() {

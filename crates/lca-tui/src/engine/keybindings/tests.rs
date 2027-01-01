@@ -506,3 +506,28 @@ fn the_global_debug_chord_is_shift_ctrl_d_and_respects_overrides() {
     assert!(unbound.keys("tui.onDebug").is_empty());
     assert!(!unbound.matches("\x1b[100;6u", "tui.onDebug"));
 }
+
+// Verifies: gh #396 - `app.thinking.cycle` defaults to Shift+Tab only while
+// that key is free in the current keymap; another action claiming it leaves
+// the cycle action unbound, and an explicit user binding still wins.
+#[test]
+fn thinking_cycle_takes_shift_tab_only_when_free() {
+    let kb = unix_defaults();
+    assert_eq!(kb.primary_key("app.thinking.cycle"), "shift+tab");
+    assert!(kb.matches("\x1b[Z", "app.thinking.cycle"));
+
+    let mut user = BTreeMap::new();
+    user.insert("app.search".to_string(), vec!["shift+tab".to_string()]);
+    let taken = KeybindingsManager::with_user_bindings(user);
+    assert_eq!(taken.primary_key("app.search"), "shift+tab");
+    assert!(
+        taken.keys("app.thinking.cycle").is_empty(),
+        "the cycle action is unbound when Shift+Tab is taken: {:?}",
+        taken.keys("app.thinking.cycle")
+    );
+
+    let mut explicit = BTreeMap::new();
+    explicit.insert("app.thinking.cycle".to_string(), vec!["ctrl+t".to_string()]);
+    let custom = KeybindingsManager::with_user_bindings(explicit);
+    assert_eq!(custom.primary_key("app.thinking.cycle"), "ctrl+t");
+}

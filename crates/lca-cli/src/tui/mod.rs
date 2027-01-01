@@ -48,6 +48,7 @@ pub(crate) use hub::official_source;
 mod label_hooks;
 pub mod login;
 mod login_grant;
+mod model_hooks;
 mod model_rows;
 mod model_select;
 // Gh #543: the pre-interface half of the composition root (`open`, the initial

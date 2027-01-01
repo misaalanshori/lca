@@ -524,7 +524,7 @@ impl Chat {
                 .collect()
         } else if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
             std::iter::repeat_n(None, 2)
-                .chain((0..picker.rows.len()).map(Some))
+                .chain((0..picker.matches.len()).map(Some))
                 .collect()
         } else if let Some(picker) = self.world.overlays.get::<GrantPicker>() {
             picker.mouse_rows()
@@ -559,6 +559,8 @@ impl Chat {
                 // Pi's `(1/126)` position row rides under the items.
                 map.push(None);
             }
+            // Gh #396: the detail line is always the last row.
+            map.push(None);
             map
         } else {
             // Gh #636 §2: the five panel-shaped pickers. Before this they had no
@@ -802,7 +804,7 @@ impl Chat {
         } else if let Some(picker) = self.world.overlays.get_mut::<ForkPicker>() {
             picker.selected = item.min(picker.messages.len().saturating_sub(1));
         } else if let Some(picker) = self.world.overlays.get_mut::<ScopedModelsPicker>() {
-            picker.selected = item.min(picker.rows.len().saturating_sub(1));
+            picker.selected = item.min(picker.matches.len().saturating_sub(1));
         } else if let Some(picker) = self.world.overlays.get_mut::<GrantPicker>() {
             picker.selected = item.min(picker.entries.len().saturating_sub(1));
         } else if self.world.overlays.has::<ThemePicker>() {
@@ -861,7 +863,11 @@ impl Chat {
                 delta,
             );
         } else if let Some(picker) = self.world.overlays.get_mut::<ScopedModelsPicker>() {
-            picker.selected = step(picker.selected, picker.rows.len().saturating_sub(1), delta);
+            picker.selected = step(
+                picker.selected,
+                picker.matches.len().saturating_sub(1),
+                delta,
+            );
         } else if let Some(picker) = self.world.overlays.get_mut::<GrantPicker>() {
             picker.selected = step(
                 picker.selected,

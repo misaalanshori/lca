@@ -431,10 +431,12 @@ fn scoped_models_empty_scope_refuses_to_save() {
     );
 }
 
-// Verifies: gh #204 - `a` flips the whole checklist (all on, then all
-// off refusing the save like any other empty set).
+// Verifies: gh #204 + gh #396 - `Ctrl+A` flips the matching checklist
+// (all on, then all off refusing the save like any other empty set). Sanctioned
+// behavior change: `a` is now a printable query key; the bulk toggle moved to
+// Ctrl+A.
 #[test]
-fn scoped_models_a_flips_the_whole_list() {
+fn scoped_models_ctrl_a_flips_the_whole_list() {
     let mut opts = options();
     opts.hooks.scoped_models = Some(Arc::new(|| {
         ["aaa", "bbb"]
@@ -454,13 +456,13 @@ fn scoped_models_a_flips_the_whole_list() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    chat.handle_key("a");
+    chat.handle_key("\u{1}");
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(
         viewport.contains("[x] aaa") && viewport.contains("[x] bbb"),
         "all on:\n{viewport}"
     );
-    chat.handle_key("a");
+    chat.handle_key("\u{1}");
     chat.handle_key("\r");
     assert!(
         chat.world.overlays.has::<ScopedModelsPicker>(),
