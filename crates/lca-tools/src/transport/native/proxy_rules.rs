@@ -285,27 +285,53 @@ impl Proxies {
     #[must_use]
     pub fn bypasses(&self, host: &str, port: u16) -> bool {
         let host = host.to_ascii_lowercase();
+        let host = host.strip_prefix('[').unwrap_or(&host);
+        let host = host.strip_suffix(']').unwrap_or(host);
         for entry in &self.no_proxy {
             let entry = entry.trim().to_ascii_lowercase();
             if entry == "*" {
                 return true;
             }
-            let (mut name, entry_port) = match entry.rsplit_once(':') {
-                Some((name, port)) if !name.is_empty() && port.parse::<u16>().is_ok() => {
-                    (name, Some(port))
+            let (name, entry_port) = if let Some((inside, rest)) =
+                entry.strip_prefix('[').and_then(|e| e.split_once(']'))
+            {
+                let entry_port = if rest.is_empty() {
+                    None
+                } else if let Some(port_text) = rest.strip_prefix(':') {
+                    Some(port_text)
+                } else {
+                    continue;
+                };
+                (inside, entry_port)
+            } else if entry.matches(':').count() > 1 {
+                (entry.as_str(), None)
+            } else {
+                match entry.rsplit_once(':') {
+                    Some((name, port_text))
+                        if !name.is_empty() && port_text.parse::<u16>().is_ok() =>
+                    {
+                        (name, Some(port_text))
+                    }
+                    _ => (entry.as_str(), None),
                 }
-                _ => (entry.as_str(), None),
             };
             if let Some(entry_port) = entry_port
                 && entry_port.parse::<u16>().ok() != Some(port)
             {
                 continue;
             }
-            name = name.trim_start_matches('.');
+            let name = name.trim_start_matches('.');
             if name.is_empty() {
                 continue;
             }
-            if host == name || host.ends_with(&format!(".{name}")) {
+            let matched = match (
+                host.parse::<std::net::Ipv6Addr>(),
+                name.parse::<std::net::Ipv6Addr>(),
+            ) {
+                (Ok(host_ip), Ok(name_ip)) => host_ip == name_ip,
+                _ => host == name || host.ends_with(&format!(".{name}")),
+            };
+            if matched {
                 return true;
             }
         }
@@ -572,6 +598,36 @@ mod tests {
         assert_eq!(proxies.endpoint_for("https", "target", 443), Ok(None));
         assert_eq!(proxies.describe("http"), "none");
         assert_eq!(proxies.describe("https"), "none");
+    }
+
+    // Verifies: gh #733 - an IPv6 NO_PROXY entry bypasses the proxy with or
+    // without brackets, in expanded form, and beside other entries.
+    #[test]
+    fn an_ipv6_entry_bypasses_the_proxy_with_and_without_brackets() {
+        for entry in [
+            "::1",
+            "[::1]",
+            "[::1]:11434",
+            "0:0:0:0:0:0:0:1",
+            "localhost,127.0.0.1,::1",
+        ] {
+            let proxies = with_vars(&[("HTTP_PROXY", "socks5://proxy:1080"), ("NO_PROXY", entry)]);
+            assert_eq!(
+                proxies.endpoint_for("http", "[::1]", 11434),
+                Ok(None),
+                "{entry}"
+            );
+        }
+        let other = with_vars(&[
+            ("HTTP_PROXY", "http://proxy:3128"),
+            ("NO_PROXY", "[::1]:80"),
+        ]);
+        assert!(
+            other
+                .endpoint_for("http", "[::1]", 11434)
+                .expect("usable")
+                .is_some()
+        );
     }
 
     // Verifies: gh #733 - a percent that does not introduce two hex digits stays.
