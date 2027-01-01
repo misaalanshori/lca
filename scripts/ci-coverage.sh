@@ -27,7 +27,6 @@ if missing:
     sys.exit(1)
 print(f"ci-coverage: all {len(meta['packages'])} members selected")
 PYEOF
-)
-status=$?
+) || status=$?
 echo "$missing"
 exit $status

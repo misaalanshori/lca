@@ -346,11 +346,23 @@ fn a_gitdir_file_is_followed_once() {
 // looping, and a directory outside any repository reports nothing.
 #[test]
 fn a_directory_outside_a_repository_has_no_branch() {
-    // /tmp is not inside a work tree in CI, but guard against the surprising
-    // case by using a scratch dir we know is outside any repository.
-    let scratch = Scratch::new("outside");
-    assert!(find_git_dir(scratch.path()).is_none());
-    assert_eq!(resolve_branch(scratch.path(), None), None);
+    let mut dir = std::env::temp_dir();
+    if dir.ancestors().any(|dir| dir.join(".git").exists()) {
+        dir = dir
+            .ancestors()
+            .last()
+            .expect("temp_dir has a filesystem root")
+            .to_path_buf();
+    }
+    if dir.ancestors().any(|dir| dir.join(".git").exists()) {
+        eprintln!(
+            "a_directory_outside_a_repository_has_no_branch: skipped, the filesystem root {} is inside a repository",
+            dir.display()
+        );
+        return;
+    }
+    assert!(find_git_dir(&dir).is_none());
+    assert_eq!(resolve_branch(&dir, None), None);
 }
 
 // Verifies: gh #389 gap 1 - the walk is bounded. Depth is asserted rather than

@@ -510,23 +510,21 @@ for pkg in "${packages[@]}"; do
     # mutants, and its report reads exactly like a clean one. Measured the hard
     # way: the first CI run of the gate had no `nextest` installed, the baseline
     # failed (exit 4), `missed.txt` was empty, and the gate reported PASS.
-    if [ "$mode" = "gate" ]; then
-        case "$status" in
-            0 | 2 | 3) ;;
-            4)
-                echo "mutants: $pkg: the unmutated suite failed (exit 4) - a red suite or a missing test runner proves nothing about the mutants" >&2
-                failed=1
-                ;;
-            5)
-                echo "mutants: $pkg: the diff does not match this tree (exit 5) - the gate must diff the base against the tree it reads" >&2
-                failed=1
-                ;;
-            6)
-                echo "mutants: $pkg: the diff could not be parsed (exit 6)" >&2
-                failed=1
-                ;;
-        esac
-    fi
+    case "$status" in
+        0 | 2 | 3) ;;
+        4)
+            echo "mutants: $pkg: the unmutated suite failed (exit 4) - a red suite or a missing test runner proves nothing about the mutants" >&2
+            failed=1
+            ;;
+        5)
+            echo "mutants: $pkg: the diff does not match this tree (exit 5) - the gate must diff the base against the tree it reads" >&2
+            failed=1
+            ;;
+        6)
+            echo "mutants: $pkg: the diff could not be parsed (exit 6)" >&2
+            failed=1
+            ;;
+    esac
 
     if [ ! -f "$out/outcomes.json" ] &&
         grep -qE 'Found 0 mutants|Diff file is empty|Diff changes no Rust source files|No mutants to filter' "$report/run.log"; then

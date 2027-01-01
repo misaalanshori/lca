@@ -118,10 +118,22 @@ fn an_expired_cache_still_shows_the_last_value() {
 // work tree" costs one read per cadence rather than one per frame.
 #[test]
 fn a_directory_outside_a_repository_is_cached_as_no_branch() {
-    let scratch = std::env::temp_dir().join(format!("lca-cache-outside-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).expect("mkdir");
-    let dir = scratch.to_str().expect("utf8");
+    let mut dir = std::env::temp_dir();
+    if dir.ancestors().any(|dir| dir.join(".git").exists()) {
+        dir = dir
+            .ancestors()
+            .last()
+            .expect("temp_dir has a filesystem root")
+            .to_path_buf();
+    }
+    if dir.ancestors().any(|dir| dir.join(".git").exists()) {
+        eprintln!(
+            "a_directory_outside_a_repository_is_cached_as_no_branch: skipped, the filesystem root {} is inside a repository",
+            dir.display()
+        );
+        return;
+    }
+    let dir = dir.to_str().expect("utf8");
     let start = Instant::now();
     let mut cache = GitCache::new(dir);
     cache.prime(dir, start, Some(&no_resolver()));
@@ -130,7 +142,6 @@ fn a_directory_outside_a_repository_is_cached_as_no_branch() {
         cache.refresh_if_stale(dir, start, Some(&no_resolver()));
     }
     assert_eq!(cache.reads(), 1, "an empty answer is still a cached answer");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 // Verifies: gh #389 gap 2 - changing directory always refreshes, even inside

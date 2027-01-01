@@ -850,3 +850,79 @@ fn the_watchdog_ends_a_hung_run_without_gnu_timeout() {
         "the script names the budget as the reason:\n{stdout}\n{stderr}"
     );
 }
+
+
+// Verifies: gh #754 - a failing unmutated baseline fails the scheduled sweep
+// too, not only the pull-request gate.
+#[test]
+#[cfg(unix)]
+fn a_baseline_failure_fails_the_scheduled_sweep() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new("baseline-sweep");
+    let stub = scratch.write(
+        "baseline-failed.sh",
+        &STUB.replace(
+            "echo \"stub: wrote $out\"",
+            "echo 'FAILED Unmutated baseline'; exit 4",
+        ),
+    );
+    let mut perms = std::fs::metadata(&stub).expect("stat stub").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&stub, perms).expect("chmod stub");
+    let output = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("lca-config")
+        .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("MUTANTS_BUDGET", "600")
+        .output()
+        .expect("run scripts/mutants.sh");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "the scheduled sweep fails on a baseline failure: {stderr}"
+    );
+    assert!(
+        stderr.contains("the unmutated suite failed (exit 4)"),
+        "the sweep says why: {stderr}"
+    );
+}
+
+// Verifies: gh #754 - ci-coverage.sh prints the crate names even when its
+// Python helper exits 1.
+#[test]
+#[cfg(unix)]
+fn ci_coverage_prints_the_missing_crate_when_python_fails() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new("ci-coverage");
+    let bin = scratch.path("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let python = bin.join("python3");
+    std::fs::write(
+        &python,
+        "#!/bin/sh\necho 'ci-coverage: these workspace members run in no test-split group:'\necho '  - ghost-crate'\nexit 1\n",
+    )
+    .expect("python3 stub");
+    let mut perms = std::fs::metadata(&python).expect("stat").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&python, perms).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new("bash")
+        .arg(root().join("scripts/ci-coverage.sh"))
+        .env("PATH", path)
+        .output()
+        .expect("run ci-coverage.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "the script still fails");
+    assert!(
+        stdout.contains("ghost-crate"),
+        "the missing crate is printed: stdout={stdout} stderr={stderr}"
+    );
+}
