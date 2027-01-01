@@ -3,17 +3,19 @@
 //! A wrapper's job is to exec another program, so the analyzer must see that
 //! real program and its arguments. Anything it cannot line up asks.
 
-use super::{ALLOWED_VAR_PREFIXES, ALLOWED_VARS, basename, is_assignment};
+use super::{ALLOWED_VAR_PREFIXES, ALLOWED_VARS, Reading, basename, is_assignment};
 
 /// The command behind variables, `!`, `time`, wrappers and applets. `None`: ask.
 pub(super) fn real_command<'a>(
     words: &'a [String],
     program_ok: &dyn Fn(&str) -> bool,
+    reading: Reading,
 ) -> Option<&'a [String]> {
     let mut idx = 0usize;
     let mut wrapper_removed = false;
     loop {
-        let w = words.get(idx)?;
+        let raw = words.get(idx)?;
+        let w = program_word(raw, reading);
         if is_assignment(w) {
             if wrapper_removed {
                 return None;
@@ -227,4 +229,16 @@ fn variable_allowed(name: &str) -> bool {
         || ALLOWED_VAR_PREFIXES
             .iter()
             .any(|prefix| name.starts_with(prefix))
+}
+
+/// The program word as the reading sees it: `cmd` ends its program at the first
+/// `/` (`cmd/c`, `start/b`); other readings keep the word whole.
+pub(super) fn program_word(word: &str, reading: Reading) -> &str {
+    if reading == Reading::Cmd
+        && let Some((head, _)) = word.split_once('/')
+        && !head.is_empty()
+    {
+        return head;
+    }
+    word
 }

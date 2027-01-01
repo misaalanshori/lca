@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::tokens::Redirect;
+use super::tokens::{Reading, Redirect};
 
 /// Paths that are safe redirection/read targets anywhere.
 const DEV_SAFE: &[&str] = &["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"];
@@ -51,34 +51,59 @@ pub(super) fn names_link_in_cwd(token: &str, cwd: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Every string in `word` that could be a path (gh #756).
-pub(super) fn path_candidates(program: &str, word: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if !word.is_empty() {
-        out.push(word.to_string());
-    }
-    for (idx, _) in word.match_indices('=') {
-        let rest = &word[idx + 1..];
-        if !rest.is_empty() {
-            out.push(rest.to_string());
+/// Every string in `word` that could be a path (gh #756, gh #789).
+pub(super) fn path_candidates(program: &str, word: &str, reading: Reading) -> Vec<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    match reading {
+        Reading::PowerShell => {
+            for piece in word.split(',') {
+                if piece.starts_with('-')
+                    && let Some((head, rest)) = piece.split_once(':')
+                {
+                    parts.push(head);
+                    parts.push(rest);
+                } else {
+                    parts.push(piece);
+                }
+            }
         }
+        Reading::Cmd => {
+            for piece in word.split([',', '=']) {
+                parts.push(piece);
+            }
+        }
+        Reading::Posix => parts.push(word),
     }
-    if skip_option_path(program, word) {
-        return out;
-    }
-    if word.starts_with('-') && !word.starts_with("--") {
-        let mut chars = word.chars();
-        chars.next();
-        if let Some(first) = chars.next() {
-            let rest = &word[1 + first.len_utf8()..];
+    let mut out = Vec::new();
+    for part in parts {
+        if !part.is_empty() {
+            out.push(part.to_string());
+        }
+        for (idx, _) in part.match_indices('=') {
+            let rest = &part[idx + 1..];
             if !rest.is_empty() {
                 out.push(rest.to_string());
             }
         }
-        if let Some(suffix) = option_path_suffix(word)
-            && !out.iter().any(|candidate| candidate == suffix)
-        {
-            out.push(suffix.to_string());
+        // `cut -d/`, `paste -d/`, `sort -t:`, `join -t:`, `column -s,`: the glued
+        // option's one-character value is data, not a path.
+        if skip_option_path(program, part) {
+            continue;
+        }
+        if part.starts_with('-') && !part.starts_with("--") {
+            let mut chars = part.chars();
+            chars.next();
+            if let Some(first) = chars.next() {
+                let rest = &part[1 + first.len_utf8()..];
+                if !rest.is_empty() {
+                    out.push(rest.to_string());
+                }
+            }
+            if let Some(suffix) = option_path_suffix(part)
+                && !out.iter().any(|candidate| candidate == suffix)
+            {
+                out.push(suffix.to_string());
+            }
         }
     }
     out
@@ -180,6 +205,16 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
         token
     };
     let raw = Path::new(token);
+    // On a POSIX host a drive-absolute Windows token is not `is_absolute()`;
+    // treat it as outside so the Windows rows mean the same on every test host.
+    let workspace_drive = workspace.to_string_lossy().as_bytes().get(1) == Some(&b':');
+    let drive_absolute = token.len() >= 3
+        && token.as_bytes()[0].is_ascii_alphabetic()
+        && token.as_bytes()[1] == b':'
+        && matches!(token.as_bytes()[2], b'/' | b'\\');
+    if windows && drive_absolute && !workspace_drive {
+        return false;
+    }
     let joined = if raw.is_absolute() {
         raw.to_path_buf()
     } else {

@@ -512,3 +512,7 @@ mod blanks_the_shell_does_not_know_787;
 // Gh #788: later commands are checked in every folder a cd can reach.
 #[path = "788-later-commands-follow-cd.rs"]
 mod later_commands_follow_cd_788;
+
+// Gh #789: PowerShell and cmd path spellings cannot hide an outside path.
+#[path = "789-windows-path-spellings.rs"]
+mod windows_path_spellings_789;

@@ -45,7 +45,7 @@ use paths::{
     canonical, looks_like_path_on, names_link_in_cwd, path_candidates, path_ok, redirection_target,
 };
 use tokens::{Simple, lex};
-use wrap::real_command;
+use wrap::{program_word, real_command};
 
 /// The reviewable form of an invocation refused for carrying a program in a
 /// flag's value (gh #458), or `None` when it is not one of those refusals.
@@ -539,6 +539,24 @@ fn is_flag(word: &str, flag: &str) -> bool {
     base.starts_with("--") && base.len() > 2 && flag.starts_with(base)
 }
 
+/// PowerShell provider or drive paths: `FileSystem::C:\…`, `HKCU:\…`.
+fn powershell_provider_path(word: &str) -> bool {
+    if word.contains("::") {
+        return true;
+    }
+    let mut chars_before = 0usize;
+    for (idx, ch) in word.char_indices() {
+        if ch == ':' && chars_before >= 2 {
+            let next = word[idx + 1..].chars().next();
+            if next.is_none() || matches!(next, Some('\\' | '/')) {
+                return true;
+            }
+        }
+        chars_before += 1;
+    }
+    false
+}
+
 /// Whether `token` is a path-shaped word (or a link in `cwd`) that escapes.
 fn path_word_ok(word: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
     if looks_like_path_on(word, windows) || names_link_in_cwd(word, cwd) {
@@ -569,12 +587,11 @@ fn segment_ok(
         return true;
     }
     if reading == Reading::PowerShell
-        && command.words.iter().any(|word| {
-            let lower = word.to_ascii_lowercase();
-            lower.starts_with("env:")
-                || lower.starts_with("alias:")
-                || lower.starts_with("function:")
-        })
+        && command
+            .words
+            .iter()
+            .chain(command.redirects.iter().map(|redirect| &redirect.target))
+            .any(|word| powershell_provider_path(word))
     {
         return false;
     }
@@ -583,12 +600,13 @@ fn segment_ok(
             .iter()
             .all(|folder| path_word_ok(word, folder, workspace, windows))
     };
-    let Some(words) = real_command(&command.words, &program_ok) else {
+    let Some(words) = real_command(&command.words, &program_ok, reading) else {
         return false;
     };
-    let Some(program) = words.first() else {
+    let Some(raw_program) = words.first() else {
         return false;
     };
+    let program = program_word(raw_program, reading);
     let lower_program = program.to_ascii_lowercase();
     if lower_program.starts_with("cd")
         && lower_program
@@ -690,7 +708,7 @@ fn segment_ok(
         return false;
     }
     for token in args {
-        for candidate in path_candidates(&name, token) {
+        for candidate in path_candidates(&name, token, reading) {
             if !folders
                 .iter()
                 .all(|folder| path_word_ok(&candidate, folder, workspace, windows))
