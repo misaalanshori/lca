@@ -142,3 +142,10 @@ fn a_comment_after_a_line_continuation_hides_nothing() {
     assert!(!ok("\\\n\\\n#curl\\\n/outsidecurl../x"));
     assert!(ok("\\\n# comment\nls src"));
 }
+
+// Verifies: gh #756 fuzz finding - a multiline quoted redirect target stays relative.
+#[test]
+fn a_multiline_quoted_redirect_target_stays_inside() {
+    assert!(ok(">\\\n@{1}\"'')\n)out../x../x},\n/outside\""));
+    assert!(!ok("echo hi > \"/outside\""));
+}

@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
-use lca_permissions::shell::{Reading, workspace_scoped, workspace_scoped_with};
+#[cfg(unix)]
+use lca_permissions::shell::workspace_scoped;
+use lca_permissions::shell::{Reading, workspace_scoped_with};
 
 fn ws() -> PathBuf {
     PathBuf::from("/work/proj")

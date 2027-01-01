@@ -109,6 +109,23 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let trace = String::from_utf8_lossy(&output.stderr);
+    let redirect_suffix = ": restricted: cannot redirect output";
+    let mut offset = 0usize;
+    while let Some(found) = trace[offset..].find(redirect_suffix) {
+        let end = offset + found;
+        let before = &trace[..end];
+        let prefix = "/bin/bash: line ";
+        let start = before
+            .rfind(prefix)
+            .map(|at| at + prefix.len())
+            .unwrap_or(0);
+        let after = &before[start..];
+        let target = after.split_once(": ").map(|(_, rest)| rest).unwrap_or(after);
+        if target.starts_with("/outside") || target.starts_with("..") {
+            panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
+        }
+        offset = end + redirect_suffix.len();
+    }
     for line in trace.lines() {
         let line = line.trim_end_matches('\r');
         let at_count = line.chars().take_while(|&c| c == '@').count();
@@ -135,12 +152,6 @@ fuzz_target!(|data: &[u8]| {
                 {
                     panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
                 }
-            }
-        }
-        if let Some(head) = line.strip_suffix(": restricted: cannot redirect output") {
-            let target = head.rsplit(": ").next().unwrap_or(head);
-            if target.starts_with("/outside") || target.starts_with("..") {
-                panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
             }
         }
     }
