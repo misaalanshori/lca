@@ -117,8 +117,8 @@ fn the_portable_crates_run_their_own_tests_on_wasip2_under_wasmtime() {
         }
     }
     assert!(
-        job.contains("timeout-minutes: 30"),
-        "web-check must allow 30 minutes:\n{job}"
+        job.contains("timeout-minutes: 45"),
+        "web-check must allow 45 minutes:\n{job}"
     );
     for needle in [
         "tool: wasmtime@50.0.5",

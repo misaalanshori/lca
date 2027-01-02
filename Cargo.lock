@@ -1932,6 +1932,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lca-web"
+version = "0.7.0"
+dependencies = [
+ "lca-protocol",
+ "lca-provider",
+ "lca-sdk",
+ "lca-testkit",
+ "lca-tools",
+ "lca-web-io",
+ "serde_json",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "lca-web-io"
 version = "0.7.0"
 dependencies = [

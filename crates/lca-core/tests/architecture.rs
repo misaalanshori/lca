@@ -98,6 +98,32 @@ fn nothing_depends_on_the_binary() {
     }
 }
 
+// Verifies: gh #690 - the two web crates sit below the dependency rules:
+// `lca-web-io` depends on none of the core/SDK/UI/binary, and `lca-web` (the
+// component) on neither the core nor the binary.
+#[test]
+fn the_web_crates_keep_their_layer_edges() {
+    for (name, forbidden) in [
+        (
+            "lca-web-io",
+            &["lca-core", "lca-sdk", "lca-ui", "lca-cli"][..],
+        ),
+        ("lca-web", &["lca-core", "lca-cli"][..]),
+    ] {
+        let (_, manifest) = workspace_crates()
+            .into_iter()
+            .find(|(crate_name, _)| crate_name == name)
+            .unwrap_or_else(|| panic!("{name} exists"));
+        let deps = declared(&manifest_doc(&manifest), &["dependencies"]);
+        for forbidden_dep in forbidden {
+            assert!(
+                !deps.iter().any(|(dep, _)| dep == forbidden_dep),
+                "{name} depends on {forbidden_dep}; the web crates stay below the core and the binary"
+            );
+        }
+    }
+}
+
 // Verifies: gh #418 Phase A - `lca-mcp` is a first-class subsystem that sits
 // *below* the agent loop, not beside the binary. Its whole reason for leaving
 // `extensions/` is that the extension boundary was fiction: it was imported as

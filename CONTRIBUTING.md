@@ -36,7 +36,7 @@ terse working-rules companion; the `docs/` tree is normative.
 
 ## Architecture (one paragraph per layer)
 
-Twenty-one crates in one Cargo workspace (`crates/`), plus first-party
+Twenty-three crates in one Cargo workspace (`crates/`), plus first-party
 extensions under `extensions/` (same tree third-party authors use).
 Dependencies flow downward only; only `lca-cli` depends on everything:
 
@@ -53,6 +53,9 @@ Dependencies flow downward only; only `lca-cli` depends on everything:
 - `lca-registry` — OCI/HTTPS resolvers + lockfile.
 - `lca-config`, `lca-sdk` (embedding API), `lca-testkit` (the scripted
   fake provider every test uses).
+- `lca-web-io` — the browser build's `lca:embed` interface, event reactor
+  and host-backed adapters. `lca-web` — the headless agent as a
+  WebAssembly component for JavaScript hosts.
 - `lca-mcp` — MCP servers. `lca-subscription`, `lca-wire-openai`,
   `lca-wire-anthropic` — kits the provider extensions share. `lca-debug`
   — tracing and redaction.

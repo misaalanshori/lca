@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The web target's check gate: every crate in scripts/web-crates.txt must
-# type-check for wasm32-wasip2 with no warnings. Types only; whether the code
-# runs there is scripts/web-test.sh's question.
+# type-check for wasm32-wasip2 with no warnings, and the headless component
+# builds for the target, its release size is printed and recorded, and the
+# wasmtime host suite runs against the debug-scripted build.
 #
 # Verifies: docs/testing-plan.md section 13.
 set -euo pipefail
@@ -27,3 +28,16 @@ cargo check --locked --target "$TARGET" "${args[@]}"
 CLIPPY_CONF_DIR="$PWD/ci/web" cargo clippy --locked --no-deps --target "$TARGET" "${args[@]}" \
     -- -A clippy::all -D clippy::disallowed_methods
 echo "web-check: $count crates check clean for $TARGET"
+
+# The headless agent component: release size (recorded for #712), then the
+# debug build with the scripted test provider the wasmtime host suite loads.
+cargo build --locked --release --target "$TARGET" -p lca-web
+release="${CARGO_TARGET_DIR:-target}/$TARGET/release/lca_web.wasm"
+size=$(wc -c < "$release" | tr -d ' ')
+echo "web-check: lca-web release component is $size bytes ($release)"
+if grep -aq 'scripted\.json' "$release"; then
+    echo "web-check: the release component contains the test provider's scripted.json text" >&2
+    exit 1
+fi
+cargo build --locked --target "$TARGET" -p lca-web --features scripted-provider
+LCA_REQUIRE_WASM=1 cargo nextest run -p lca-web --test component

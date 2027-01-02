@@ -127,7 +127,7 @@ pub fn load_prompt_files(
 /// `AGENTS.md` and `AGENTS.MD` are one file, and loading it twice
 /// would steer the prompt twice.
 /// The context file paths one directory contributes (gh #131): the
-/// same walk [`read_context_dir`] performs, sources only, so the
+/// same walk `read_context_dir` performs, sources only, so the
 /// startup header lists exactly what the prompt loads.
 pub fn context_sources(
     data_dir: &std::path::Path,

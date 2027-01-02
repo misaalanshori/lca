@@ -259,7 +259,7 @@ shell exactly as written
 
 ## Architecture
 
-One process, twenty-one crates: the binary drives a Tokio agent loop that owns
+One process, twenty-three crates: the binary drives a Tokio agent loop that owns
 one turn at a time, hands the model's tool calls to built-in tools or to
 extensions instantiated in Wasmtime (or linked in natively), and renders
 every record it writes through a terminal engine that was ported from pi's
@@ -280,6 +280,8 @@ widget tree. Everything below is one workspace member:
 | `lca-ext-native` | native-linked extensions, registered exactly like WASM ones |
 | `lca-registry` | extension reference resolution and installation state |
 | `lca-sdk` | the embedding API for host applications |
+| `lca-web-io` | the browser build's interface (`lca:embed`), its event reactor and its permission, network and command adapters |
+| `lca-web` | the headless agent as a WebAssembly component for JavaScript hosts |
 | `lca-tui` | the terminal engine and widget library — the pi TUI port (ADR-0036) |
 | `lca-ui` | the agent interface built on that engine: transcript, theme, footer, overlays |
 | `lca-testkit` | the scripted fake provider (pi's `providers/faux.ts` idea) and fixtures |

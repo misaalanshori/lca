@@ -7,6 +7,26 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **The agent ships as a `wasm32-wasip2` component behind `lca:embed`** (gh
+  #690, FR-WEB-1, NFR-11). `crates/lca-web-io` owns the `lca:embed@0.1.0` WIT
+  (outside `wit/`, so the extension ABI does not move), the thread-local event
+  reactor over `io.wait` (at most 256 events per wait, cancel by turn number,
+  completions `Send` and abort-on-drop, `service_task` debug rule) and the
+  host-backed permission, `HttpTransport` and `HostExecutor` adapters.
+  `crates/lca-sdk` gains `setup` (`HostSetup`/`HostState::load`/`open`,
+  `agent_config`), `Session::with_event_observer`, `close` and
+  `loaded_truncated`; `lca-core::prompt` and `ImagePolicy::for_model` moved
+  down so no CLI is needed. `crates/lca-web` is the headless component
+  exporting `session` (`version`, `open`/resume, numbered `send` returning
+  `turn_outcome_json`, `close`), emitting the `docs/headless.md` stream and
+  hiding `shell`/`delegate` unless the host offers a runner. Its
+  `scripted-provider` feature (off in release, so `scripted.json` never ships)
+  drives the wasmtime host rows. `scripts/wasm-check.sh` no longer mistakes
+  cdylibs outside `/extensions/` for extensions; `scripts/web-check.sh` builds
+  and sizes the release component and runs `crates/lca-web/tests/component.rs`;
+  CI's `web-check` job installs `wasmtime@50.0.5,cargo-nextest` with a 45-minute
+  timeout. `FR-WEB-1`/`NFR-11` remain on the deferral list until #697 adds
+  their traceability marker.
 - **One whole turn runs on a single-thread runtime, proven under wasmtime on
   `wasm32-wasip2`** (gh #688). `lca_tools::rt` is the one wait seam: natively
   it re-exports Tokio unchanged (`rt/native.rs`), and on wasm it re-exports

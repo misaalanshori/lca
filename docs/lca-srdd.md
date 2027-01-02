@@ -104,7 +104,7 @@ First-party extensions, including the default OpenAI-compatible provider and ski
 
 `lca-mcp` is the MCP subsystem: external tool servers over stdio and streamable HTTP, their tools served as one suite. It is a build-time backend in the ADR-0013 sense rather than an extension (ADR-0047), so it sits below `lca-core` and depends on neither `lca-core` nor `lca-cli`; the direction is pinned by the architecture test.
 
-`lca-sdk` is the embedding API for host applications, native and WASM.
+`lca-sdk` is the embedding API for host applications, native and WASM. `lca-web-io` is the browser build's interface (`lca:embed`), its event reactor and its permission, network and command adapters. `lca-web` is the headless agent as a WebAssembly component for JavaScript hosts.
 
 `lca-testkit` holds the fake provider, the test harness, and shared fixtures. It is a dev dependency everywhere.
 
@@ -866,6 +866,8 @@ dependency `lca-cli -> lca-sdk`.
 │   ├── lca-tui/                terminal engine and widget library
 │   ├── lca-ui/                 agent interface: transcript, chrome, selectors
 │   ├── lca-sdk/                embedding API
+│   ├── lca-web-io/             the browser build's interface (lca:embed), event reactor and adapters
+│   ├── lca-web/                the headless agent as a WebAssembly component for JavaScript hosts
 │   ├── lca-subscription/       shared kit for subscription-gateway providers (OAuth PKCE, token refresh, Responses SSE)
 │   ├── lca-wire-anthropic/     shared Anthropic-family wire kit (Messages builder, SSE decoder, cache breakpoints)
 │   ├── lca-wire-openai/        shared OpenAI-family wire kit (Chat Completions SSE, Responses builder/mapper)

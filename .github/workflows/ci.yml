@@ -141,7 +141,7 @@ jobs:
             packages: '-p lca-tools -p lca-core -p lca-mcp -p lca-ext-host -p lca-ext-native -p lca-debug -p lca-subscription -p lca-wire-anthropic -p lca-wire-openai'
             args: "-E 'not binary_id(=lca-ext-host::nfr)'"
           - group: shell
-            packages: '-p lca-cli -p lca-tui -p lca-registry -p lca-sdk -p lca-regressions -p lca-ui -p lca-web-io'
+            packages: '-p lca-cli -p lca-tui -p lca-registry -p lca-sdk -p lca-regressions -p lca-ui -p lca-web-io -p lca-web'
           # Every extension crate runs here, not just the first seven:
           # a provider or tool extension whose tests only ran on Windows
           # is a Linux break nobody sees (2026-10-15 audit). Crates with
@@ -454,7 +454,7 @@ jobs:
   web-check:
     name: web target checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain and the web target
@@ -465,12 +465,12 @@ jobs:
         with:
           workspaces: ". -> target"
           key: web-check
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: wasmtime@50.0.5,cargo-nextest
       - name: The portable crates check for wasm32-wasip2
         shell: bash
         run: bash scripts/web-check.sh
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: wasmtime@50.0.5
       - name: The portable crates pass their tests on wasm32-wasip2
         shell: bash
         run: bash scripts/web-test.sh

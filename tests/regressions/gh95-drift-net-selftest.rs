@@ -323,7 +323,7 @@ fn a_stale_crate_count_fails_the_net() {
     drift_file(
         &tree,
         "README.md",
-        "One process, twenty-one crates",
+        "One process, twenty-three crates",
         "One process, sixteen crates",
     );
     let output = run_net(&tree);
@@ -560,7 +560,7 @@ fn a_wrong_crate_count_in_contributing_fails_the_net() {
     drift_file(
         &tree,
         "CONTRIBUTING.md",
-        "Twenty-one crates in one Cargo workspace",
+        "Twenty-three crates in one Cargo workspace",
         "Twenty crates in one Cargo workspace",
     );
     let output = run_net(&tree);

@@ -329,8 +329,8 @@ fn the_sdk_and_headless_agent_configs_agree() {
     let grants = Arc::new(std::sync::Mutex::new(
         lca_permissions::GrantStore::open(&root.join("grants.json")).expect("grants"),
     ));
-    let mut registry = lca_core::ExtensionRegistry::new();
-    registry.register(Arc::new(StubProvider));
+    let mut exts = lca_core::ExtensionRegistry::new();
+    exts.register(Arc::new(StubProvider));
     let shared_prompt = lca_permissions::SharedPrompt::default();
     let (wire_config, provider) = wire(
         &project,
@@ -342,7 +342,7 @@ fn the_sdk_and_headless_agent_configs_agree() {
         &session,
         "stub",
         &crate::CliFlags::default(),
-        registry,
+        exts,
         &temp,
         lca_tools::DelegatePolicy::default(),
         &BTreeMap::new(),

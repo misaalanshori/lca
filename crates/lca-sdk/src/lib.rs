@@ -43,7 +43,8 @@ use lca_permissions::{Decision, GrantStore, PermissionPrompt};
 use lca_session::SessionStore;
 use lca_tools::{CancelFlag, ToolExecutor, ToolOps};
 
-pub use lca_core::{AgentConfig, ExtensionProvider, ExtensionRegistry, TurnEvent, TurnOutcome};
+pub use lca_core::{AgentConfig, ExtensionProvider, ExtensionRegistry};
+pub use lca_core::{TurnEvent, TurnOutcome};
 
 /// Events buffered per subscriber before late ones start dropping
 /// (a host that stops reading must not stall the turn).
@@ -451,7 +452,7 @@ impl Session {
     }
 
     /// Observe every event in order before it is broadcast to subscribers
-    /// (gh #690). The broadcast holds only [`EVENT_CAPACITY`] events and nobody
+    /// (gh #690). The broadcast holds only `EVENT_CAPACITY` (256) events and nobody
     /// drains it while the sole thread runs the turn, so a long reply's tail
     /// would otherwise be dropped.
     pub fn with_event_observer(

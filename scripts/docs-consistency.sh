@@ -200,6 +200,10 @@ else
   case "$crate_count" in
     21) want="twenty-one" ;;
     22) want="twenty-two" ;;
+    23) want="twenty-three" ;;
+    24) want="twenty-four" ;;
+    25) want="twenty-five" ;;
+    26) want="twenty-six" ;;
     *)  want="(update the spelling)" ;;
   esac
   if [ "$readme_crates" != "$want" ]; then
