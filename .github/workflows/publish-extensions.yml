@@ -82,7 +82,7 @@ jobs:
       # Gh #192: js-host embeds QuickJS via rquickjs-sys; resolve the pinned SDK
       # so the build never curls and cache it across runs.
       - name: Cache the pinned WASI SDK
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/wasi-sdk-24
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
