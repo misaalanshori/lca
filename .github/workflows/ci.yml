@@ -141,7 +141,7 @@ jobs:
             packages: '-p lca-tools -p lca-core -p lca-mcp -p lca-ext-host -p lca-ext-native -p lca-debug -p lca-subscription -p lca-wire-anthropic -p lca-wire-openai'
             args: "-E 'not binary_id(=lca-ext-host::nfr)'"
           - group: shell
-            packages: '-p lca-cli -p lca-tui -p lca-registry -p lca-sdk -p lca-regressions -p lca-ui'
+            packages: '-p lca-cli -p lca-tui -p lca-registry -p lca-sdk -p lca-regressions -p lca-ui -p lca-web-io'
           # Every extension crate runs here, not just the first seven:
           # a provider or tool extension whose tests only ran on Windows
           # is a Linux break nobody sees (2026-10-15 audit). Crates with

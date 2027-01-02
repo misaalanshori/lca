@@ -20,7 +20,7 @@ use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use http::{HeaderMap, Method, Uri};
+pub use http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
 
 /// One transport operation's future, boxed so the trait stays object safe.
 pub type TransportFuture<'a, T> =

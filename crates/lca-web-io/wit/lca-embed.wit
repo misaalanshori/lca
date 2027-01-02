@@ -1,0 +1,141 @@
+package lca:embed@0.1.0;
+
+/// Host-backed side effects the agent submits and waits on (ADR-0061).
+interface io {
+  /// One request id assigned by the host when an operation is submitted.
+  type request-id = u64;
+
+  /// One outbound HTTP request after the capability gate.
+  record http-request {
+    method: string,
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: option<list<u8>>,
+  }
+
+  /// A response head; the request id then names the open body.
+  record http-head {
+    status: u16,
+    headers: list<tuple<string, string>>,
+  }
+
+  /// One command the embedder's runner executes.
+  record exec-request {
+    command: string,
+    cwd: string,
+    env: list<tuple<string, string>>,
+    timeout-ms: option<u32>,
+  }
+
+  /// How a host command ended.
+  variant exec-end {
+    exited(s32),
+    timed-out,
+    cancelled,
+  }
+
+  /// One answer to a permission question.
+  enum decision {
+    once,
+    always,
+    deny,
+  }
+
+  /// One operation the agent submits (submit returns the id).
+  variant op {
+    /// Start an HTTP request: completes with `http-head`; its id then names
+    /// the open body.
+    http-start(http-request),
+    /// Read the next chunk of an open body: completes with `http-chunk`;
+    /// `none` ends and closes the body.
+    http-read(tuple<request-id, u32>),
+    /// Ask the human through the page: completes with `decided`.
+    ask-permission(string),
+    /// Run a command through the page: emits `exec-output` events, then
+    /// completes with `exec-ended`.
+    exec(exec-request),
+  }
+
+  /// What a completed request answers.
+  variant outcome {
+    http-head(http-head),
+    http-chunk(option<list<u8>>),
+    decided(decision),
+    exec-ended(exec-end),
+    failed(string),
+  }
+
+  /// Everything the host delivers from `wait`.
+  variant event {
+    completed(tuple<request-id, outcome>),
+    exec-output(tuple<request-id, list<u8>>),
+    sibling-message(tuple<u32, list<u8>>),
+    sibling-exited(tuple<u32, string>),
+    input(string),
+    resize(tuple<u16, u16>),
+    control(string),
+    /// Cancel the turn with this number (the turn given to `send`).
+    cancel(u32),
+  }
+
+  /// Start one operation and return its request id. Never blocks.
+  submit: func(op: op) -> request-id;
+  /// Abort one request: no outcome follows; unknown ids are ignored.
+  abort: func(id: request-id);
+  /// Wait for events (the only blocking call), returning at most 256.
+  wait: func(timeout-ms: option<u32>) -> list<event>;
+}
+
+/// Sibling extension modules (gh #695 extends this interface).
+interface siblings {
+  /// Start one sibling package, answering its id.
+  start: func(%package: string) -> result<u32, string>;
+  /// Post one frame to a sibling.
+  post: func(sibling: u32, frame: list<u8>);
+  /// Terminate one sibling.
+  terminate: func(sibling: u32);
+}
+
+/// The headless event stream, emitted as JSON envelopes that never block.
+interface output {
+  /// Emit one `docs/headless.md` envelope (a JSON object as text).
+  emit: func(envelope-json: string);
+}
+
+/// One agent session exported to the JavaScript host.
+interface session {
+  /// What the host names when opening a session.
+  record options {
+    cwd: string,
+    data-dir: string,
+    provider: string,
+    model: string,
+    trust-workspace: bool,
+    allow-hosts: list<string>,
+    config: list<tuple<string, string>>,
+    executor: bool,
+  }
+
+  /// The build version the host compares at boot.
+  version: func() -> string;
+  /// Open a fresh session or resume one by id; answers its id.
+  open: func(options: options, resume: option<string>) -> result<string, string>;
+  /// Run one numbered turn; answers `turn_outcome_json`. `err` means no turn
+  /// started.
+  send: func(turn: u32, prompt: string) -> result<string, string>;
+  /// Close the open session.
+  close: func();
+}
+
+/// The imports every embedding component shares.
+world imports {
+  import io;
+  import siblings;
+  import output;
+}
+
+/// The headless agent component.
+world agent {
+  include imports;
+  export session;
+}

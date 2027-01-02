@@ -72,7 +72,8 @@ import json, sys
 meta = json.load(sys.stdin)
 names = [
     p["name"] for p in meta["packages"]
-    if any(manifest := [t for t in p["targets"] if "cdylib" in t["crate_types"]])
+    if "/extensions/" in p["manifest_path"].replace("\\", "/")
+    and any(t for t in p["targets"] if "cdylib" in t["crate_types"])
 ]
 print(" ".join(sorted(names)))
 ')

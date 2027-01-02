@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
-use super::{Blocking, BlockingInner, Elapsed, IdleWait, MAX_IDLE};
+pub use super::IdleWait;
+use super::{Blocking, BlockingInner, Elapsed, MAX_IDLE};
 
 struct Flag(AtomicBool);
 

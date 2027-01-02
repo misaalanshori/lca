@@ -1,0 +1,19 @@
+[package]
+name = "lca-web-io"
+description = "The lca:embed interface, its event reactor and the host-backed permission, network and command adapters."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+lca-protocol = { path = "../lca-protocol" }
+lca-tools = { path = "../lca-tools" }
+lca-permissions = { path = "../lca-permissions" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = "0.41"
+
+[lints]
+workspace = true

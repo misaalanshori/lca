@@ -1932,6 +1932,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lca-web-io"
+version = "0.7.0"
+dependencies = [
+ "lca-permissions",
+ "lca-protocol",
+ "lca-tools",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "lca-wire-anthropic"
 version = "0.7.0"
 dependencies = [
