@@ -25,7 +25,7 @@ fn source(path: &str) -> String {
 // both the prompt and the request use.
 #[test]
 fn the_prompt_takes_the_effective_tool_set() {
-    let prompt = source("crates/lca-cli/src/prompt.rs");
+    let prompt = source("crates/lca-core/src/prompt.rs");
     assert!(
         prompt.contains("tool_names,"),
         "the composer is fed the caller's tool names"

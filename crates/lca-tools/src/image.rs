@@ -40,6 +40,17 @@ impl ImagePolicy {
         Self::default()
     }
 
+    /// The read tool's image behavior for the resolved model (#39, gh #690):
+    /// the provider's per-model extras decide, and a model the list does not
+    /// name behaves exactly as unknown.
+    pub fn for_model(models: &[lca_protocol::ModelInfo], model_id: &str) -> Self {
+        models
+            .iter()
+            .find(|model| model.id == model_id)
+            .map(|model| Self::for_extras(&model.extras))
+            .unwrap_or_default()
+    }
+
     /// The policy for a resolved model's extras (#39). `"true"` is a
     /// vision model (the profile when one rides along, pi's conservative
     /// defaults otherwise); `"false"` gets the no-vision note; anything

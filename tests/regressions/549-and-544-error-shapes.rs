@@ -46,10 +46,10 @@ fn read(path: &str) -> String {
 #[test]
 fn the_cli_output_dtos_are_closed_to_outside_literals() {
     for (path, name) in [
-        ("crates/lca-cli/src/prompt.rs", "ContextFile"),
-        ("crates/lca-cli/src/prompt.rs", "AppendInstruction"),
-        ("crates/lca-cli/src/prompt.rs", "PromptFiles"),
-        ("crates/lca-cli/src/prompt.rs", "PromptInputs"),
+        ("crates/lca-core/src/prompt.rs", "ContextFile"),
+        ("crates/lca-core/src/prompt.rs", "AppendInstruction"),
+        ("crates/lca-core/src/prompt.rs", "PromptFiles"),
+        ("crates/lca-core/src/prompt.rs", "PromptInputs"),
         ("crates/lca-cli/src/invoke.rs", "ToolSelection"),
         ("crates/lca-cli/src/invoke.rs", "PlannedMessages"),
         ("crates/lca-cli/src/bug.rs", "Plan"),

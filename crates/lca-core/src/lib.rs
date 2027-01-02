@@ -20,6 +20,7 @@ mod active_set;
 mod assemble;
 mod compact;
 pub mod instructions;
+pub mod prompt;
 mod quota;
 mod registry;
 mod turn;
