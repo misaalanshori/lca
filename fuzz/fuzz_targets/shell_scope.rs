@@ -280,6 +280,9 @@ fuzz_target!(|data: &[u8]| {
             let Some(first) = words.first() else {
                 continue;
             };
+            if first.is_empty() {
+                continue;
+            }
             if first == "curl" || first.contains('=') {
                 panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
             }

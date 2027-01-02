@@ -165,3 +165,11 @@ fn a_quoted_command_word_with_inner_parent_components_stays_scoped() {
         false
     ));
 }
+
+// Verifies: gh #756 fuzz finding - an empty quoted command word does not name a program.
+#[test]
+fn a_leading_empty_quoted_word_does_not_make_the_next_word_a_program() {
+    let posix = |c| workspace_scoped_on(c, &ws(), &ws(), false);
+    assert!(posix("\"\" -rt/outside\"\" rl"));
+    assert!(!posix("\"\" /outside"));
+}
