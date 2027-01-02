@@ -84,6 +84,141 @@ fn flag_path_finding(word: &str) -> bool {
     false
 }
 
+/// Rewrite bash `$'…'` xtrace quoting into POSIX single quotes that
+/// `shell_words` reads, decoding the ANSI-C escapes bash emitted.
+fn rewrite_ansi_c_quotes(input: &str) -> Option<String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            out.push(c);
+            if c == '\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_single = true;
+                out.push(c);
+                i += 1;
+            }
+            '"' => {
+                in_double = true;
+                out.push(c);
+                i += 1;
+            }
+            '\\' if i + 1 < chars.len() => {
+                out.push(c);
+                out.push(chars[i + 1]);
+                i += 2;
+            }
+            '$' if chars.get(i + 1) == Some(&'\'') => {
+                i += 2;
+                let mut decoded = String::new();
+                let mut closed = false;
+                while i < chars.len() {
+                    let ch = chars[i];
+                    i += 1;
+                    if ch == '\'' {
+                        closed = true;
+                        break;
+                    }
+                    if ch != '\\' {
+                        decoded.push(ch);
+                        continue;
+                    }
+                    if i >= chars.len() {
+                        return None;
+                    }
+                    let esc = chars[i];
+                    i += 1;
+                    match esc {
+                        'n' => decoded.push('\n'),
+                        'r' => decoded.push('\r'),
+                        't' => decoded.push('\t'),
+                        '\\' => decoded.push('\\'),
+                        '\'' => decoded.push('\''),
+                        '"' => decoded.push('"'),
+                        'a' => decoded.push('\u{7}'),
+                        'b' => decoded.push('\u{8}'),
+                        'e' | 'E' => decoded.push('\u{1b}'),
+                        'f' => decoded.push('\u{c}'),
+                        'v' => decoded.push('\u{b}'),
+                        'x' | 'u' | 'U' => {
+                            let max = match esc {
+                                'x' => 2,
+                                'u' => 4,
+                                _ => 8,
+                            };
+                            let mut value = 0u32;
+                            let mut count = 0usize;
+                            while count < max
+                                && i < chars.len()
+                                && chars[i].is_ascii_hexdigit()
+                            {
+                                value = value * 16 + chars[i].to_digit(16).unwrap_or(0);
+                                i += 1;
+                                count += 1;
+                            }
+                            decoded.push(char::from_u32(value).unwrap_or('\u{fffd}'));
+                        }
+                        '0'..='7' => {
+                            let mut value = esc.to_digit(8).unwrap_or(0);
+                            let mut count = 1usize;
+                            while count < 3 && i < chars.len() && matches!(chars[i], '0'..='7') {
+                                value = value * 8 + chars[i].to_digit(8).unwrap_or(0);
+                                i += 1;
+                                count += 1;
+                            }
+                            decoded.push(char::from_u32(value).unwrap_or('\u{fffd}'));
+                        }
+                        other => {
+                            decoded.push('\\');
+                            decoded.push(other);
+                        }
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+                out.push('\'');
+                for ch in decoded.chars() {
+                    if ch == '\'' {
+                        out.push_str("'\\''");
+                    } else {
+                        out.push(ch);
+                    }
+                }
+                out.push('\'');
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
+}
+
 fuzz_target!(|data: &[u8]| {
     let command: String = data
         .iter()
@@ -131,7 +266,10 @@ fuzz_target!(|data: &[u8]| {
         let at_count = line.chars().take_while(|&c| c == '@').count();
         if at_count > 0 && line[at_count..].starts_with(' ') {
             let rest = &line[at_count + 1..];
-            let Ok(words) = shell_words::split(rest) else {
+            let Some(rewritten) = rewrite_ansi_c_quotes(rest) else {
+                continue;
+            };
+            let Ok(words) = shell_words::split(&rewritten) else {
                 continue;
             };
             let mut idx = 0usize;

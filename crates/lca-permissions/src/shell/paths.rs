@@ -253,5 +253,5 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
 }
 
 pub(super) fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| crate::scope::lexical_normalize(path))
+    crate::scope::canonicalize_deepest(path)
 }

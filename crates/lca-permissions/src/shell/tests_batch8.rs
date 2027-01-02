@@ -154,3 +154,14 @@ fn a_multiline_quoted_redirect_target_stays_inside() {
     assert!(posix(">\\\n@{1}\"'')\n)out../x../x},\n/outside\""));
     assert!(!posix("echo hi > \"/outside\""));
 }
+
+// Verifies: gh #756 fuzz finding - a quoted word with inner parent components stays scoped.
+#[test]
+fn a_quoted_command_word_with_inner_parent_components_stays_scoped() {
+    assert!(workspace_scoped_on(
+        "-\")'' ../x))))~cargoalias #\n{../x\"",
+        &ws(),
+        &ws(),
+        false
+    ));
+}
