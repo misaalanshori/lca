@@ -82,7 +82,7 @@ jobs:
     env:
       MUTANTS_BUDGET: "1500"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The base commit must be present to diff against, and the checkout
           # of a PR is the merge commit: `git diff <base> HEAD` is the PR's
@@ -172,7 +172,7 @@ jobs:
     outputs:
       entries: ${{ steps.matrix.outputs.entries }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup set profile minimal
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -210,7 +210,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.entries) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup set profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

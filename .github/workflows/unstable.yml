@@ -59,7 +59,7 @@ jobs:
     outputs:
       build: ${{ steps.newer.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.BUILD_SHA }}
           fetch-depth: 0
@@ -94,7 +94,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The commit CI proved green, not whatever main moved to since.
           ref: ${{ env.BUILD_SHA }}
@@ -199,7 +199,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The commit CI proved green, not whatever main moved to since.
           ref: ${{ env.BUILD_SHA }}
@@ -272,7 +272,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.BUILD_SHA }}
           fetch-depth: 0
