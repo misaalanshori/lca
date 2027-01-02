@@ -226,3 +226,170 @@ fn the_second_prompt_of_a_headless_run_reports_its_own_error_class() {
     let third = outcome(TurnStatus::Error, StopReason::Error, Some("auth"));
     assert_eq!(exit_code(&third, false), crate::exit::PROVIDER);
 }
+
+// Verifies: gh #690 - `lca_sdk::setup::agent_config` fills every
+// config-derived field exactly as headless `wire` does for the same config and
+// model list, so the terminal and web agents cannot drift.
+#[test]
+fn the_sdk_and_headless_agent_configs_agree() {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
+    use lca_protocol::{CommandSpec, DispatchError, IMAGE_VISION_EXTRA, ModelInfo, ToolCall};
+
+    struct StubProvider;
+
+    impl ExtensionDispatch for StubProvider {
+        fn name(&self) -> &str {
+            "stub"
+        }
+
+        fn delivery(&self) -> DeliveryMode {
+            DeliveryMode::Native
+        }
+
+        fn worlds(&self) -> Vec<World> {
+            vec![World::Provider]
+        }
+
+        fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
+            Ok(Vec::new())
+        }
+
+        fn execute_tool<'a>(
+            &'a self,
+            _call: &'a ToolCall,
+        ) -> DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+            Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+                extension: "stub".to_string(),
+                world: "tool",
+            })))
+        }
+
+        fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+            Ok(Vec::new())
+        }
+
+        fn provider_models(
+            &self,
+            _settings: &[(String, String)],
+        ) -> Result<Vec<ModelInfo>, DispatchError> {
+            Ok(vec![ModelInfo {
+                id: "model-a".to_string(),
+                name: "Model A".to_string(),
+                context_window: 1_000_000,
+                max_tokens: 8_192,
+                extras: BTreeMap::from([(IMAGE_VISION_EXTRA.to_string(), "true".to_string())]),
+            }])
+        }
+
+        fn stream_completion<'a>(
+            &'a self,
+            _request: lca_protocol::CompletionRequest,
+            _sink: &'a dyn lca_protocol::EventSink,
+        ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    let mut flags = BTreeMap::new();
+    for (key, value) in [
+        ("provider", "stub"),
+        ("model", "model-a"),
+        ("compaction.threshold", "0.7"),
+        ("compaction.reserve_tokens", "1000"),
+        ("compaction.keep_recent_tokens", "500"),
+        ("provider.retry_limit", "4"),
+        ("provider.retry_base_delay_ms", "10"),
+        ("provider.retry_max_delay_ms", "99"),
+        ("tool.max_iterations", "6"),
+        ("queue.steering_mode", "one-at-a-time"),
+        ("thinking", "high"),
+        ("skills.inject_matched", "true"),
+        ("tool.edit_requires_read", "true"),
+        ("images.auto_resize", "false"),
+    ] {
+        flags.insert(key.to_string(), value.to_string());
+    }
+    let config = lca_config::Config::load(&lca_config::LoadInput {
+        flags,
+        ..Default::default()
+    })
+    .expect("config loads");
+
+    let root = lca_testkit::scratch_path("headless-sdk-config-agree");
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    let temp = root.join("temp");
+    std::fs::create_dir_all(&project).expect("mkdir project");
+    std::fs::create_dir_all(&temp).expect("mkdir temp");
+    let store = lca_session::SessionStore::new(root.join("data"));
+    let session = store.new_pending(&project, "t");
+    let grants = Arc::new(std::sync::Mutex::new(
+        lca_permissions::GrantStore::open(&root.join("grants.json")).expect("grants"),
+    ));
+    let mut registry = lca_core::ExtensionRegistry::new();
+    registry.register(Arc::new(StubProvider));
+    let shared_prompt = lca_permissions::SharedPrompt::default();
+    let (wire_config, provider) = wire(
+        &project,
+        &config,
+        None,
+        None,
+        &grants,
+        &shared_prompt,
+        &session,
+        "stub",
+        &crate::CliFlags::default(),
+        registry,
+        &temp,
+        lca_tools::DelegatePolicy::default(),
+        &BTreeMap::new(),
+    )
+    .expect("headless wire succeeds");
+    let sdk_config =
+        lca_sdk::setup::agent_config(&config, &provider.list_models(), &wire_config.model);
+
+    assert_eq!(sdk_config.image_policy, wire_config.image_policy);
+    assert_eq!(sdk_config.retry_limit, wire_config.retry_limit);
+    assert_eq!(sdk_config.retry_base_delay, wire_config.retry_base_delay);
+    assert_eq!(sdk_config.retry_max_delay, wire_config.retry_max_delay);
+    assert_eq!(sdk_config.max_iterations, wire_config.max_iterations);
+    assert_eq!(sdk_config.steering_mode, wire_config.steering_mode);
+    assert_eq!(
+        sdk_config.compaction_threshold,
+        wire_config.compaction_threshold
+    );
+    assert_eq!(
+        sdk_config.compaction_enabled,
+        wire_config.compaction_enabled
+    );
+    assert_eq!(
+        sdk_config.compaction_reserve_tokens,
+        wire_config.compaction_reserve_tokens
+    );
+    assert_eq!(
+        sdk_config.compaction_keep_recent_tokens,
+        wire_config.compaction_keep_recent_tokens
+    );
+    assert_eq!(
+        sdk_config.model_context_window,
+        wire_config.model_context_window
+    );
+    assert_eq!(
+        sdk_config.skills_inject_matched,
+        wire_config.skills_inject_matched
+    );
+    assert_eq!(
+        sdk_config.edit_requires_read,
+        wire_config.edit_requires_read
+    );
+    assert_eq!(
+        sdk_config.auto_resize_images,
+        wire_config.auto_resize_images
+    );
+    assert_eq!(sdk_config.reasoning_effort, wire_config.reasoning_effort);
+    assert_eq!(sdk_config.thinking_budget, wire_config.thinking_budget);
+    let _ = std::fs::remove_dir_all(&root);
+}

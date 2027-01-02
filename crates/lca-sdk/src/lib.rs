@@ -38,12 +38,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lca_core::{Agent, AgentConfig, TurnSink};
+use lca_core::{Agent, TurnSink};
 use lca_permissions::{Decision, GrantStore, PermissionPrompt};
 use lca_session::SessionStore;
 use lca_tools::{CancelFlag, ToolExecutor, ToolOps};
 
-pub use lca_core::{TurnEvent, TurnOutcome};
+pub use lca_core::{AgentConfig, ExtensionProvider, ExtensionRegistry, TurnEvent, TurnOutcome};
 
 /// Events buffered per subscriber before late ones start dropping
 /// (a host that stops reading must not stall the turn).
@@ -52,6 +52,8 @@ const EVENT_CAPACITY: usize = 256;
 /// defaults from `docs/configuration.md`.
 const TOOL_RESULT_LIMIT: usize = 65_536;
 const TOOL_TIMEOUT_SECS: u64 = 120;
+
+pub mod setup;
 
 /// The host's approval callback (gh #14): the action verbatim as the
 /// TUI modal would show it in, the host's verdict out - once, always,
@@ -81,6 +83,16 @@ pub struct Session {
     /// The host's approval callback, when one is registered
     /// ([`Session::with_permission_prompt`]).
     approval: Option<PermissionCallback>,
+    /// Ordered observer called before the broadcast (gh #690), so a long reply
+    /// cannot lose events no subscriber drains.
+    observer: Option<Arc<EventObserver>>,
+    /// Whether the resumed history carried a truncation warning (gh #690).
+    loaded_truncated: bool,
+    /// Host-supplied permission records appended by the first turn (gh #690).
+    pending_records: std::sync::Mutex<Vec<lca_protocol::Record>>,
+    /// Whether this session was built through [`setup::HostState`] and so
+    /// installs the per-turn nested-completion backend (gh #690).
+    host_built: bool,
     /// Serializes turns **and** owns the tool executor (gh #563).
     ///
     /// One mutex, not two: the executor is touched only inside the turn it
@@ -148,6 +160,9 @@ pub enum Error {
     /// The session log or the grant store refused the operation.
     #[error("cannot start the session: {0}")]
     Start(String),
+    /// The session could not be closed.
+    #[error("cannot close the session: {0}")]
+    Close(String),
 }
 
 /// The prompt policy when no host callback is registered: deny what
@@ -184,12 +199,21 @@ impl PermissionPrompt for DenyAll {
     }
 }
 
+/// One ordered event observer registered by the host.
+type EventObserver = dyn Fn(&TurnEvent) + Send + Sync;
+
 /// Every event the turn produces, copied to every subscriber.
-struct Fanout(tokio::sync::broadcast::Sender<TurnEvent>);
+struct Fanout {
+    events: tokio::sync::broadcast::Sender<TurnEvent>,
+    observer: Option<Arc<EventObserver>>,
+}
 
 impl TurnSink for Fanout {
     fn on_event(&mut self, event: TurnEvent) {
-        let _ = self.0.send(event);
+        if let Some(observer) = &self.observer {
+            observer(&event);
+        }
+        let _ = self.events.send(event);
     }
 }
 
@@ -204,9 +228,14 @@ impl Session {
         provider: Arc<dyn lca_provider::Provider>,
         model: impl Into<String>,
     ) -> Result<Session, Error> {
-        Session::open(cwd, data_dir, provider, model, |store, cwd| {
-            store.create_session(cwd, lca_session::DEFAULT_TITLE)
-        })
+        Session::open(
+            cwd,
+            data_dir,
+            provider,
+            model,
+            |store, cwd| store.create_session(cwd, lca_session::DEFAULT_TITLE),
+            false,
+        )
     }
 
     /// The prologue [`Session::create`] and [`Session::resume`] share (gh #563):
@@ -223,11 +252,17 @@ impl Session {
             &SessionStore,
             &std::path::Path,
         ) -> lca_session::Result<lca_session::Session>,
+        resume: bool,
     ) -> Result<Session, Error> {
         let cwd = cwd.into();
         let data = data_dir.into();
         let store = Arc::new(SessionStore::new(data.clone()));
         let session = open_record(&store, &cwd).map_err(|err| Error::Start(err.to_string()))?;
+        let loaded_truncated = resume
+            && store
+                .read(&session)
+                .map(|read| read.truncated)
+                .unwrap_or(false);
         let grants = GrantStore::open(&data.join("grants.json"))
             .map_err(|err| Error::Start(err.to_string()))?;
         // The configured-model rule from `docs/configuration.md`: an empty
@@ -242,7 +277,7 @@ impl Session {
         } else {
             requested
         };
-        Ok(Session::assemble(
+        let mut session = Session::assemble(
             cwd,
             data,
             store,
@@ -250,7 +285,9 @@ impl Session {
             provider,
             model,
             Arc::new(std::sync::Mutex::new(grants)),
-        ))
+        );
+        session.loaded_truncated = loaded_truncated;
+        Ok(session)
     }
 
     /// The shared tail of [`Session::create`] and [`Session::resume`]: build
@@ -289,6 +326,41 @@ impl Session {
             provider,
             grants,
             approval: None,
+            observer: None,
+            loaded_truncated: false,
+            pending_records: std::sync::Mutex::new(Vec::new()),
+            host_built: false,
+            turn: tokio::sync::Mutex::new(tools),
+            config: std::sync::Mutex::new(config),
+            state: std::sync::Mutex::new(TurnState::Idle { staged: None }),
+            events,
+        }
+    }
+
+    /// Build a session from host setup (gh #690): the host supplies the
+    /// executor, the configuration and the deferred permission records.
+    #[allow(clippy::too_many_arguments)] // the host assembly is one constructor with named parts.
+    pub(crate) fn from_host(
+        store: Arc<SessionStore>,
+        session: lca_session::Session,
+        provider: Arc<dyn lca_provider::Provider>,
+        grants: Arc<std::sync::Mutex<GrantStore>>,
+        config: AgentConfig,
+        tools: ToolExecutor,
+        loaded_truncated: bool,
+        pending_records: Vec<lca_protocol::Record>,
+    ) -> Session {
+        let (events, _first_subscriber) = tokio::sync::broadcast::channel(EVENT_CAPACITY);
+        Session {
+            store,
+            session,
+            provider,
+            grants,
+            approval: None,
+            observer: None,
+            loaded_truncated,
+            pending_records: std::sync::Mutex::new(pending_records),
+            host_built: true,
             turn: tokio::sync::Mutex::new(tools),
             config: std::sync::Mutex::new(config),
             state: std::sync::Mutex::new(TurnState::Idle { staged: None }),
@@ -308,9 +380,14 @@ impl Session {
         provider: Arc<dyn lca_provider::Provider>,
         model: impl Into<String>,
     ) -> Result<Session, Error> {
-        Session::open(cwd, data_dir, provider, model, |store, cwd| {
-            store.session(cwd, session_id)
-        })
+        Session::open(
+            cwd,
+            data_dir,
+            provider,
+            model,
+            |store, cwd| store.session(cwd, session_id),
+            true,
+        )
     }
 
     /// Register the host's approval callback (gh #14): wherever the
@@ -371,6 +448,39 @@ impl Session {
     /// the embedding surface). Subscribe before `send`.
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<TurnEvent> {
         self.events.subscribe()
+    }
+
+    /// Observe every event in order before it is broadcast to subscribers
+    /// (gh #690). The broadcast holds only [`EVENT_CAPACITY`] events and nobody
+    /// drains it while the sole thread runs the turn, so a long reply's tail
+    /// would otherwise be dropped.
+    pub fn with_event_observer(
+        mut self,
+        observer: impl Fn(&TurnEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// Whether the resumed history was loaded with a truncation warning
+    /// (gh #690): false for a newly created session.
+    pub fn loaded_truncated(&self) -> bool {
+        self.loaded_truncated
+    }
+
+    /// Close the session (gh #690): run the extensions' close hooks, then
+    /// write the session's close marker. Calling it twice is harmless at the
+    /// store, and a second hook run is the extension's own idempotency.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's close failure text.
+    pub async fn close(&self) -> Result<(), Error> {
+        let registry = self.config_guard().extensions.clone();
+        registry.on_session_close().await;
+        self.store
+            .close(&self.session)
+            .map_err(|err| Error::Close(err.to_string()))
     }
 
     /// Use the host's grant store instead of the one opened from the data directory (gh #716).
@@ -542,7 +652,21 @@ impl Session {
             Some(prompt) => prompt,
             None => &mut deny_all,
         };
-        let mut sink = Fanout(self.events.clone());
+        let pending = {
+            let mut records = self
+                .pending_records
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *records)
+        };
+        for record in pending {
+            let _ = self.store.append(&self.session, record);
+        }
+        let model = config.model.clone();
+        let mut sink = Fanout {
+            events: self.events.clone(),
+            observer: self.observer.clone(),
+        };
         let mut agent = Agent::new(
             &self.store,
             &self.session,
@@ -553,6 +677,9 @@ impl Session {
             None,
             config,
         );
+        if self.host_built {
+            setup::attach_nested_backend(&mut agent, &self.provider, &model, self.session.id());
+        }
         let outcome = agent.run_turn(input, &mut sink, &cancel).await;
         // The turn is over: nothing is running, and the staged cancel it may have
         // consumed is spent. A `cancel()` from here on names the *next* turn,

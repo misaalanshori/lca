@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+lca-config = { path = "../lca-config" }
 lca-protocol = { path = "../lca-protocol" }
 lca-session = { path = "../lca-session" }
 lca-provider = { path = "../lca-provider" }

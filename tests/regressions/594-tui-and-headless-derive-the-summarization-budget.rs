@@ -164,6 +164,8 @@ const SITES: &[(&str, Role, usize)] = &[
         Role::NestedCompletion,
         1,
     ),
+    ("crates/lca-sdk/src/setup.rs", Role::Compaction, 1),
+    ("crates/lca-sdk/src/setup.rs", Role::NestedCompletion, 1),
 ];
 
 /// The module source of a crate path, through the shared walk (gh #574/#543):
@@ -289,6 +291,7 @@ fn every_backend_site_is_classified() {
         "crates/lca-cli/src/rpc.rs",
         "crates/lca-cli/src/registry.rs",
         "crates/lca-cli/src/tui/mod.rs",
+        "crates/lca-sdk/src/lib.rs",
     ] {
         sources.extend(crate::module_sources(root));
     }
@@ -336,18 +339,16 @@ fn every_backend_site_is_classified() {
             "the compaction backend in {file} reaches a derivation"
         );
     }
-    // Not covered, stated: `lca-sdk` builds its own `AgentConfig` with no
-    // `completion_backend` and registers no compaction strategy, so it has no
-    // summarization to budget. `lca acp` rides `lca-sdk`, so it inherits that
-    // absence. If either grows a compaction path, it is the fourth front end
-    // this row must name.
-    let sdk = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/lca-sdk/src/lib.rs"),
+    // Gh #690: the SDK's host setup is the fourth front end, and both of its
+    // ProviderBackend sites (the compaction backend and the per-turn nested
+    // one) live in setup.rs. It applies `lca_core`'s derivation rule there.
+    let sdk_setup = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/lca-sdk/src/setup.rs"),
     )
-    .expect("read lca-sdk");
+    .expect("read lca-sdk setup");
     assert!(
-        !sdk.contains("compaction_default") && !sdk.contains("ProviderBackend"),
-        "the SDK has no compaction path to budget; a future one must be added here"
+        sdk_setup.contains("ext_provider::summarization_budget("),
+        "the SDK setup applies the one summarization budget rule"
     );
 }
 
