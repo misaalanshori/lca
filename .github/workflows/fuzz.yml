@@ -33,7 +33,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install nightly for fuzz instrumentation
         run: |
           rustup toolchain install nightly --profile minimal

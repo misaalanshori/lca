@@ -53,7 +53,7 @@ jobs:
     # this ceiling well inside the workflow's patience.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: |
           rustup set profile minimal
@@ -150,7 +150,7 @@ jobs:
           - group: extensions
             packages: '-p anthropic -p antigravity -p batch -p browse-probe -p claude-plugins -p cli-only-probe -p cli-probe -p complete-probe -p codex -p compaction-default -p conformance -p formatter -p github-copilot -p grok -p handoff -p hash-edit -p hooks-example -p js-host -p kimi-coding -p llama -p mcp-server -p meta -p native-cli-example -p openai-compatible -p openrouter -p patch -p project-memory -p question -p revert -p rules-compat -p session-control-probe -p session-query -p skills -p stream-guard -p time-aware -p tool-legacy -p ui-example -p ultrathink -p webkanban -p webcontrol -p webfetch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup set profile minimal
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
@@ -271,7 +271,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Tags from the base repository: extension-versions.sh compares with
           # the last release tag (gh #749).
@@ -374,7 +374,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup set profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -397,7 +397,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain and the component target
         run: |
           rustup set profile minimal
@@ -456,7 +456,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain and the web target
         run: |
           rustup set profile minimal
@@ -525,7 +525,7 @@ jobs:
             name: darwin
             targets: x86_64-apple-darwin aarch64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup set profile minimal
       - name: LLVM19 for the MSVC build scripts
@@ -577,7 +577,7 @@ jobs:
     name: size and startup gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup set profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the release binary
@@ -600,7 +600,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: gate 10 (sh suite + shellcheck)
         if: runner.os == 'Linux'
         shell: bash
