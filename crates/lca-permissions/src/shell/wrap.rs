@@ -237,6 +237,9 @@ pub(super) fn program_word(word: &str, reading: Reading) -> &str {
     if reading == Reading::Cmd
         && let Some((head, _)) = word.split_once('/')
         && !head.is_empty()
+        && head != "."
+        && head != ".."
+        && !head.contains(':')
     {
         return head;
     }

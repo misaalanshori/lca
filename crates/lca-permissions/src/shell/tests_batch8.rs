@@ -49,7 +49,10 @@ fn a_cd_puts_every_later_command_in_every_folder_it_can_reach() {
         "cd sub && echo x > new.txt",
         "cd /work/proj && ls src",
     ] {
-        assert!(ok(command), "should be scoped: {command}");
+        assert!(
+            workspace_scoped_on(command, &ws(), &ws(), false),
+            "should be scoped: {command}"
+        );
     }
 }
 
@@ -139,13 +142,15 @@ fn a_second_spelling_of_a_refused_form_reviews() {
 // Verifies: gh #756 fuzz finding - a comment after line continuations hides nothing.
 #[test]
 fn a_comment_after_a_line_continuation_hides_nothing() {
-    assert!(!ok("\\\n\\\n#curl\\\n/outsidecurl../x"));
-    assert!(ok("\\\n# comment\nls src"));
+    let posix = |c| workspace_scoped_on(c, &ws(), &ws(), false);
+    assert!(!posix("\\\n\\\n#curl\\\n/outsidecurl../x"));
+    assert!(posix("\\\n# comment\nls src"));
 }
 
 // Verifies: gh #756 fuzz finding - a multiline quoted redirect target stays relative.
 #[test]
 fn a_multiline_quoted_redirect_target_stays_inside() {
-    assert!(ok(">\\\n@{1}\"'')\n)out../x../x},\n/outside\""));
-    assert!(!ok("echo hi > \"/outside\""));
+    let posix = |c| workspace_scoped_on(c, &ws(), &ws(), false);
+    assert!(posix(">\\\n@{1}\"'')\n)out../x../x},\n/outside\""));
+    assert!(!posix("echo hi > \"/outside\""));
 }

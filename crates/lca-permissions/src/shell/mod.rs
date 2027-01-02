@@ -549,8 +549,11 @@ fn powershell_provider_path(word: &str) -> bool {
     }
     for (chars_before, (idx, ch)) in word.char_indices().enumerate() {
         if ch == ':' && chars_before >= 2 {
+            let drive = &word[..idx];
             let next = word[idx + 1..].chars().next();
-            if next.is_none() || matches!(next, Some('\\' | '/')) {
+            if drive.chars().all(|c| c.is_ascii_alphanumeric())
+                && (next.is_none() || matches!(next, Some('\\' | '/')))
+            {
                 return true;
             }
         }
