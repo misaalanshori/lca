@@ -84,7 +84,7 @@ jobs:
           [ -z "$crashed" ] || { echo "failed:$crashed"; exit 1; }
       - name: Save the corpus for the next run
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-corpus
           path: fuzz/corpus/
@@ -93,7 +93,7 @@ jobs:
       # artifact is the file that becomes the corpus entry / regression.
       - name: Keep any crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crash-artifacts
           path: fuzz/artifacts/

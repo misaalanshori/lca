@@ -101,7 +101,7 @@ jobs:
             2>&1 | tee nfr-gates-output.log
       - name: Keep test output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ matrix.os }}
           path: |
@@ -260,7 +260,7 @@ jobs:
           [ "$count" -ge 1 ]
       - name: Keep this group's log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nextest-${{ matrix.os }}-${{ matrix.group }}
           path: nextest-*.log
@@ -358,7 +358,7 @@ jobs:
           cargo test -p lca-cli --no-default-features --lib
       - name: Keep gate output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gates-output-ubuntu
           path: nfr-gates-output.log
